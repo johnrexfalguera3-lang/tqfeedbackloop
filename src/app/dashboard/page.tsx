@@ -18,6 +18,10 @@ async function DashboardContent() {
     .eq('id', user.id)
     .maybeSingle()
 
+  if (profile?.role?.toLowerCase() === 'qa') {
+    redirect('/dashboard/intake')
+  }
+
   async function signOut() {
     'use server'
     const supabase = await createClient()
