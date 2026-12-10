@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import {
   NewQaAuditTicketInput,
@@ -64,7 +64,7 @@ function mapRowToTicket(row: DbTicketRow): QaAuditTicket {
 }
 
 export default function DashboardIntakePage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const [tickets, setTickets] = useState<QaAuditTicket[]>([]);
   const [loading, setLoading] = useState(true);
 
