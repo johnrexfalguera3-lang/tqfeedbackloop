@@ -1,3 +1,5 @@
+"use client";
+
 import React, { useState } from "react";
 import {
   ACCOUNTS,
@@ -8,8 +10,7 @@ import {
   QaAuditTicket,
   TicketStatus,
   TriggerSource,
-  formatOptionBTicketId,
-} from "../types/qaTicket";
+} from "@/types/qaTicket";
 
 const TRIGGER_SOURCES: TriggerSource[] = [
   "Call Out",
@@ -32,15 +33,13 @@ const ISSUE_CATEGORIES: IssueCategory[] = [
 
 const PRIORITY_LEVELS: PriorityLevel[] = ["High", "Medium", "Low"];
 
+export type NewQaAuditTicketInput = Omit<QaAuditTicket, "ticketId" | "createdAt">;
+
 interface QaAuditIntakeFormProps {
-  onSubmitTicket: (ticket: QaAuditTicket) => void;
-  getNextSequence?: (account: AccountName, year: number) => number;
+  onSubmitTicket: (ticketInput: NewQaAuditTicketInput) => Promise<QaAuditTicket | void>;
 }
 
-export function QaAuditIntakeForm({
-  onSubmitTicket,
-  getNextSequence = () => 1,
-}: QaAuditIntakeFormProps) {
+export function QaAuditIntakeForm({ onSubmitTicket }: QaAuditIntakeFormProps) {
   const [account, setAccount] = useState<AccountName>("SPAVI");
   const [agentName, setAgentName] = useState("");
   const [agentId, setAgentId] = useState("");
@@ -53,44 +52,56 @@ export function QaAuditIntakeForm({
   const [ticketStatus, setTicketStatus] = useState<TicketStatus>("Open");
   const [unclosedReason, setUnclosedReason] = useState("");
   const [lastCreatedId, setLastCreatedId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const year = new Date().getFullYear();
-    const seq = getNextSequence(account, year);
-    const ticketId = formatOptionBTicketId(account, seq, year);
+    setErrorMsg(null);
+    setSubmitting(true);
 
-    const ticket: QaAuditTicket = {
-      ticketId,
-      account,
-      agentName: agentName.trim(),
-      agentId: agentId.trim(),
-      agentTenure,
-      triggerSource,
-      issueCategory,
-      priorityLevel,
-      callReference: callReference.trim() || "N/A",
-      qaNotes: qaNotes.trim(),
-      ticketStatus,
-      unclosedReason: ticketStatus !== "Closed" ? unclosedReason.trim() : "",
-      createdAt: new Date().toISOString(),
-    };
+    try {
+      const created = await onSubmitTicket({
+        account,
+        agentName: agentName.trim(),
+        agentId: agentId.trim(),
+        agentTenure,
+        triggerSource,
+        issueCategory,
+        priorityLevel,
+        callReference: callReference.trim() || "N/A",
+        qaNotes: qaNotes.trim(),
+        ticketStatus,
+        unclosedReason: ticketStatus !== "Closed" ? unclosedReason.trim() : "",
+      });
 
-    onSubmitTicket(ticket);
-    setLastCreatedId(ticketId);
+      if (created?.ticketId) {
+        setLastCreatedId(created.ticketId);
+      }
 
-    setAgentName("");
-    setAgentId("");
-    setCallReference("");
-    setQaNotes("");
-    setUnclosedReason("");
+      setAgentName("");
+      setAgentId("");
+      setCallReference("");
+      setQaNotes("");
+      setUnclosedReason("");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to save ticket.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4 max-w-2xl">
       {lastCreatedId && (
         <div role="status">
-          Generated Ticket ID: <strong>{lastCreatedId}</strong>
+          Saved ticket to Supabase: <strong>{lastCreatedId}</strong>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div role="alert">
+          {errorMsg}
         </div>
       )}
 
@@ -245,7 +256,9 @@ export function QaAuditIntakeForm({
         />
       </div>
 
-      <button type="submit">Create QA Ticket</button>
+      <button type="submit" disabled={submitting}>
+        {submitting ? "Saving..." : "Create QA Ticket"}
+      </button>
     </form>
   );
 }
