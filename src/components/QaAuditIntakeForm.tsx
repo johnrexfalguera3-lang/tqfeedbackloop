@@ -39,6 +39,11 @@ interface QaAuditIntakeFormProps {
   onSubmitTicket: (ticketInput: NewQaAuditTicketInput) => Promise<QaAuditTicket | void>;
 }
 
+const inputClass =
+  "mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 shadow-xs transition focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20";
+
+const labelClass = "block text-xs font-semibold uppercase tracking-wider text-slate-600";
+
 export function QaAuditIntakeForm({ onSubmitTicket }: QaAuditIntakeFormProps) {
   const [account, setAccount] = useState<AccountName>("SPAVI");
   const [agentName, setAgentName] = useState("");
@@ -92,173 +97,245 @@ export function QaAuditIntakeForm({ onSubmitTicket }: QaAuditIntakeFormProps) {
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4 max-w-2xl">
+    <form onSubmit={handleSubmit} className="space-y-5">
       {lastCreatedId && (
-        <div role="status">
-          Saved ticket to Supabase: <strong>{lastCreatedId}</strong>
+        <div
+          role="status"
+          className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+        >
+          <span>
+            Ticket saved successfully:{" "}
+            <strong className="font-mono font-bold text-emerald-900">
+              {lastCreatedId}
+            </strong>
+          </span>
+          <button
+            type="button"
+            onClick={() => setLastCreatedId(null)}
+            className="text-xs font-medium text-emerald-700 hover:text-emerald-900"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
       {errorMsg && (
-        <div role="alert">
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+        >
           {errorMsg}
         </div>
       )}
 
-      <div>
-        <label htmlFor="account">Account *</label>
-        <select
-          id="account"
-          value={account}
-          onChange={(e) => setAccount(e.target.value as AccountName)}
-          required
-        >
-          {ACCOUNTS.map((acct) => (
-            <option key={acct} value={acct}>
-              {acct}
-            </option>
-          ))}
-        </select>
+      {/* Row 1: Account & Tenure */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <label htmlFor="account" className={labelClass}>
+            Account <span className="text-rose-500">*</span>
+          </label>
+          <select
+            id="account"
+            value={account}
+            onChange={(e) => setAccount(e.target.value as AccountName)}
+            className={inputClass}
+            required
+          >
+            {ACCOUNTS.map((acct) => (
+              <option key={acct} value={acct}>
+                {acct}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor="agentTenure" className={labelClass}>
+            Agent Tenure <span className="text-rose-500">*</span>
+          </label>
+          <select
+            id="agentTenure"
+            value={agentTenure}
+            onChange={(e) => setAgentTenure(e.target.value as AgentTenure)}
+            className={inputClass}
+            required
+          >
+            <option value="Regular">Regular</option>
+            <option value="Trainee">Trainee</option>
+          </select>
+        </div>
       </div>
 
-      <div>
-        <label htmlFor="agentName">Agent Name *</label>
-        <input
-          id="agentName"
-          type="text"
-          value={agentName}
-          onChange={(e) => setAgentName(e.target.value)}
-          placeholder="e.g., Juan Dela Cruz"
-          required
-        />
+      {/* Row 2: Agent Name & Agent ID */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <label htmlFor="agentName" className={labelClass}>
+            Agent Name <span className="text-rose-500">*</span>
+          </label>
+          <input
+            id="agentName"
+            type="text"
+            value={agentName}
+            onChange={(e) => setAgentName(e.target.value)}
+            placeholder="e.g., Juan Dela Cruz"
+            className={inputClass}
+            required
+          />
+        </div>
+
+        <div>
+          <label htmlFor="agentId" className={labelClass}>
+            Agent ID <span className="text-rose-500">*</span>
+          </label>
+          <input
+            id="agentId"
+            type="text"
+            value={agentId}
+            onChange={(e) => setAgentId(e.target.value)}
+            placeholder="e.g., 2026070051"
+            className={inputClass}
+            required
+          />
+        </div>
       </div>
 
-      <div>
-        <label htmlFor="agentId">Agent ID *</label>
-        <input
-          id="agentId"
-          type="text"
-          value={agentId}
-          onChange={(e) => setAgentId(e.target.value)}
-          placeholder="e.g., 2026070051"
-          required
-        />
+      {/* Row 3: Trigger Source & Issue Category */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <label htmlFor="triggerSource" className={labelClass}>
+            Trigger Source <span className="text-rose-500">*</span>
+          </label>
+          <select
+            id="triggerSource"
+            value={triggerSource}
+            onChange={(e) => setTriggerSource(e.target.value as TriggerSource)}
+            className={inputClass}
+            required
+          >
+            {TRIGGER_SOURCES.map((src) => (
+              <option key={src} value={src}>
+                {src}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor="issueCategory" className={labelClass}>
+            Issue Category <span className="text-rose-500">*</span>
+          </label>
+          <select
+            id="issueCategory"
+            value={issueCategory}
+            onChange={(e) => setIssueCategory(e.target.value as IssueCategory)}
+            className={inputClass}
+            required
+          >
+            {ISSUE_CATEGORIES.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
-      <div>
-        <label htmlFor="agentTenure">Agent Tenure *</label>
-        <select
-          id="agentTenure"
-          value={agentTenure}
-          onChange={(e) => setAgentTenure(e.target.value as AgentTenure)}
-          required
-        >
-          <option value="Regular">Regular</option>
-          <option value="Trainee">Trainee</option>
-        </select>
+      {/* Row 4: Priority Level & Ticket Status */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <label htmlFor="priorityLevel" className={labelClass}>
+            Priority Level <span className="text-rose-500">*</span>
+          </label>
+          <select
+            id="priorityLevel"
+            value={priorityLevel}
+            onChange={(e) => setPriorityLevel(e.target.value as PriorityLevel)}
+            className={inputClass}
+            required
+          >
+            {PRIORITY_LEVELS.map((prio) => (
+              <option key={prio} value={prio}>
+                {prio}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor="ticketStatus" className={labelClass}>
+            Ticket Status <span className="text-rose-500">*</span>
+          </label>
+          <select
+            id="ticketStatus"
+            value={ticketStatus}
+            onChange={(e) => setTicketStatus(e.target.value as TicketStatus)}
+            className={inputClass}
+            required
+          >
+            <option value="Open">Open</option>
+            <option value="In Progress">In Progress</option>
+            <option value="Closed">Closed</option>
+          </select>
+        </div>
       </div>
 
-      <div>
-        <label htmlFor="triggerSource">Trigger Source *</label>
-        <select
-          id="triggerSource"
-          value={triggerSource}
-          onChange={(e) => setTriggerSource(e.target.value as TriggerSource)}
-          required
-        >
-          {TRIGGER_SOURCES.map((src) => (
-            <option key={src} value={src}>
-              {src}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div>
-        <label htmlFor="issueCategory">Issue Category *</label>
-        <select
-          id="issueCategory"
-          value={issueCategory}
-          onChange={(e) => setIssueCategory(e.target.value as IssueCategory)}
-          required
-        >
-          {ISSUE_CATEGORIES.map((cat) => (
-            <option key={cat} value={cat}>
-              {cat}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div>
-        <label htmlFor="priorityLevel">Priority Level *</label>
-        <select
-          id="priorityLevel"
-          value={priorityLevel}
-          onChange={(e) => setPriorityLevel(e.target.value as PriorityLevel)}
-          required
-        >
-          {PRIORITY_LEVELS.map((prio) => (
-            <option key={prio} value={prio}>
-              {prio}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div>
-        <label htmlFor="ticketStatus">Ticket Status *</label>
-        <select
-          id="ticketStatus"
-          value={ticketStatus}
-          onChange={(e) => setTicketStatus(e.target.value as TicketStatus)}
-          required
-        >
-          <option value="Open">Open</option>
-          <option value="In Progress">In Progress</option>
-          <option value="Closed">Closed</option>
-        </select>
-      </div>
-
+      {/* Conditional Unclosed / Pending Reason */}
       {ticketStatus !== "Closed" && (
         <div>
-          <label htmlFor="unclosedReason">Unclosed / Pending Reason</label>
+          <label htmlFor="unclosedReason" className={labelClass}>
+            Unclosed / Pending Reason
+          </label>
           <input
             id="unclosedReason"
             type="text"
             value={unclosedReason}
             onChange={(e) => setUnclosedReason(e.target.value)}
             placeholder="Reason ticket is still open (for TAT tracking)"
+            className={inputClass}
           />
         </div>
       )}
 
+      {/* Call Reference */}
       <div>
-        <label htmlFor="callReference">Call Reference (Call ID, if available)</label>
+        <label htmlFor="callReference" className={labelClass}>
+          Call Reference <span className="normal-case font-normal text-slate-400">(Call ID, if available)</span>
+        </label>
         <input
           id="callReference"
           type="text"
           value={callReference}
           onChange={(e) => setCallReference(e.target.value)}
           placeholder="Call ID or N/A"
+          className={inputClass}
         />
       </div>
 
+      {/* QA Notes */}
       <div>
-        <label htmlFor="qaNotes">QA Notes *</label>
+        <label htmlFor="qaNotes" className={labelClass}>
+          QA Notes <span className="text-rose-500">*</span>
+        </label>
         <textarea
           id="qaNotes"
           rows={4}
           value={qaNotes}
           onChange={(e) => setQaNotes(e.target.value)}
-          placeholder="Audit observations and coaching notes..."
+          placeholder="Audit observations and coaching focus areas..."
+          className={inputClass}
           required
         />
       </div>
 
-      <button type="submit" disabled={submitting}>
-        {submitting ? "Saving..." : "Create QA Ticket"}
-      </button>
+      <div className="pt-2">
+        <button
+          type="submit"
+          disabled={submitting}
+          className="w-full sm:w-auto rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-600/30 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {submitting ? "Creating Ticket..." : "Create QA Ticket"}
+        </button>
+      </div>
     </form>
   );
 }

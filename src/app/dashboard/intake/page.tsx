@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
   NewQaAuditTicketInput,
@@ -9,7 +10,6 @@ import {
 import {
   ACCOUNT_CODE,
   AccountName,
-  AgentTenure,
   IssueCategory,
   PriorityLevel,
   QaAuditTicket,
@@ -63,13 +63,50 @@ function mapRowToTicket(row: DbTicketRow): QaAuditTicket {
   };
 }
 
+function priorityBadgeClass(priority: PriorityLevel) {
+  if (priority === "High") return "bg-rose-50 text-rose-700 border-rose-200";
+  if (priority === "Medium") return "bg-amber-50 text-amber-700 border-amber-200";
+  return "bg-sky-50 text-sky-700 border-sky-200";
+}
+
+function statusBadgeClass(status: TicketStatus) {
+  if (status === "Closed") return "bg-emerald-50 text-emerald-700 border-emerald-200";
+  if (status === "In Progress") return "bg-indigo-50 text-indigo-700 border-indigo-200";
+  return "bg-slate-100 text-slate-700 border-slate-200";
+}
+
 export default function DashboardIntakePage() {
+  const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
   const [tickets, setTickets] = useState<QaAuditTicket[]>([]);
   const [loading, setLoading] = useState(true);
+  const [displayName, setDisplayName] = useState<string>("qatestuser");
+  const [roleLabel, setRoleLabel] = useState<string>("QA");
 
-  const loadTickets = useCallback(async () => {
+  const loadSessionAndTickets = useCallback(async () => {
     setLoading(true);
+
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      router.replace("/login");
+      return;
+    }
+
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("full_name, email, role")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    const fallbackName = user.email ? user.email.split("@")[0] : "qatestuser";
+    setDisplayName(profile?.full_name || fallbackName);
+    if (profile?.role) {
+      setRoleLabel(profile.role.toUpperCase());
+    }
+
     const { data, error } = await supabase
       .from("qa_audit_tickets")
       .select("*")
@@ -79,11 +116,16 @@ export default function DashboardIntakePage() {
       setTickets((data as DbTicketRow[]).map(mapRowToTicket));
     }
     setLoading(false);
-  }, [supabase]);
+  }, [router, supabase]);
 
   useEffect(() => {
-    loadTickets();
-  }, [loadTickets]);
+    loadSessionAndTickets();
+  }, [loadSessionAndTickets]);
+
+  const handleSignOut = async () => {
+    await supabase.auth.signOut();
+    router.replace("/login");
+  };
 
   const handleSubmitTicket = async (
     input: NewQaAuditTicketInput
@@ -146,30 +188,161 @@ export default function DashboardIntakePage() {
   };
 
   return (
-    <main className="p-6 space-y-6">
-      <h1>QA Training Feedback Loop — Audit Intake</h1>
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      {/* Top Navbar matching Pulse / Login theme */}
+      <header className="bg-white border-b border-slate-200 px-6 py-4">
+        <div className="max-w-5xl mx-auto flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <img
+              src="/gicf-pulse-logo.png"
+              alt="GICF Pulse"
+              className="h-9 w-auto object-contain"
+              onError={(e) => {
+                e.currentTarget.style.display = "none";
+              }}
+            />
+            <div>
+              <h1 className="text-xl font-bold tracking-tight text-slate-900">
+                Pulse
+              </h1>
+              <p className="text-xs font-semibold uppercase tracking-widest text-indigo-600">
+                TQ Feedback Loop
+              </p>
+            </div>
+          </div>
 
-      <QaAuditIntakeForm onSubmitTicket={handleSubmitTicket} />
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+          >
+            Sign out
+          </button>
+        </div>
+      </header>
 
-      <section>
-        <h2>Saved Tickets ({tickets.length})</h2>
-        {loading ? (
-          <p>Loading tickets...</p>
-        ) : tickets.length === 0 ? (
-          <p>No tickets logged yet.</p>
-        ) : (
-          <ul>
-            {tickets.map((t) => (
-              <li key={t.ticketId}>
-                <strong>{t.ticketId}</strong> | {t.account} | {t.agentName} (
-                {t.agentId} · {t.agentTenure}) | {t.priorityLevel} |{" "}
-                {t.issueCategory} | Call Ref: {t.callReference} | Status:{" "}
-                {t.ticketStatus}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </main>
+      <main className="max-w-5xl mx-auto px-6 py-8 space-y-6">
+        {/* Welcome Banner */}
+        <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Active Session
+            </p>
+            <h2 className="mt-1 text-xl font-bold text-slate-900">
+              Welcome, {displayName}
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Log QA audit findings and route coaching escalations across accounts.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 self-start sm:self-center">
+            <span className="text-xs font-medium text-slate-500">Role:</span>
+            <span className="inline-flex items-center rounded-md bg-indigo-50 border border-indigo-200 px-2.5 py-1 text-xs font-semibold uppercase tracking-wide text-indigo-700">
+              {roleLabel}
+            </span>
+          </div>
+        </section>
+
+        {/* QA Audit Intake Card */}
+        <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
+          <div className="border-b border-slate-100 pb-4 mb-6">
+            <h3 className="text-lg font-bold text-slate-900">
+              QA Audit Intake Form
+            </h3>
+            <p className="mt-1 text-sm text-slate-500">
+              Generates an Option B ticket ID (<code className="text-xs font-mono text-indigo-600">&lt;ACCT&gt;-YYYY-NNNN</code>) and saves directly to the feedback tracker.
+            </p>
+          </div>
+
+          <QaAuditIntakeForm onSubmitTicket={handleSubmitTicket} />
+        </section>
+
+        {/* Saved Tickets Card */}
+        <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-5">
+            <div>
+              <h3 className="text-lg font-bold text-slate-900">
+                Saved Tickets ({tickets.length})
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Most recent QA audit submissions persisted in Supabase
+              </p>
+            </div>
+          </div>
+
+          {loading ? (
+            <p className="text-sm text-slate-500">Loading tickets...</p>
+          ) : tickets.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 py-10 text-center">
+              <p className="text-sm font-medium text-slate-600">
+                No tickets logged yet.
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                Submit your first QA audit above to generate a ticket ID.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+                <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3 rounded-tl-lg">Ticket ID</th>
+                    <th className="px-4 py-3">Account</th>
+                    <th className="px-4 py-3">Agent</th>
+                    <th className="px-4 py-3">Category / Trigger</th>
+                    <th className="px-4 py-3">Priority</th>
+                    <th className="px-4 py-3">Call Ref</th>
+                    <th className="px-4 py-3 rounded-tr-lg">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {tickets.map((t) => (
+                    <tr key={t.ticketId} className="hover:bg-slate-50/80 transition">
+                      <td className="px-4 py-3.5 font-mono text-xs font-bold text-indigo-700 whitespace-nowrap">
+                        {t.ticketId}
+                      </td>
+                      <td className="px-4 py-3.5 font-medium text-slate-800 whitespace-nowrap">
+                        {t.account}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="font-medium text-slate-900">{t.agentName}</div>
+                        <div className="text-xs text-slate-500">
+                          {t.agentId} · {t.agentTenure}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="font-medium text-slate-800">{t.issueCategory}</div>
+                        <div className="text-xs text-slate-500">{t.triggerSource}</div>
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold ${priorityBadgeClass(
+                            t.priorityLevel
+                          )}`}
+                        >
+                          {t.priorityLevel}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-xs text-slate-600 whitespace-nowrap">
+                        {t.callReference}
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold ${statusBadgeClass(
+                            t.ticketStatus
+                          )}`}
+                        >
+                          {t.ticketStatus}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </main>
+    </div>
   );
 }
