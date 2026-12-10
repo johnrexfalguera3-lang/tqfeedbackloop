@@ -97,15 +97,16 @@ export default function LoginPage() {
       </svg>
 
       <div className="relative z-10 w-full max-w-md flex flex-col items-center">
-        {/* Brand Header */}
-        <div className="mb-3 flex justify-center">
+        {/* Borderless Brand Logo */}
+        <div className="mb-3 flex items-center justify-center bg-transparent">
           <Image
             src="/gicf-pulse-logo.png"
             alt="GICF Pulse TQ Feedback Loop"
-            width={340}
-            height={120}
+            width={360}
+            height={130}
             priority
-            className="h-auto w-72 sm:w-80 object-contain"
+            unoptimized
+            className="h-auto w-72 sm:w-80 bg-transparent object-contain select-none"
           />
         </div>
 
