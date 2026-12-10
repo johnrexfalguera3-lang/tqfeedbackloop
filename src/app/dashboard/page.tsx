@@ -1,9 +1,8 @@
+import { Suspense } from 'react'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 
-export const dynamic = 'force-dynamic'
-
-export default async function DashboardPage() {
+async function DashboardContent() {
   const supabase = await createClient()
   const {
     data: { user },
@@ -62,5 +61,19 @@ export default async function DashboardPage() {
         </div>
       </div>
     </main>
+  )
+}
+
+export default function DashboardPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-slate-50 p-6 text-sm text-slate-500">
+          Loading Pulse dashboard...
+        </div>
+      }
+    >
+      <DashboardContent />
+    </Suspense>
   )
 }
