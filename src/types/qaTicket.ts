@@ -33,6 +33,7 @@ export type TicketStatus =
   | "Open"
   | "Ticket Acknowledged"
   | "Ticket In Progress"
+  | "Reopened"
   | "Closed"
   | "Validated";
 
@@ -112,6 +113,11 @@ export interface QaAuditTicket {
   createdAt: string;
   ackDueAt?: string;
   interventionDueAt?: string;
+  occurrenceNumber?: number;
+  correctiveActionFlag?: string;
+  agentAcknowledgedAt?: string | null;
+  agentAcknowledgedBy?: string | null;
+  agentAcknowledgmentNote?: string | null;
 }
 
 export const ACCOUNTS: AccountName[] = [

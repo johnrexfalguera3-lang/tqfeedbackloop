@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  exportQaTicketsToExcel,
+  exportQaTicketsToPdf,
+} from "@/lib/exportLogs";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -7,6 +11,15 @@ import {
   NewQaAuditTicketInput,
   QaAuditIntakeForm,
 } from "@/components/QaAuditIntakeForm";
+import {
+  AgentProfileModal,
+  AgentTicketSummary,
+} from "@/components/AgentProfileModal";
+import {
+  ReopenTicketModal,
+  ReopenableTicket,
+  CorrectiveActionFlag,
+} from "@/components/ReopenTicketModal";
 import {
   ACCOUNT_CODE,
   AccountName,
@@ -47,6 +60,11 @@ interface DbTicketRow {
   created_at: string;
   ack_due_at?: string | null;
   intervention_due_at?: string | null;
+  occurrence_number?: number | null;
+  corrective_action_flag?: string | null;
+  agent_acknowledged_at?: string | null;
+  agent_acknowledged_by?: string | null;
+  agent_acknowledgment_note?: string | null;
 }
 
 function mapRowToTicket(row: DbTicketRow): QaAuditTicket {
@@ -70,6 +88,11 @@ function mapRowToTicket(row: DbTicketRow): QaAuditTicket {
     ackDueAt: row.ack_due_at || fallbackDeadlines.ackDueAt,
     interventionDueAt:
       row.intervention_due_at || fallbackDeadlines.interventionDueAt,
+    occurrenceNumber: row.occurrence_number ?? undefined,
+    correctiveActionFlag: row.corrective_action_flag ?? undefined,
+    agentAcknowledgedAt: row.agent_acknowledged_at ?? null,
+    agentAcknowledgedBy: row.agent_acknowledged_by ?? null,
+    agentAcknowledgmentNote: row.agent_acknowledgment_note ?? null,
   };
 }
 
@@ -81,6 +104,8 @@ function priorityBadgeClass(priority: PriorityLevel) {
 }
 
 function statusBadgeClass(status: TicketStatus) {
+  if (status === "Reopened")
+    return "bg-amber-50 text-amber-800 border-amber-200";
   if (status === "Validated")
     return "bg-emerald-50 text-emerald-700 border-emerald-200";
   if (status === "Closed")
@@ -99,6 +124,10 @@ export default function DashboardIntakePage() {
   const [loading, setLoading] = useState(true);
   const [displayName, setDisplayName] = useState<string>("qatestuser");
   const [roleLabel, setRoleLabel] = useState<string>("QA");
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [reopenTarget, setReopenTarget] =
+    useState<ReopenableTicket | null>(null);
 
   const loadSessionAndTickets = useCallback(async () => {
     setLoading(true);
@@ -119,6 +148,10 @@ export default function DashboardIntakePage() {
       .maybeSingle();
 
     const normalizedRole = profile?.role?.toLowerCase();
+    if (normalizedRole === "manager" || normalizedRole === "senior_manager") {
+      router.replace("/dashboard/review");
+      return;
+    }
     if (normalizedRole === "trainer") {
       router.replace("/dashboard/coaching");
       return;
@@ -144,6 +177,69 @@ export default function DashboardIntakePage() {
   useEffect(() => {
     loadSessionAndTickets();
   }, [loadSessionAndTickets]);
+
+  const profileTickets = useMemo<AgentTicketSummary[]>(
+    () =>
+      tickets.map((ticket) => ({
+        ticketId: ticket.ticketId,
+        account: ticket.account,
+        agentName: ticket.agentName,
+        agentId: ticket.agentId,
+        agentTenure: ticket.agentTenure,
+        triggerSource: ticket.triggerSource,
+        issueCategory: ticket.issueCategory,
+        priorityLevel: ticket.priorityLevel,
+        ticketStatus: ticket.ticketStatus,
+        qaNotes: ticket.qaNotes,
+        createdAt: ticket.createdAt,
+        occurrenceNumber: ticket.occurrenceNumber,
+        correctiveActionFlag: ticket.correctiveActionFlag,
+        agentAcknowledgedAt: ticket.agentAcknowledgedAt,
+        agentAcknowledgedBy: ticket.agentAcknowledgedBy,
+        agentAcknowledgmentNote: ticket.agentAcknowledgmentNote,
+      })),
+    [tickets]
+  );
+
+  const handleAcknowledged = (
+    ticketId: string,
+    acknowledgedAt: string,
+    acknowledgedBy: string,
+    note: string
+  ) => {
+    setTickets((previous) =>
+      previous.map((ticket) =>
+        ticket.ticketId === ticketId
+          ? {
+              ...ticket,
+              agentAcknowledgedAt: acknowledgedAt,
+              agentAcknowledgedBy: acknowledgedBy,
+              agentAcknowledgmentNote: note || null,
+            }
+          : ticket
+      )
+    );
+  };
+
+  const handleReopened = (updated: {
+    ticketId: string;
+    occurrenceNumber: number;
+    correctiveActionFlag: CorrectiveActionFlag;
+    ticketStatus: "Reopened";
+  }) => {
+    setTickets((previous) =>
+      previous.map((ticket) =>
+        ticket.ticketId === updated.ticketId
+          ? {
+              ...ticket,
+              ticketStatus: updated.ticketStatus,
+              occurrenceNumber: updated.occurrenceNumber,
+              correctiveActionFlag: updated.correctiveActionFlag,
+            }
+          : ticket
+      )
+    );
+  };
 
   const handleSignOut = async () => {
     await supabase.auth.signOut();
@@ -314,6 +410,24 @@ export default function DashboardIntakePage() {
                 Most recent QA audit submissions persisted in Supabase
               </p>
             </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => exportQaTicketsToExcel(tickets)}
+                disabled={tickets.length === 0}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition disabled:opacity-50"
+              >
+                Export Excel / Sheets
+              </button>
+              <button
+                type="button"
+                onClick={() => exportQaTicketsToPdf(tickets)}
+                disabled={tickets.length === 0}
+                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 transition disabled:opacity-50"
+              >
+                Export PDF
+              </button>
+            </div>
           </div>
 
           {loading ? (
@@ -351,14 +465,28 @@ export default function DashboardIntakePage() {
                       >
                         <td className="px-4 py-3.5 font-mono text-xs font-bold text-indigo-700 whitespace-nowrap">
                           {t.ticketId}
+                          {(t.occurrenceNumber ?? 1) > 1 ||
+                          t.correctiveActionFlag !== "Coaching" ? (
+                            <div className="mt-1 whitespace-normal font-sans text-[11px] font-semibold text-amber-800">
+                              #{t.occurrenceNumber ?? 1} ·{" "}
+                              {t.correctiveActionFlag ?? "Coaching"}
+                            </div>
+                          ) : null}
                         </td>
                         <td className="px-4 py-3.5 font-medium text-slate-800 whitespace-nowrap">
                           {t.account}
                         </td>
                         <td className="px-4 py-3.5">
-                          <div className="font-medium text-slate-900">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedAgentId(t.agentId);
+                              setProfileModalOpen(true);
+                            }}
+                            className="font-medium text-indigo-700 hover:underline text-left"
+                          >
                             {t.agentName}
-                          </div>
+                          </button>
                           <div className="text-xs text-slate-500">
                             {t.agentId} · {t.agentTenure}
                           </div>
@@ -396,23 +524,45 @@ export default function DashboardIntakePage() {
                           </span>
                         </td>
                         <td className="px-4 py-3.5 whitespace-nowrap text-xs">
-                          {t.ticketStatus === "Closed" ? (
+                          <div className="flex items-center gap-2">
+                            {t.ticketStatus === "Closed" ? (
+                              <button
+                                type="button"
+                                onClick={() => handleValidateTicket(t.ticketId)}
+                                className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700 transition"
+                              >
+                                Validate Coaching
+                              </button>
+                            ) : t.ticketStatus === "Validated" ? (
+                              <span className="font-semibold text-emerald-700">
+                                Validated ✓
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">
+                                Awaiting Trainer
+                              </span>
+                            )}
                             <button
                               type="button"
-                              onClick={() => handleValidateTicket(t.ticketId)}
-                              className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700 transition"
+                              onClick={() =>
+                                setReopenTarget({
+                                  ticketId: t.ticketId,
+                                  account: t.account,
+                                  agentName: t.agentName,
+                                  agentId: t.agentId,
+                                  issueCategory: t.issueCategory,
+                                  priorityLevel: t.priorityLevel,
+                                  ticketStatus: t.ticketStatus,
+                                  occurrenceNumber: t.occurrenceNumber ?? 1,
+                                  correctiveActionFlag:
+                                    t.correctiveActionFlag ?? "Coaching",
+                                })
+                              }
+                              className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100 transition"
                             >
-                              Validate Coaching
+                              Reopen Thread
                             </button>
-                          ) : t.ticketStatus === "Validated" ? (
-                            <span className="font-semibold text-emerald-700">
-                              Validated ✓
-                            </span>
-                          ) : (
-                            <span className="text-slate-400">
-                              Awaiting Trainer
-                            </span>
-                          )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -423,6 +573,23 @@ export default function DashboardIntakePage() {
           )}
         </section>
       </main>
+      <AgentProfileModal
+        isOpen={profileModalOpen}
+        onClose={() => setProfileModalOpen(false)}
+        selectedAgentId={selectedAgentId}
+        onSelectAgentId={setSelectedAgentId}
+        allTickets={profileTickets}
+        recordedByRole="QA"
+        onAcknowledged={handleAcknowledged}
+      />
+      <ReopenTicketModal
+        isOpen={reopenTarget !== null}
+        onClose={() => setReopenTarget(null)}
+        ticket={reopenTarget}
+        actorName={displayName}
+        actorRole="QA"
+        onReopened={handleReopened}
+      />
     </div>
   );
 }

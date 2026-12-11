@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  exportCoachingLogsToExcel,
+  exportCoachingLogsToPdf,
+} from "@/lib/exportLogs";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -9,6 +13,15 @@ import {
   OpenTicketOption,
   TrainerCoachingLogForm,
 } from "@/components/TrainerCoachingLogForm";
+import {
+  AgentProfileModal,
+  AgentTicketSummary,
+} from "@/components/AgentProfileModal";
+import {
+  ReopenTicketModal,
+  ReopenableTicket,
+  CorrectiveActionFlag,
+} from "@/components/ReopenTicketModal";
 import {
   PRIORITY_MATRIX,
   PriorityLevel,
@@ -29,6 +42,11 @@ interface TicketWithTat extends OpenTicketOption {
   escalationStage: EscalationStage;
   isAckOverdue: boolean;
   isInterventionOverdue: boolean;
+  occurrenceNumber?: number;
+  correctiveActionFlag?: string;
+  agentAcknowledgedAt?: string | null;
+  agentAcknowledgedBy?: string | null;
+  agentAcknowledgmentNote?: string | null;
 }
 
 interface CoachingLogRecord {
@@ -56,6 +74,8 @@ function coachingBadgeClass(status: CoachingStatus) {
 }
 
 function ticketStatusBadgeClass(status: string) {
+  if (status === "Reopened")
+    return "bg-amber-50 text-amber-800 border-amber-200";
   if (status === "Validated")
     return "bg-emerald-50 text-emerald-700 border-emerald-200";
   if (status === "Closed")
@@ -133,6 +153,10 @@ export default function DashboardCoachingPage() {
   const [logs, setLogs] = useState<CoachingLogRecord[]>([]);
   const [showArchived, setShowArchived] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [reopenTarget, setReopenTarget] =
+    useState<ReopenableTicket | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -153,6 +177,10 @@ export default function DashboardCoachingPage() {
       .maybeSingle();
 
     const normalizedRole = profile?.role?.toLowerCase();
+    if (normalizedRole === "manager" || normalizedRole === "senior_manager") {
+      router.replace("/dashboard/review");
+      return;
+    }
     if (normalizedRole === "qa") {
       router.replace("/dashboard/intake");
       return;
@@ -189,6 +217,11 @@ export default function DashboardCoachingPage() {
             issueCategory: row.issue_category,
             ticketStatus: row.ticket_status,
             createdAt: row.created_at,
+            occurrenceNumber: row.occurrence_number ?? undefined,
+            correctiveActionFlag: row.corrective_action_flag ?? undefined,
+            agentAcknowledgedAt: row.agent_acknowledged_at ?? null,
+            agentAcknowledgedBy: row.agent_acknowledged_by ?? null,
+            agentAcknowledgmentNote: row.agent_acknowledgment_note ?? null,
             ...tat,
           };
         })
@@ -349,6 +382,69 @@ export default function DashboardCoachingPage() {
     return tickets.filter((t) => t.escalationStage !== "Archived / Abandoned");
   }, [tickets, showArchived]);
 
+  const profileTickets = useMemo<AgentTicketSummary[]>(
+    () =>
+      tickets.map((ticket) => ({
+        ticketId: ticket.ticketId,
+        account: ticket.account,
+        agentName: ticket.agentName,
+        agentId: ticket.agentId,
+        agentTenure: undefined,
+        triggerSource: undefined,
+        issueCategory: ticket.issueCategory,
+        priorityLevel: ticket.priorityLevel,
+        ticketStatus: ticket.ticketStatus,
+        qaNotes: undefined,
+        createdAt: ticket.createdAt,
+        occurrenceNumber: ticket.occurrenceNumber,
+        correctiveActionFlag: ticket.correctiveActionFlag,
+        agentAcknowledgedAt: ticket.agentAcknowledgedAt,
+        agentAcknowledgedBy: ticket.agentAcknowledgedBy,
+        agentAcknowledgmentNote: ticket.agentAcknowledgmentNote,
+      })),
+    [tickets]
+  );
+
+  const handleAcknowledged = (
+    ticketId: string,
+    acknowledgedAt: string,
+    acknowledgedBy: string,
+    note: string
+  ) => {
+    setTickets((previous) =>
+      previous.map((ticket) =>
+        ticket.ticketId === ticketId
+          ? {
+              ...ticket,
+              agentAcknowledgedAt: acknowledgedAt,
+              agentAcknowledgedBy: acknowledgedBy,
+              agentAcknowledgmentNote: note || null,
+            }
+          : ticket
+      )
+    );
+  };
+
+  const handleReopened = (updated: {
+    ticketId: string;
+    occurrenceNumber: number;
+    correctiveActionFlag: CorrectiveActionFlag;
+    ticketStatus: "Reopened";
+  }) => {
+    setTickets((previous) =>
+      previous.map((ticket) =>
+        ticket.ticketId === updated.ticketId
+          ? {
+              ...ticket,
+              ticketStatus: updated.ticketStatus,
+              occurrenceNumber: updated.occurrenceNumber,
+              correctiveActionFlag: updated.correctiveActionFlag,
+            }
+          : ticket
+      )
+    );
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <header className="bg-white border-b border-slate-200 px-6 py-4">
@@ -454,11 +550,25 @@ export default function DashboardCoachingPage() {
                       >
                         <td className="px-4 py-3.5 font-mono text-xs font-bold text-indigo-700 whitespace-nowrap">
                           {t.ticketId}
+                          {(t.occurrenceNumber ?? 1) > 1 ||
+                          t.correctiveActionFlag !== "Coaching" ? (
+                            <div className="mt-1 whitespace-normal font-sans text-[11px] font-semibold text-amber-800">
+                              #{t.occurrenceNumber ?? 1} ·{" "}
+                              {t.correctiveActionFlag ?? "Coaching"}
+                            </div>
+                          ) : null}
                         </td>
                         <td className="px-4 py-3.5">
-                          <div className="font-medium text-slate-900">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedAgentId(t.agentId);
+                              setProfileModalOpen(true);
+                            }}
+                            className="font-medium text-indigo-700 hover:underline text-left"
+                          >
                             {t.account} · {t.agentName}
-                          </div>
+                          </button>
                           <div className="text-xs text-slate-500">
                             ID: {t.agentId} · {t.issueCategory}
                           </div>
@@ -499,19 +609,41 @@ export default function DashboardCoachingPage() {
                           </span>
                         </td>
                         <td className="px-4 py-3.5 whitespace-nowrap text-xs">
-                          {t.escalationStage !== "Archived / Abandoned" &&
-                          t.ticketStatus !== "Closed" &&
-                          t.ticketStatus !== "Validated" ? (
+                          <div className="flex items-center gap-2">
+                            {t.escalationStage !== "Archived / Abandoned" &&
+                            t.ticketStatus !== "Closed" &&
+                            t.ticketStatus !== "Validated" ? (
+                              <button
+                                type="button"
+                                onClick={() => handleArchiveTicket(t.ticketId)}
+                                className="rounded-lg border border-slate-300 px-2.5 py-1 font-semibold text-slate-600 hover:bg-slate-100 transition"
+                              >
+                                Archive / Abandon
+                              </button>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
                             <button
                               type="button"
-                              onClick={() => handleArchiveTicket(t.ticketId)}
-                              className="rounded-lg border border-slate-300 px-2.5 py-1 font-semibold text-slate-600 hover:bg-slate-100 transition"
+                              onClick={() =>
+                                setReopenTarget({
+                                  ticketId: t.ticketId,
+                                  account: t.account,
+                                  agentName: t.agentName,
+                                  agentId: t.agentId,
+                                  issueCategory: t.issueCategory,
+                                  priorityLevel: t.priorityLevel,
+                                  ticketStatus: t.ticketStatus,
+                                  occurrenceNumber: t.occurrenceNumber ?? 1,
+                                  correctiveActionFlag:
+                                    t.correctiveActionFlag ?? "Coaching",
+                                })
+                              }
+                              className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100 transition"
                             >
-                              Archive / Abandon
+                              Reopen Thread
                             </button>
-                          ) : (
-                            <span className="text-slate-400">—</span>
-                          )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -554,6 +686,24 @@ export default function DashboardCoachingPage() {
               <p className="mt-0.5 text-xs text-slate-500">
                 Coaching records saved in Supabase
               </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => exportCoachingLogsToExcel(logs)}
+                disabled={logs.length === 0}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition disabled:opacity-50"
+              >
+                Export Excel / Sheets
+              </button>
+              <button
+                type="button"
+                onClick={() => exportCoachingLogsToPdf(logs)}
+                disabled={logs.length === 0}
+                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 transition disabled:opacity-50"
+              >
+                Export PDF
+              </button>
             </div>
           </div>
 
@@ -645,6 +795,23 @@ export default function DashboardCoachingPage() {
           )}
         </section>
       </main>
+      <AgentProfileModal
+        isOpen={profileModalOpen}
+        onClose={() => setProfileModalOpen(false)}
+        selectedAgentId={selectedAgentId}
+        onSelectAgentId={setSelectedAgentId}
+        allTickets={profileTickets}
+        recordedByRole="Trainer"
+        onAcknowledged={handleAcknowledged}
+      />
+      <ReopenTicketModal
+        isOpen={reopenTarget !== null}
+        onClose={() => setReopenTarget(null)}
+        ticket={reopenTarget}
+        actorName={displayName}
+        actorRole="Trainer"
+        onReopened={handleReopened}
+      />
     </div>
   );
 }

@@ -28,6 +28,10 @@ async function DashboardContent() {
     redirect('/dashboard/coaching')
   }
 
+  if (role === 'manager' || role === 'senior_manager') {
+    redirect('/dashboard/review')
+  }
+
   async function signOut() {
     'use server'
     const supabase = await createClient()
