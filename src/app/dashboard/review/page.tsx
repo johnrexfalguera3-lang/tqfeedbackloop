@@ -21,6 +21,16 @@ import {
   AgentTicketSummary,
 } from "@/components/AgentProfileModal";
 import { useActiveOperator } from "@/components/ActiveOperatorProvider";
+import {
+  QaRosterDrillDown,
+  CoordinatingCountersBar,
+} from "@/components/QaRosterDrillDown";
+import {
+  InterventionLogEntry,
+  QaSpecialistRosterItem,
+  computeCoordinatingCounts,
+  matchesQaSpecialist,
+} from "@/lib/philcareWorkflow";
 
 interface TicketSlaSource {
   ticket_id: string;
@@ -35,6 +45,7 @@ interface TicketSlaSource {
   acknowledged_at?: string | null;
   agent_acknowledged_at?: string | null;
   escalation_stage: string | null;
+  logged_by_name?: string | null;
 }
 
 function computeAckSla(
@@ -115,22 +126,52 @@ function DashboardReviewPageContent() {
   const [loading, setLoading] = useState(true);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [selectedSpecialist, setSelectedSpecialist] =
+    useState<QaSpecialistRosterItem | null>(null);
+  const [interventionLogs, setInterventionLogs] =
+    useState<InterventionLogEntry[]>([]);
 
   useEffect(() => {
     setScopeMode(isTrainingManager ? "all" : "mine");
   }, [isTrainingManager]);
 
   const visibleLogs = useMemo(() => {
-    if (scopeMode === "all" || !activeOperator) return logs;
-    const operatorName = activeOperator.full_name.trim().toLowerCase();
-    const operatorId = activeOperator.id;
-    return logs.filter(
-      (log) =>
-        (operatorId != null && log.operator_profile_id === operatorId) ||
-        log.logged_by_name?.trim().toLowerCase() === operatorName ||
-        log.trainer_name.trim().toLowerCase() === operatorName
+    let scopedLogs = logs;
+    if (scopeMode !== "all" && activeOperator) {
+      const operatorName = activeOperator.full_name.trim().toLowerCase();
+      const operatorId = activeOperator.id;
+      scopedLogs = logs.filter(
+        (log) =>
+          (operatorId != null && log.operator_profile_id === operatorId) ||
+          log.logged_by_name?.trim().toLowerCase() === operatorName ||
+          log.trainer_name.trim().toLowerCase() === operatorName
+      );
+    }
+    if (!selectedSpecialist) return scopedLogs;
+    const matchingTicketIds = new Set(
+      tickets
+        .filter((ticket) =>
+          matchesQaSpecialist(ticket.logged_by_name, selectedSpecialist)
+        )
+        .map((ticket) => ticket.ticket_id)
     );
-  }, [activeOperator, logs, scopeMode]);
+    return scopedLogs.filter((log) => matchingTicketIds.has(log.ticket_id));
+  }, [activeOperator, logs, scopeMode, selectedSpecialist, tickets]);
+
+  const coordinatingCounts = useMemo(() => {
+    let scopedTickets = tickets;
+    if (selectedSpecialist) {
+      scopedTickets = tickets.filter((ticket) =>
+        matchesQaSpecialist(ticket.logged_by_name, selectedSpecialist)
+      );
+    }
+    const visibleIds = new Set(scopedTickets.map((ticket) => ticket.ticket_id));
+    const scopedLogs = interventionLogs.filter((log) => visibleIds.has(log.ticket_id));
+    const reopenedCount = scopedTickets
+      .filter((ticket) => ticket.ticket_status === "Reopened")
+      .reduce((sum, ticket) => sum + 1, 0);
+    return computeCoordinatingCounts(reopenedCount, scopedLogs);
+  }, [interventionLogs, selectedSpecialist, tickets]);
 
   useEffect(() => {
     setNowMs(Date.now());
@@ -218,6 +259,11 @@ function DashboardReviewPageContent() {
       }))
     );
     setTickets((ticketsData as TicketSlaSource[]) || []);
+    const { data: interventionData } = await supabase
+      .from("ticket_intervention_logs")
+      .select("*")
+      .order("created_at", { ascending: false });
+    setInterventionLogs((interventionData as InterventionLogEntry[]) || []);
     setNowMs(Date.now());
     setLoading(false);
   }, [router, supabase]);
@@ -433,6 +479,13 @@ function DashboardReviewPageContent() {
             </span>
           )}
         </div>
+
+        <QaRosterDrillDown
+          viewerEmail={activeOperator?.email || authEmail}
+          selectedSpecialistName={selectedSpecialist?.name ?? null}
+          onSelectSpecialist={setSelectedSpecialist}
+        />
+        <CoordinatingCountersBar counts={coordinatingCounts} />
 
         <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">

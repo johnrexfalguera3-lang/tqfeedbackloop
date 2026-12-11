@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { notifyPulseEvent } from "@/lib/notifyLoop";
+import { reopenTicketWithIntervention } from "@/lib/interventionActions";
+import { getPriorityMatrixRule } from "@/lib/philcareWorkflow";
 
 export type CorrectiveActionFlag =
   | "Coaching"
@@ -58,12 +59,12 @@ export function ReopenTicketModal({
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  useEffect(() => {
-    setActionFlag(getSuggestedFlag(nextOccurrence));
-    setReason("");
-    setErrorMsg(null);
-  }, [ticket, nextOccurrence, isOpen]);
+  const [interventionRequired, setInterventionRequired] = useState(
+    getPriorityMatrixRule(ticket?.priorityLevel).defaultInterventionRecommended
+  );
+  const [interventionOwnerRole, setInterventionOwnerRole] = useState<"qa" | "trainer">(
+    getPriorityMatrixRule(ticket?.priorityLevel).defaultOwnerRole
+  );
 
   if (!isOpen || !ticket) return null;
 
@@ -82,21 +83,35 @@ export function ReopenTicketModal({
     const nowIso = new Date().toISOString();
     const cleanedReason = reason.trim();
 
-    const { error: updateError } = await supabase
-      .from("qa_audit_tickets")
-      .update({
-        ticket_status: "Reopened",
-        occurrence_number: nextOccurrence,
-        corrective_action_flag: actionFlag,
-        unclosed_reason: cleanedReason,
-      })
-      .eq("ticket_id", ticket.ticketId);
-
-    if (updateError) {
-      setErrorMsg(updateError.message);
+    try {
+      await reopenTicketWithIntervention({
+        ticketId: ticket.ticketId,
+        account: ticket.account,
+        agentName: ticket.agentName,
+        agentId: ticket.agentId,
+        priorityLevel: ticket.priorityLevel,
+        actorName,
+        actorRole: actorRole.toLowerCase() as "qa" | "trainer",
+        reason: cleanedReason,
+        interventionRequired,
+        interventionOwnerRole,
+        interventionAssigneeName: interventionOwnerRole === "trainer"
+          ? actorName
+          : undefined,
+      });
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : "Failed to reopen ticket.");
       setSaving(false);
       return;
     }
+
+    await supabase
+      .from("qa_audit_tickets")
+      .update({
+        occurrence_number: nextOccurrence,
+        corrective_action_flag: actionFlag,
+      })
+      .eq("ticket_id", ticket.ticketId);
 
     const { error: threadError } = await supabase
       .from("ticket_thread_entries")
@@ -124,37 +139,6 @@ export function ReopenTicketModal({
       occurrenceNumber: nextOccurrence,
       correctiveActionFlag: actionFlag,
       ticketStatus: "Reopened",
-    });
-
-    await supabase.from("qa_notifications").insert({
-      ticket_id: ticket.ticketId,
-      coaching_status: "Reopened",
-      message: `Ticket ${ticket.ticketId} reopened as Occurrence #${nextOccurrence} (${actionFlag}). ${cleanedReason}`,
-      target_role: actorRole === "QA" ? "trainer" : "qa",
-      actor_name: actorName,
-      is_read: false,
-      created_at: nowIso,
-    });
-
-    await notifyPulseEvent({
-      eventType: "ticket_reopened",
-      ticketId: ticket.ticketId,
-      account: ticket.account,
-      agentName: ticket.agentName,
-      agentId: ticket.agentId,
-      priorityLevel: ticket.priorityLevel,
-      actorName,
-      actorRole,
-      headline: `Ticket Reopened — Occurrence #${nextOccurrence} (${actionFlag})`,
-      summary: `${actorName} (${actorRole}) reopened ${ticket.ticketId} as Occurrence #${nextOccurrence} with progressive flag "${actionFlag}": ${cleanedReason}`,
-      details: {
-        "Occurrence #": `#${nextOccurrence}`,
-        "Progressive Action": actionFlag,
-        "Reason": cleanedReason,
-      },
-      targetPath: "/dashboard/coaching",
-      focusAction: "acknowledge",
-      actionButtonLabel: "Review Reopened Thread in Pulse",
     });
 
     setSaving(false);
@@ -248,6 +232,33 @@ export function ReopenTicketModal({
               className="mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900"
               required
             />
+          </div>
+
+          <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2">
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+              <input
+                type="checkbox"
+                checked={interventionRequired}
+                onChange={(event) => setInterventionRequired(event.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+              />
+              Assign intervention
+            </label>
+            {interventionRequired && (
+              <label className="text-xs font-semibold text-slate-700">
+                Intervention owner
+                <select
+                  value={interventionOwnerRole}
+                  onChange={(event) =>
+                    setInterventionOwnerRole(event.target.value as "qa" | "trainer")
+                  }
+                  className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
+                >
+                  <option value="trainer">Trainer</option>
+                  <option value="qa">QA</option>
+                </select>
+              </label>
+            )}
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

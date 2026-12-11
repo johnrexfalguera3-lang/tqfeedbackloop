@@ -39,6 +39,16 @@ import {
   computePriorityDeadlines,
   formatOptionBTicketId,
 } from "@/types/qaTicket";
+import {
+  QaRosterDrillDown,
+  CoordinatingCountersBar,
+} from "@/components/QaRosterDrillDown";
+import {
+  InterventionLogEntry,
+  QaSpecialistRosterItem,
+  computeCoordinatingCounts,
+  matchesQaSpecialist,
+} from "@/lib/philcareWorkflow";
 
 const CODE_TO_ACCOUNT: Record<string, AccountName> = {
   SPAVI: "SPAVI",
@@ -179,19 +189,39 @@ function DashboardIntakePageContent() {
   const [interventionTargetId, setInterventionTargetId] =
     useState<string | null>(null);
   const [interventionNotes, setInterventionNotes] = useState("");
+  const [selectedSpecialist, setSelectedSpecialist] =
+    useState<QaSpecialistRosterItem | null>(null);
+  const [interventionLogs, setInterventionLogs] = useState<InterventionLogEntry[]>([]);
   const visibleTickets = useMemo(() => {
     const accountTickets = tickets.filter((ticket) =>
       canAccessAccount(ticket.account, allowedAccounts)
     );
-    if (scopeMode === "all" || !activeOperator) return accountTickets;
+    let scopedTickets = accountTickets;
+    if (scopeMode !== "all" && activeOperator) {
     const operatorName = activeOperator.full_name.trim().toLowerCase();
     const operatorId = activeOperator.id;
-    return accountTickets.filter(
+      scopedTickets = accountTickets.filter(
       (ticket) =>
         (operatorId != null && ticket.operatorProfileId === operatorId) ||
         ticket.loggedByName?.trim().toLowerCase() === operatorName
     );
-  }, [activeOperator, allowedAccounts, scopeMode, tickets]);
+    }
+    if (!selectedSpecialist) return scopedTickets;
+    return scopedTickets.filter((ticket) =>
+      matchesQaSpecialist(ticket.loggedByName, selectedSpecialist)
+    );
+  }, [activeOperator, allowedAccounts, scopeMode, tickets, selectedSpecialist]);
+
+  const coordinatingCounts = useMemo(() => {
+    const visibleIds = new Set(visibleTickets.map((ticket) => ticket.ticketId));
+    const scopedLogs = interventionLogs.filter((log) => visibleIds.has(log.ticket_id));
+    const reopenedCount = visibleTickets
+      .filter((ticket) => ticket.ticketStatus === "Reopened")
+      .reduce((sum, ticket) => sum + (ticket.occurrenceNumber ?? 1), 0);
+    return computeCoordinatingCounts(reopenedCount, scopedLogs);
+  }, [interventionLogs, visibleTickets]);
+  const [focusedTicketId, setFocusedTicketId] = useState<string>("");
+
   useEffect(() => {
     if (!ticketParam) return;
     setFocusedTicketId(ticketParam);
@@ -217,7 +247,6 @@ function DashboardIntakePageContent() {
     }, 200);
     return () => window.clearTimeout(timer);
   }, [ticketParam, focusParam, loading]);
-  const [focusedTicketId, setFocusedTicketId] = useState<string>("");
 
   useEffect(() => {
     const ticketId = new URLSearchParams(window.location.search).get("ticket");
@@ -309,6 +338,15 @@ function DashboardIntakePageContent() {
     );
     setCoachingLogs(
       ((logData as ForwardedCoachingLog[]) || []).filter((log) =>
+        ticketIdsForAllowedAccounts.has(log.ticket_id)
+      )
+    );
+    const { data: interventionData } = await supabase
+      .from("ticket_intervention_logs")
+      .select("*")
+      .order("created_at", { ascending: false });
+    setInterventionLogs(
+      ((interventionData as InterventionLogEntry[]) || []).filter((log) =>
         ticketIdsForAllowedAccounts.has(log.ticket_id)
       )
     );
@@ -952,6 +990,13 @@ function DashboardIntakePageContent() {
           )}
         </div>
 
+        <QaRosterDrillDown
+          viewerEmail={activeOperator?.email || authEmail}
+          selectedSpecialistName={selectedSpecialist?.name ?? null}
+          onSelectSpecialist={setSelectedSpecialist}
+        />
+        <CoordinatingCountersBar counts={coordinatingCounts} />
+
         <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
           <div className="border-b border-slate-100 pb-4 mb-6">
             <h3 className="text-lg font-bold text-slate-900">
@@ -1282,6 +1327,7 @@ function DashboardIntakePageContent() {
         onAcknowledged={handleAcknowledged}
       />
       <ReopenTicketModal
+        key={reopenTarget?.ticketId ?? "closed-reopen-modal"}
         isOpen={reopenTarget !== null}
         onClose={() => setReopenTarget(null)}
         ticket={reopenTarget}

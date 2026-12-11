@@ -34,6 +34,16 @@ import {
   PriorityLevel,
   computePriorityDeadlines,
 } from "@/types/qaTicket";
+import {
+  QaRosterDrillDown,
+  CoordinatingCountersBar,
+} from "@/components/QaRosterDrillDown";
+import {
+  InterventionLogEntry,
+  QaSpecialistRosterItem,
+  computeCoordinatingCounts,
+  matchesQaSpecialist,
+} from "@/lib/philcareWorkflow";
 
 type EscalationStage =
   | "Assigned Trainer"
@@ -235,6 +245,10 @@ function DashboardCoachingPageContent() {
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
   const [resetting, setResetting] = useState<boolean>(false);
   const [resetMessage, setResetMessage] = useState<string | null>(null);
+  const [selectedSpecialist, setSelectedSpecialist] =
+    useState<QaSpecialistRosterItem | null>(null);
+  const [interventionLogs, setInterventionLogs] =
+    useState<InterventionLogEntry[]>([]);
 
   const allowedAccounts = useMemo(
     () =>
@@ -247,16 +261,27 @@ function DashboardCoachingPageContent() {
   );
 
   const visibleLogs = useMemo(() => {
-    if (scopeMode === "all" || !activeOperator) return logs;
-    const operatorName = activeOperator.full_name.trim().toLowerCase();
-    const operatorId = activeOperator.id;
-    return logs.filter(
+    let scopedLogs = logs;
+    if (scopeMode !== "all" && activeOperator) {
+      const operatorName = activeOperator.full_name.trim().toLowerCase();
+      const operatorId = activeOperator.id;
+      scopedLogs = logs.filter(
       (log) =>
         (operatorId != null && log.operatorProfileId === operatorId) ||
         log.loggedByName?.trim().toLowerCase() === operatorName ||
         log.trainerName.trim().toLowerCase() === operatorName
+      );
+    }
+    if (!selectedSpecialist) return scopedLogs;
+    const matchingTicketIds = new Set(
+      tickets
+        .filter((ticket) =>
+          matchesQaSpecialist(ticket.loggedByName, selectedSpecialist)
+        )
+        .map((ticket) => ticket.ticketId)
     );
-  }, [activeOperator, logs, scopeMode]);
+    return scopedLogs.filter((log) => matchingTicketIds.has(log.ticketId));
+  }, [activeOperator, logs, scopeMode, selectedSpecialist, tickets]);
 
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
@@ -466,6 +491,16 @@ function DashboardCoachingPageContent() {
           loggedByName: r.logged_by_name || null,
         };
       })
+    );
+
+    const { data: interventionData } = await supabase
+      .from("ticket_intervention_logs")
+      .select("*")
+      .order("created_at", { ascending: false });
+    setInterventionLogs(
+      ((interventionData as InterventionLogEntry[]) || []).filter((log) =>
+        allowedTicketIds.has(log.ticket_id)
+      )
     );
 
     setLoading(false);
@@ -763,15 +798,30 @@ function DashboardCoachingPageContent() {
       : tickets.filter(
           (ticket) => ticket.escalationStage !== "Archived / Abandoned"
         );
-    if (scopeMode === "all" || !activeOperator) return accountTickets;
-    const operatorName = activeOperator.full_name.trim().toLowerCase();
-    const operatorId = activeOperator.id;
-    return accountTickets.filter(
-      (ticket) =>
-        (operatorId != null && ticket.operatorProfileId === operatorId) ||
-        ticket.loggedByName?.trim().toLowerCase() === operatorName
+    let scopedTickets = accountTickets;
+    if (scopeMode !== "all" && activeOperator) {
+      const operatorName = activeOperator.full_name.trim().toLowerCase();
+      const operatorId = activeOperator.id;
+      scopedTickets = accountTickets.filter(
+        (ticket) =>
+          (operatorId != null && ticket.operatorProfileId === operatorId) ||
+          ticket.loggedByName?.trim().toLowerCase() === operatorName
+      );
+    }
+    if (!selectedSpecialist) return scopedTickets;
+    return scopedTickets.filter((ticket) =>
+      matchesQaSpecialist(ticket.loggedByName, selectedSpecialist)
     );
-  }, [activeOperator, scopeMode, showArchived, tickets]);
+  }, [activeOperator, scopeMode, showArchived, tickets, selectedSpecialist]);
+
+  const coordinatingCounts = useMemo(() => {
+    const visibleIds = new Set(visibleTickets.map((ticket) => ticket.ticketId));
+    const scopedLogs = interventionLogs.filter((log) => visibleIds.has(log.ticket_id));
+    const reopenedCount = visibleTickets
+      .filter((ticket) => ticket.ticketStatus === "Reopened")
+      .reduce((sum, ticket) => sum + (ticket.occurrenceNumber ?? 1), 0);
+    return computeCoordinatingCounts(reopenedCount, scopedLogs);
+  }, [interventionLogs, visibleTickets]);
 
   const profileTickets = useMemo<AgentTicketSummary[]>(
     () =>
@@ -946,6 +996,13 @@ function DashboardCoachingPageContent() {
             </span>
           )}
         </div>
+
+        <QaRosterDrillDown
+          viewerEmail={activeOperator?.email || authEmail}
+          selectedSpecialistName={selectedSpecialist?.name ?? null}
+          onSelectSpecialist={setSelectedSpecialist}
+        />
+        <CoordinatingCountersBar counts={coordinatingCounts} />
 
         {/* Assigned QA Tickets Queue */}
         <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
@@ -1350,6 +1407,7 @@ function DashboardCoachingPageContent() {
         onAcknowledged={handleAcknowledged}
       />
       <ReopenTicketModal
+        key={reopenTarget?.ticketId ?? "closed-reopen-modal"}
         isOpen={reopenTarget !== null}
         onClose={() => setReopenTarget(null)}
         ticket={reopenTarget}
