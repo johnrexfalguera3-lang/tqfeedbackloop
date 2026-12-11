@@ -144,6 +144,103 @@ function buildEmailContent(
   return { subject, text, html };
 }
 
+function buildTeamsCard(
+  payload: PulseNotifyPayload,
+  primaryActionUrl: string,
+  actionLabel: string,
+  trainerLabel: string,
+  qaLabel: string
+) {
+  const facts = [
+    { title: "Ticket", value: payload.ticketId },
+    { title: "Account", value: payload.account },
+    { title: "Agent", value: `${payload.agentName}${payload.agentId ? ` (${payload.agentId})` : ""}` },
+    { title: "Assigned QA", value: qaLabel },
+    { title: "Assigned Trainer", value: trainerLabel },
+  ];
+  if (payload.priorityLevel) {
+    facts.push({ title: "Priority", value: payload.priorityLevel });
+  }
+  if (payload.details) {
+    for (const [key, value] of Object.entries(payload.details)) {
+      if (value !== undefined && value !== null && String(value).trim()) {
+        facts.push({ title: key, value: String(value) });
+      }
+    }
+  }
+
+  return {
+    type: "message",
+    attachments: [
+      {
+        contentType: "application/vnd.microsoft.card.adaptive",
+        contentUrl: null,
+        content: {
+          $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
+          type: "AdaptiveCard",
+          version: "1.4",
+          body: [
+            {
+              type: "TextBlock",
+              text: payload.headline,
+              weight: "Bolder",
+              size: "Medium",
+              wrap: true,
+              color: "Accent",
+            },
+            {
+              type: "TextBlock",
+              text: payload.summary,
+              wrap: true,
+            },
+            {
+              type: "FactSet",
+              facts,
+            },
+          ],
+          actions: [
+            {
+              type: "Action.OpenUrl",
+              title: actionLabel,
+              url: primaryActionUrl,
+            },
+          ],
+        },
+      },
+    ],
+  };
+}
+
+async function postToTeamsWebhook(
+  webhookUrl: string,
+  payload: PulseNotifyPayload,
+  primaryActionUrl: string,
+  actionLabel: string,
+  trainerLabel: string,
+  qaLabel: string
+) {
+  const response = await fetch(webhookUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(
+      buildTeamsCard(
+        payload,
+        primaryActionUrl,
+        actionLabel,
+        trainerLabel,
+        qaLabel
+      )
+    ),
+  });
+
+  if (!response.ok) {
+    const responseText = await response.text();
+    throw new Error(
+      `Teams webhook returned ${response.status}: ${responseText.slice(0, 500)}`
+    );
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
     const payload = (await req.json()) as PulseNotifyPayload;
@@ -184,6 +281,32 @@ export async function POST(req: NextRequest) {
       envCc
     );
 
+    const teamsWebhookUrl =
+      process.env.TEAMS_TQ_FEEDBACK_WEBHOOK_URL ||
+      process.env.POWER_AUTOMATE_NOTIFY_URL ||
+      "";
+    let teamsSent = false;
+    let teamsError: string | null = null;
+
+    if (teamsWebhookUrl) {
+      try {
+        await postToTeamsWebhook(
+          teamsWebhookUrl,
+          payload,
+          primaryActionUrl,
+          actionLabel,
+          trainerLabel,
+          qaLabel
+        );
+        teamsSent = true;
+      } catch (error) {
+        teamsError =
+          error instanceof Error ? error.message : "Teams webhook failed";
+      }
+    } else {
+      teamsError = "TEAMS_TQ_FEEDBACK_WEBHOOK_URL is not configured";
+    }
+
     if (
       !process.env.SMTP_HOST ||
       !process.env.SMTP_USER ||
@@ -197,6 +320,8 @@ export async function POST(req: NextRequest) {
           "SMTP credentials or resolved recipients not configured yet.",
         resolvedRecipients: { to, cc, trainerName, trainerLabel, qaLabel },
         preview: { primaryActionUrl, coachingUrl, intakeUrl, email },
+        teamsSent,
+        teamsError,
       });
     }
 
@@ -227,6 +352,8 @@ export async function POST(req: NextRequest) {
       coachingUrl,
       intakeUrl,
       resolvedRecipients: { to, cc, trainerName, trainerLabel, qaLabel },
+      teamsSent,
+      teamsError,
     });
   } catch (error) {
     return NextResponse.json(
