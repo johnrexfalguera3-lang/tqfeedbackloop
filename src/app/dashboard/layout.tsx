@@ -81,11 +81,13 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
           ? "QA Team Leader"
           : rawRole === "qa_specialist"
             ? "QA Specialist"
-            : rawRole === "qa"
-              ? "QA"
-              : rawRole === "trainer"
-                ? "Trainer"
-                : "Management"
+            : rawRole === "qa_manager"
+              ? "QA Manager"
+              : rawRole === "qa"
+                ? "QA"
+                : rawRole === "trainer"
+                  ? "Trainer"
+                  : "Management"
       );
 
       const { data: notifications } = await supabase
