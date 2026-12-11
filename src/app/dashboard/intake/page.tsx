@@ -431,16 +431,6 @@ export default function DashboardIntakePage() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setSelectedAgentId(tickets[0]?.agentId || null);
-                  setProfileModalOpen(true);
-                }}
-                className="rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition"
-              >
-                Agent Profiles
-              </button>
-              <button
-                type="button"
                 onClick={() => exportQaTicketsToExcel(tickets)}
                 disabled={tickets.length === 0}
                 className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition disabled:opacity-50"
