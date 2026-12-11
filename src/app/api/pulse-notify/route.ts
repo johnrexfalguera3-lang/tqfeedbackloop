@@ -144,22 +144,66 @@ function buildEmailContent(
   return { subject, text, html };
 }
 
-function buildTeamsCard(
+function normalizeRoleBucket(
+  actorRole?: string
+): "qa" | "trainer" | "management" {
+  const role = (actorRole || "").toLowerCase();
+  if (role.includes("trainer")) return "trainer";
+  if (
+    role.includes("manager") ||
+    role.includes("senior") ||
+    role.includes("management") ||
+    role.includes("admin") ||
+    role.includes("lead")
+  ) {
+    return "management";
+  }
+  return "qa";
+}
+
+function buildRoleAdaptiveCard(
   payload: PulseNotifyPayload,
   primaryActionUrl: string,
   actionLabel: string,
   trainerLabel: string,
   qaLabel: string
 ) {
-  const facts = [
-    { title: "Ticket", value: payload.ticketId },
+  const roleBucket = normalizeRoleBucket(payload.actorRole);
+  const badgeText =
+    roleBucket === "qa"
+      ? "QA AUDIT LOG · TRAINER ACTION NEEDED"
+      : roleBucket === "trainer"
+        ? payload.headline.toLowerCase().includes("forward")
+          ? "TRAINER COACHING · FORWARDED TO QA"
+          : "TRAINER COACHING UPDATE"
+        : "MANAGEMENT REVIEW DECISION · TRAINER & QA LOOPED";
+  const accentColor =
+    roleBucket === "qa" ? "Accent" : roleBucket === "trainer" ? "Good" : "Warning";
+  const mentionLine =
+    roleBucket === "qa"
+      ? `**Mentioned Trainer:** ${trainerLabel}  \n**QA Logged By:** ${payload.actorName} (${payload.actorRole})`
+      : roleBucket === "management"
+        ? `**Mentioned Trainer:** ${trainerLabel}  \n**QA Looped In:** ${qaLabel}`
+        : `**QA Looped In:** ${qaLabel}  \n**Trainer:** ${trainerLabel}`;
+
+  const facts: Array<{ title: string; value: string }> = [
+    { title: "Ticket ID", value: payload.ticketId },
     { title: "Account", value: payload.account },
     { title: "Agent", value: `${payload.agentName}${payload.agentId ? ` (${payload.agentId})` : ""}` },
-    { title: "Assigned QA", value: qaLabel },
-    { title: "Assigned Trainer", value: trainerLabel },
+    { title: "Logged By", value: `${payload.actorName} (${payload.actorRole})` },
   ];
   if (payload.priorityLevel) {
     facts.push({ title: "Priority", value: payload.priorityLevel });
+  }
+  if (roleBucket === "qa") {
+    facts.push({ title: "Target Trainer", value: trainerLabel });
+    facts.push({ title: "Account QA", value: qaLabel });
+  } else if (roleBucket === "management") {
+    facts.push({ title: "Action Owner (Trainer)", value: trainerLabel });
+    facts.push({ title: "QA Visibility", value: qaLabel });
+  } else {
+    facts.push({ title: "QA Recipient", value: qaLabel });
+    facts.push({ title: "Trainer", value: trainerLabel });
   }
   if (payload.details) {
     for (const [key, value] of Object.entries(payload.details)) {
@@ -179,23 +223,48 @@ function buildTeamsCard(
           $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
           type: "AdaptiveCard",
           version: "1.4",
+          msteams: { width: "Full" },
           body: [
             {
               type: "TextBlock",
-              text: payload.headline,
+              text: badgeText,
+              size: "Small",
               weight: "Bolder",
-              size: "Medium",
+              color: accentColor,
+              spacing: "None",
+            },
+            {
+              type: "TextBlock",
+              text: payload.headline,
+              size: "Large",
+              weight: "Bolder",
               wrap: true,
-              color: "Accent",
+              spacing: "Small",
             },
             {
               type: "TextBlock",
               text: payload.summary,
               wrap: true,
+              spacing: "Small",
+            },
+            {
+              type: "Container",
+              style: "emphasis",
+              bleed: true,
+              spacing: "Medium",
+              items: [
+                {
+                  type: "TextBlock",
+                  text: mentionLine,
+                  wrap: true,
+                  size: "Small",
+                },
+              ],
             },
             {
               type: "FactSet",
               facts,
+              spacing: "Medium",
             },
           ],
           actions: [
@@ -223,7 +292,7 @@ async function postToTeamsWebhook(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(
-      buildTeamsCard(
+      buildRoleAdaptiveCard(
         payload,
         primaryActionUrl,
         actionLabel,

@@ -230,9 +230,8 @@ function DashboardReviewPageContent() {
       headline: `Coaching Review: ${updated.review_status} (${updated.ticket_id})`,
       summary: notificationMessage,
       details: {
-        "Decision": updated.review_status,
-        "Reviewer": `${displayName} (${roleLabel})`,
-        "Message / Polish Notes": updated.polish_suggestions || "—",
+        "Review Decision": updated.review_status,
+        "Reviewer Notes": updated.polish_suggestions || "None",
         "Follow-Up Required": updated.follow_up_required
           ? `Yes — ${updated.follow_up_details || "Required"}`
           : "No",

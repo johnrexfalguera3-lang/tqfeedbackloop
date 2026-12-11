@@ -407,6 +407,7 @@ function DashboardCoachingPageContent() {
       summary: `${displayName} forwarded the coaching log for ${logRow.ticketId} to QA after management review (${logRow.reviewStatus}).`,
       details: {
         "Management Review": logRow.reviewStatus,
+        "Forwarded to QA": "Yes",
         "QA Status": nextValidationStatus,
       },
       targetPath: "/dashboard/intake",
@@ -534,9 +535,12 @@ function DashboardCoachingPageContent() {
       summary: `${input.trainerName || displayName} logged status "${input.coachingStatus}" with action plan: ${input.actionPlan}`,
       details: {
         "Coaching Status": input.coachingStatus,
-        "Session Date": input.coachingDate,
+        "Coached Date": input.coachingDate,
         "Next Coaching Session": input.nextCoachingSession || "—",
         "Action Plan": input.actionPlan,
+        "Employee Commitment": input.employeeCommitment || "—",
+        "Supervisor Commitment": input.supervisorCommitment || "—",
+        "QA Status": "Pending QA Validation",
       },
       targetPath: "/dashboard/intake",
       actionButtonLabel: "View Ticket & Validate in Pulse",

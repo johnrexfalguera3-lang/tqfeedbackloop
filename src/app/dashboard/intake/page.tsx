@@ -636,6 +636,11 @@ function DashboardIntakePageContent() {
       headline: `New QA Ticket Created (${ticketId}) — ${input.account}`,
       summary: `QA ${displayName} created ticket ${ticketId} for ${input.agentName} (${input.agentId}). Trainer: please acknowledge and submit the coaching log in Pulse.`,
       details: {
+        "Audit / Finding": input.qaNotes || "—",
+        "Coaching Requirement":
+          input.priorityLevel === "High"
+            ? "Immediate coaching required"
+            : "Standard coaching",
         "Trigger Source": input.triggerSource || "QA Audit",
         "Issue Category": input.issueCategory,
         "Urgent Coaching":
