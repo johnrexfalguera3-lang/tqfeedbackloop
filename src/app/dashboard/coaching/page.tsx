@@ -1,0 +1,650 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
+import {
+  CoachingStatus,
+  NewTrainerCoachingLogInput,
+  OpenTicketOption,
+  TrainerCoachingLogForm,
+} from "@/components/TrainerCoachingLogForm";
+import {
+  PRIORITY_MATRIX,
+  PriorityLevel,
+  computePriorityDeadlines,
+} from "@/types/qaTicket";
+
+type EscalationStage =
+  | "Assigned Trainer"
+  | "Backup Trainer"
+  | "Training Supervisor"
+  | "Senior Training Manager"
+  | "Archived / Abandoned";
+
+interface TicketWithTat extends OpenTicketOption {
+  createdAt: string;
+  ackDueAt: string;
+  interventionDueAt: string;
+  escalationStage: EscalationStage;
+  isAckOverdue: boolean;
+  isInterventionOverdue: boolean;
+}
+
+interface CoachingLogRecord {
+  id: number;
+  ticketId: string;
+  trainerName: string;
+  coachingStatus: CoachingStatus;
+  coachingDate: string;
+  actionPlan: string;
+  employeeCommitment: string;
+  supervisorCommitment: string;
+  nextCoachingSession: string;
+  coachingNotes: string;
+  createdAt: string;
+}
+
+function coachingBadgeClass(status: CoachingStatus) {
+  if (status === "Coaching Completed") {
+    return "bg-emerald-50 text-emerald-700 border-emerald-200";
+  }
+  if (status === "Coaching In Progress") {
+    return "bg-indigo-50 text-indigo-700 border-indigo-200";
+  }
+  return "bg-sky-50 text-sky-700 border-sky-200";
+}
+
+function ticketStatusBadgeClass(status: string) {
+  if (status === "Validated")
+    return "bg-emerald-50 text-emerald-700 border-emerald-200";
+  if (status === "Closed")
+    return "bg-purple-50 text-purple-700 border-purple-200";
+  if (status === "Ticket In Progress")
+    return "bg-indigo-50 text-indigo-700 border-indigo-200";
+  if (status === "Ticket Acknowledged")
+    return "bg-sky-50 text-sky-700 border-sky-200";
+  return "bg-slate-100 text-slate-700 border-slate-200";
+}
+
+function computeTatAndEscalation(
+  createdAtIso: string,
+  priorityRaw: string,
+  ticketStatus: string,
+  storedAckDue?: string | null,
+  storedIntDue?: string | null,
+  storedStage?: string | null
+) {
+  const priority = (priorityRaw as PriorityLevel) || "Medium";
+  const fallback = computePriorityDeadlines(priority, createdAtIso);
+  const ackDueAt = storedAckDue || fallback.ackDueAt;
+  const interventionDueAt = storedIntDue || fallback.interventionDueAt;
+
+  const now = Date.now();
+  const ackHoursLeft =
+    Math.round(((new Date(ackDueAt).getTime() - now) / (1000 * 60 * 60)) * 10) /
+    10;
+  const interventionHoursLeft =
+    Math.round(
+      ((new Date(interventionDueAt).getTime() - now) / (1000 * 60 * 60)) * 10
+    ) / 10;
+
+  const isClosedOrValidated =
+    ticketStatus === "Closed" || ticketStatus === "Validated";
+  const isAckOverdue = ticketStatus === "Open" && ackHoursLeft <= 0;
+  const isInterventionOverdue =
+    !isClosedOrValidated && interventionHoursLeft <= 0;
+
+  let escalationStage: EscalationStage =
+    (storedStage as EscalationStage) || "Assigned Trainer";
+
+  if (!isClosedOrValidated && (isAckOverdue || isInterventionOverdue)) {
+    const overdueHours = Math.max(
+      isAckOverdue ? Math.abs(ackHoursLeft) : 0,
+      isInterventionOverdue ? Math.abs(interventionHoursLeft) : 0
+    );
+    if (overdueHours >= 72) {
+      escalationStage = "Archived / Abandoned";
+    } else if (overdueHours >= 48) {
+      escalationStage = "Senior Training Manager";
+    } else if (overdueHours >= 24) {
+      escalationStage = "Training Supervisor";
+    } else {
+      escalationStage = "Backup Trainer";
+    }
+  }
+
+  return {
+    ackDueAt,
+    interventionDueAt,
+    escalationStage,
+    isAckOverdue,
+    isInterventionOverdue,
+  };
+}
+
+export default function DashboardCoachingPage() {
+  const router = useRouter();
+  const supabase = useMemo(() => createClient(), []);
+
+  const [displayName, setDisplayName] = useState<string>("Trainer");
+  const [roleLabel, setRoleLabel] = useState<string>("TRAINER");
+  const [tickets, setTickets] = useState<TicketWithTat[]>([]);
+  const [logs, setLogs] = useState<CoachingLogRecord[]>([]);
+  const [showArchived, setShowArchived] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(true);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      router.replace("/login");
+      return;
+    }
+
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("full_name, email, role")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    const normalizedRole = profile?.role?.toLowerCase();
+    if (normalizedRole === "qa") {
+      router.replace("/dashboard/intake");
+      return;
+    }
+
+    const fallbackName = user.email ? user.email.split("@")[0] : "Trainer";
+    setDisplayName(profile?.full_name || fallbackName);
+    if (profile?.role) {
+      setRoleLabel(profile.role.toUpperCase());
+    }
+
+    const { data: ticketRows } = await supabase
+      .from("qa_audit_tickets")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    if (ticketRows) {
+      setTickets(
+        ticketRows.map((row) => {
+          const tat = computeTatAndEscalation(
+            row.created_at,
+            row.priority_level,
+            row.ticket_status,
+            row.ack_due_at,
+            row.intervention_due_at,
+            row.escalation_stage
+          );
+          return {
+            ticketId: row.ticket_id,
+            account: row.account_code,
+            agentName: row.agent_name,
+            agentId: row.agent_id,
+            priorityLevel: row.priority_level,
+            issueCategory: row.issue_category,
+            ticketStatus: row.ticket_status,
+            createdAt: row.created_at,
+            ...tat,
+          };
+        })
+      );
+    }
+
+    const { data: logRows } = await supabase
+      .from("trainer_coaching_logs")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    if (logRows) {
+      setLogs(
+        logRows.map((r) => ({
+          id: r.id,
+          ticketId: r.ticket_id,
+          trainerName: r.trainer_name,
+          coachingStatus: r.coaching_status as CoachingStatus,
+          coachingDate: r.coaching_date,
+          actionPlan: r.action_plan,
+          employeeCommitment: r.employee_commitment || "",
+          supervisorCommitment: r.supervisor_commitment || "",
+          nextCoachingSession: r.next_coaching_session || "",
+          coachingNotes: r.coaching_notes,
+          createdAt: r.created_at,
+        }))
+      );
+    }
+
+    setLoading(false);
+  }, [router, supabase]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const handleSignOut = async () => {
+    await supabase.auth.signOut();
+    router.replace("/login");
+  };
+
+  const handleArchiveTicket = async (ticketId: string) => {
+    await supabase
+      .from("qa_audit_tickets")
+      .update({
+        escalation_stage: "Archived / Abandoned",
+        ticket_status: "Closed",
+      })
+      .eq("ticket_id", ticketId);
+
+    setTickets((prev) =>
+      prev.map((t) =>
+        t.ticketId === ticketId
+          ? {
+              ...t,
+              escalationStage: "Archived / Abandoned",
+              ticketStatus: "Closed",
+              isAckOverdue: false,
+              isInterventionOverdue: false,
+            }
+          : t
+      )
+    );
+  };
+
+  const handleSubmitLog = async (input: NewTrainerCoachingLogInput) => {
+    const createdAt = new Date().toISOString();
+
+    const { data: inserted, error: insertError } = await supabase
+      .from("trainer_coaching_logs")
+      .insert({
+        ticket_id: input.ticketId,
+        trainer_name: input.trainerName,
+        coaching_status: input.coachingStatus,
+        coaching_date: input.coachingDate,
+        action_plan: input.actionPlan,
+        employee_commitment: input.employeeCommitment,
+        supervisor_commitment: input.supervisorCommitment,
+        next_coaching_session: input.nextCoachingSession || null,
+        coaching_notes: input.coachingNotes,
+        created_at: createdAt,
+      })
+      .select("id")
+      .single();
+
+    if (insertError) {
+      throw new Error(insertError.message);
+    }
+
+    const nextTicketStatus =
+      input.coachingStatus === "Coaching Completed"
+        ? "Closed"
+        : input.coachingStatus === "Coaching In Progress"
+          ? "Ticket In Progress"
+          : "Ticket Acknowledged";
+
+    const qaNotifMessage =
+      nextTicketStatus === "Closed"
+        ? `Ticket ${input.ticketId} closed by ${input.trainerName} — ready for QA validation.`
+        : `Ticket ${input.ticketId} updated to "${nextTicketStatus}" by ${input.trainerName}.`;
+
+    const updatePayload: Record<string, unknown> = {
+      ticket_status: nextTicketStatus,
+      qa_notified_at: createdAt,
+      last_qa_notification: qaNotifMessage,
+    };
+
+    if (input.coachingStatus === "Request Acknowledged") {
+      updatePayload.acknowledged_at = createdAt;
+    }
+
+    await supabase
+      .from("qa_audit_tickets")
+      .update(updatePayload)
+      .eq("ticket_id", input.ticketId);
+
+    await supabase.from("qa_notifications").insert({
+      ticket_id: input.ticketId,
+      coaching_status: input.coachingStatus,
+      message: qaNotifMessage,
+      created_at: createdAt,
+    });
+
+    setTickets((prev) =>
+      prev.map((t) =>
+        t.ticketId === input.ticketId
+          ? {
+              ...t,
+              ticketStatus: nextTicketStatus,
+              isAckOverdue: false,
+              isInterventionOverdue:
+                nextTicketStatus === "Closed" ? false : t.isInterventionOverdue,
+            }
+          : t
+      )
+    );
+
+    setLogs((prev) => [
+      {
+        id: inserted?.id ?? Date.now(),
+        ticketId: input.ticketId,
+        trainerName: input.trainerName,
+        coachingStatus: input.coachingStatus,
+        coachingDate: input.coachingDate,
+        actionPlan: input.actionPlan,
+        employeeCommitment: input.employeeCommitment,
+        supervisorCommitment: input.supervisorCommitment,
+        nextCoachingSession: input.nextCoachingSession,
+        coachingNotes: input.coachingNotes,
+        createdAt,
+      },
+      ...prev,
+    ]);
+  };
+
+  const visibleTickets = useMemo(() => {
+    if (showArchived) return tickets;
+    return tickets.filter((t) => t.escalationStage !== "Archived / Abandoned");
+  }, [tickets, showArchived]);
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <header className="bg-white border-b border-slate-200 px-6 py-4">
+        <div className="max-w-5xl mx-auto flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <img
+              src="/gicf-pulse-logo.png"
+              alt="GICF Pulse"
+              className="h-9 w-auto object-contain"
+              onError={(e) => {
+                e.currentTarget.style.display = "none";
+              }}
+            />
+            <div>
+              <h1 className="text-xl font-bold tracking-tight text-slate-900">
+                Pulse
+              </h1>
+              <p className="text-xs font-semibold uppercase tracking-widest text-indigo-600">
+                TQ Feedback Loop
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+          >
+            Sign out
+          </button>
+        </div>
+      </header>
+
+      <main className="max-w-5xl mx-auto px-6 py-8 space-y-6">
+        <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Active Session
+            </p>
+            <h2 className="mt-1 text-xl font-bold text-slate-900">
+              Welcome, {displayName}
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Acknowledge assigned QA tickets, log coaching sessions, and submit completed coaching for QA validation.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 self-start sm:self-center">
+            <span className="text-xs font-medium text-slate-500">Role:</span>
+            <span className="inline-flex items-center rounded-md bg-indigo-50 border border-indigo-200 px-2.5 py-1 text-xs font-semibold uppercase tracking-wide text-indigo-700">
+              {roleLabel}
+            </span>
+          </div>
+        </section>
+
+        {/* Assigned QA Tickets Queue */}
+        <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-4 mb-5">
+            <div>
+              <h3 className="text-lg font-bold text-slate-900">
+                Assigned QA Tickets ({visibleTickets.length})
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Escalation order: Assigned Trainer → Backup Trainer → Training Supervisor → Senior Training Manager → Archived / Abandoned.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowArchived((prev) => !prev)}
+              className="self-start sm:self-auto rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+            >
+              {showArchived
+                ? "Hide Archived / Abandoned"
+                : "Show Archived / Abandoned"}
+            </button>
+          </div>
+
+          {visibleTickets.length === 0 ? (
+            <p className="text-sm text-slate-500">No assigned tickets found.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+                <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3 rounded-tl-lg">Ticket ID</th>
+                    <th className="px-4 py-3">Account / Agent</th>
+                    <th className="px-4 py-3">Priority &amp; TAT</th>
+                    <th className="px-4 py-3">Escalation Stage</th>
+                    <th className="px-4 py-3">Ticket Status</th>
+                    <th className="px-4 py-3 rounded-tr-lg">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {visibleTickets.map((t) => {
+                    const rule =
+                      PRIORITY_MATRIX[
+                        (t.priorityLevel as PriorityLevel) || "Medium"
+                      ];
+                    return (
+                      <tr
+                        key={t.ticketId}
+                        className="hover:bg-slate-50/80 transition"
+                      >
+                        <td className="px-4 py-3.5 font-mono text-xs font-bold text-indigo-700 whitespace-nowrap">
+                          {t.ticketId}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <div className="font-medium text-slate-900">
+                            {t.account} · {t.agentName}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            ID: {t.agentId} · {t.issueCategory}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5 text-xs">
+                          <div className="font-semibold text-slate-800">
+                            {t.priorityLevel}
+                          </div>
+                          <div
+                            className={
+                              t.isAckOverdue
+                                ? "text-rose-600 font-semibold"
+                                : "text-slate-500"
+                            }
+                          >
+                            Ack: {rule.acknowledgmentTatLabel}
+                          </div>
+                          <div
+                            className={
+                              t.isInterventionOverdue
+                                ? "text-rose-600 font-semibold"
+                                : "text-slate-500"
+                            }
+                          >
+                            TAT: {rule.interventionTatLabel}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5 text-xs font-medium text-slate-700 whitespace-nowrap">
+                          {t.escalationStage}
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold ${ticketStatusBadgeClass(
+                              t.ticketStatus
+                            )}`}
+                          >
+                            {t.ticketStatus}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap text-xs">
+                          {t.escalationStage !== "Archived / Abandoned" &&
+                          t.ticketStatus !== "Closed" &&
+                          t.ticketStatus !== "Validated" ? (
+                            <button
+                              type="button"
+                              onClick={() => handleArchiveTicket(t.ticketId)}
+                              className="rounded-lg border border-slate-300 px-2.5 py-1 font-semibold text-slate-600 hover:bg-slate-100 transition"
+                            >
+                              Archive / Abandon
+                            </button>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {/* Trainer Coaching Log Form */}
+        <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
+          <div className="border-b border-slate-100 pb-4 mb-6">
+            <h3 className="text-lg font-bold text-slate-900">
+              Trainer Coaching Log
+            </h3>
+            <p className="mt-1 text-sm text-slate-500">
+              Select or copy the QA Ticket ID (
+              <code className="text-xs font-mono text-indigo-600">
+                &lt;ACCT&gt;-YYYY-NNNN
+              </code>
+              ) for your assigned account and submit your coaching log.
+            </p>
+          </div>
+
+          <TrainerCoachingLogForm
+            availableTickets={visibleTickets}
+            defaultTrainerName={displayName}
+            onSubmitLog={handleSubmitLog}
+          />
+        </section>
+
+        {/* Logged Coaching Sessions */}
+        <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-5">
+            <div>
+              <h3 className="text-lg font-bold text-slate-900">
+                Logged Coaching Sessions ({logs.length})
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Coaching records saved in Supabase
+              </p>
+            </div>
+          </div>
+
+          {loading ? (
+            <p className="text-sm text-slate-500">Loading coaching logs...</p>
+          ) : logs.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 py-10 text-center">
+              <p className="text-sm font-medium text-slate-600">
+                No coaching sessions logged yet.
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                Submit a coaching log above against an assigned QA Ticket ID.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+                <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3 rounded-tl-lg">Ticket ID</th>
+                    <th className="px-4 py-3">Trainer &amp; Dates</th>
+                    <th className="px-4 py-3">Action Plan &amp; Notes</th>
+                    <th className="px-4 py-3">Commitments</th>
+                    <th className="px-4 py-3 rounded-tr-lg">Coaching Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {logs.map((item) => (
+                    <tr
+                      key={item.id}
+                      className="hover:bg-slate-50/80 transition"
+                    >
+                      <td className="px-4 py-3.5 font-mono text-xs font-bold text-indigo-700 whitespace-nowrap">
+                        {item.ticketId}
+                      </td>
+                      <td className="px-4 py-3.5 text-xs whitespace-nowrap">
+                        <div className="font-semibold text-slate-900">
+                          {item.trainerName}
+                        </div>
+                        <div className="text-slate-500">
+                          Coached: {item.coachingDate}
+                        </div>
+                        {item.nextCoachingSession && (
+                          <div className="text-amber-700 font-medium mt-0.5">
+                            Next Session: {item.nextCoachingSession}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="font-medium text-slate-900">
+                          {item.actionPlan}
+                        </div>
+                        <div className="text-xs text-slate-500 mt-0.5">
+                          {item.coachingNotes}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs space-y-1">
+                        <div>
+                          <span className="font-semibold text-slate-700">
+                            Employee:
+                          </span>{" "}
+                          <span className="text-slate-600">
+                            {item.employeeCommitment}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="font-semibold text-slate-700">
+                            Supervisor:
+                          </span>{" "}
+                          <span className="text-slate-600">
+                            {item.supervisorCommitment}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold ${coachingBadgeClass(
+                            item.coachingStatus
+                          )}`}
+                        >
+                          {item.coachingStatus}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </main>
+    </div>
+  );
+}

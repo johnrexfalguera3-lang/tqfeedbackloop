@@ -18,8 +18,14 @@ async function DashboardContent() {
     .eq('id', user.id)
     .maybeSingle()
 
-  if (profile?.role?.toLowerCase() === 'qa') {
+  const role = profile?.role?.toLowerCase()
+
+  if (role === 'qa') {
     redirect('/dashboard/intake')
+  }
+
+  if (role === 'trainer') {
+    redirect('/dashboard/coaching')
   }
 
   async function signOut() {

@@ -11,10 +11,12 @@ import {
   ACCOUNT_CODE,
   AccountName,
   IssueCategory,
+  PRIORITY_MATRIX,
   PriorityLevel,
   QaAuditTicket,
   TicketStatus,
   TriggerSource,
+  computePriorityDeadlines,
   formatOptionBTicketId,
 } from "@/types/qaTicket";
 
@@ -43,9 +45,14 @@ interface DbTicketRow {
   ticket_status: string;
   unclosed_reason: string | null;
   created_at: string;
+  ack_due_at?: string | null;
+  intervention_due_at?: string | null;
 }
 
 function mapRowToTicket(row: DbTicketRow): QaAuditTicket {
+  const priority = (row.priority_level as PriorityLevel) || "Medium";
+  const fallbackDeadlines = computePriorityDeadlines(priority, row.created_at);
+
   return {
     ticketId: row.ticket_id,
     account: CODE_TO_ACCOUNT[row.account_code] ?? "SPAVI",
@@ -54,24 +61,34 @@ function mapRowToTicket(row: DbTicketRow): QaAuditTicket {
     agentTenure: row.agent_tenure === "Trainee" ? "Trainee" : "Regular",
     triggerSource: row.trigger_source as TriggerSource,
     issueCategory: row.issue_category as IssueCategory,
-    priorityLevel: row.priority_level as PriorityLevel,
+    priorityLevel: priority,
     callReference: row.call_reference || "N/A",
     qaNotes: row.qa_notes,
-    ticketStatus: row.ticket_status as TicketStatus,
+    ticketStatus: (row.ticket_status as TicketStatus) || "Open",
     unclosedReason: row.unclosed_reason || "",
     createdAt: row.created_at,
+    ackDueAt: row.ack_due_at || fallbackDeadlines.ackDueAt,
+    interventionDueAt:
+      row.intervention_due_at || fallbackDeadlines.interventionDueAt,
   };
 }
 
 function priorityBadgeClass(priority: PriorityLevel) {
   if (priority === "High") return "bg-rose-50 text-rose-700 border-rose-200";
-  if (priority === "Medium") return "bg-amber-50 text-amber-700 border-amber-200";
-  return "bg-sky-50 text-sky-700 border-sky-200";
+  if (priority === "Medium")
+    return "bg-amber-50 text-amber-700 border-amber-200";
+  return "bg-emerald-50 text-emerald-700 border-emerald-200";
 }
 
 function statusBadgeClass(status: TicketStatus) {
-  if (status === "Closed") return "bg-emerald-50 text-emerald-700 border-emerald-200";
-  if (status === "In Progress") return "bg-indigo-50 text-indigo-700 border-indigo-200";
+  if (status === "Validated")
+    return "bg-emerald-50 text-emerald-700 border-emerald-200";
+  if (status === "Closed")
+    return "bg-purple-50 text-purple-700 border-purple-200";
+  if (status === "Ticket In Progress")
+    return "bg-indigo-50 text-indigo-700 border-indigo-200";
+  if (status === "Ticket Acknowledged")
+    return "bg-sky-50 text-sky-700 border-sky-200";
   return "bg-slate-100 text-slate-700 border-slate-200";
 }
 
@@ -101,6 +118,12 @@ export default function DashboardIntakePage() {
       .eq("id", user.id)
       .maybeSingle();
 
+    const normalizedRole = profile?.role?.toLowerCase();
+    if (normalizedRole === "trainer") {
+      router.replace("/dashboard/coaching");
+      return;
+    }
+
     const fallbackName = user.email ? user.email.split("@")[0] : "qatestuser";
     setDisplayName(profile?.full_name || fallbackName);
     if (profile?.role) {
@@ -125,6 +148,21 @@ export default function DashboardIntakePage() {
   const handleSignOut = async () => {
     await supabase.auth.signOut();
     router.replace("/login");
+  };
+
+  const handleValidateTicket = async (ticketId: string) => {
+    const { error } = await supabase
+      .from("qa_audit_tickets")
+      .update({ ticket_status: "Validated" })
+      .eq("ticket_id", ticketId);
+
+    if (!error) {
+      setTickets((prev) =>
+        prev.map((t) =>
+          t.ticketId === ticketId ? { ...t, ticketStatus: "Validated" } : t
+        )
+      );
+    }
   };
 
   const handleSubmitTicket = async (
@@ -154,6 +192,10 @@ export default function DashboardIntakePage() {
 
     const ticketId = formatOptionBTicketId(input.account, maxSeq + 1, year);
     const createdAt = new Date().toISOString();
+    const { ackDueAt, interventionDueAt } = computePriorityDeadlines(
+      input.priorityLevel,
+      createdAt
+    );
 
     const { error: insertError } = await supabase
       .from("qa_audit_tickets")
@@ -171,6 +213,8 @@ export default function DashboardIntakePage() {
         ticket_status: input.ticketStatus,
         unclosed_reason: input.unclosedReason || null,
         created_at: createdAt,
+        ack_due_at: ackDueAt,
+        intervention_due_at: interventionDueAt,
       });
 
     if (insertError) {
@@ -181,6 +225,8 @@ export default function DashboardIntakePage() {
       ...input,
       ticketId,
       createdAt,
+      ackDueAt,
+      interventionDueAt,
     };
 
     setTickets((prev) => [createdTicket, ...prev]);
@@ -189,9 +235,8 @@ export default function DashboardIntakePage() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Top Navbar matching Pulse / Login theme */}
       <header className="bg-white border-b border-slate-200 px-6 py-4">
-        <div className="max-w-5xl mx-auto flex items-center justify-between">
+        <div className="max-w-5xl mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <img
               src="/gicf-pulse-logo.png"
@@ -222,7 +267,6 @@ export default function DashboardIntakePage() {
       </header>
 
       <main className="max-w-5xl mx-auto px-6 py-8 space-y-6">
-        {/* Welcome Banner */}
         <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
@@ -232,7 +276,7 @@ export default function DashboardIntakePage() {
               Welcome, {displayName}
             </h2>
             <p className="mt-1 text-sm text-slate-500">
-              Log QA audit findings and route coaching escalations across accounts.
+              Log QA audit findings and validate completed coaching interventions.
             </p>
           </div>
           <div className="flex items-center gap-2 self-start sm:self-center">
@@ -243,21 +287,23 @@ export default function DashboardIntakePage() {
           </div>
         </section>
 
-        {/* QA Audit Intake Card */}
         <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
           <div className="border-b border-slate-100 pb-4 mb-6">
             <h3 className="text-lg font-bold text-slate-900">
               QA Audit Intake Form
             </h3>
             <p className="mt-1 text-sm text-slate-500">
-              Generates an Option B ticket ID (<code className="text-xs font-mono text-indigo-600">&lt;ACCT&gt;-YYYY-NNNN</code>) and saves directly to the feedback tracker.
+              Generates an Option B ticket ID (
+              <code className="text-xs font-mono text-indigo-600">
+                &lt;ACCT&gt;-YYYY-NNNN
+              </code>
+              ) with automatic Priority TAT deadlines.
             </p>
           </div>
 
           <QaAuditIntakeForm onSubmitTicket={handleSubmitTicket} />
         </section>
 
-        {/* Saved Tickets Card */}
         <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
           <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-5">
             <div>
@@ -290,53 +336,87 @@ export default function DashboardIntakePage() {
                     <th className="px-4 py-3">Account</th>
                     <th className="px-4 py-3">Agent</th>
                     <th className="px-4 py-3">Category / Trigger</th>
-                    <th className="px-4 py-3">Priority</th>
-                    <th className="px-4 py-3">Call Ref</th>
-                    <th className="px-4 py-3 rounded-tr-lg">Status</th>
+                    <th className="px-4 py-3">Priority &amp; TAT</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3 rounded-tr-lg">QA Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
-                  {tickets.map((t) => (
-                    <tr key={t.ticketId} className="hover:bg-slate-50/80 transition">
-                      <td className="px-4 py-3.5 font-mono text-xs font-bold text-indigo-700 whitespace-nowrap">
-                        {t.ticketId}
-                      </td>
-                      <td className="px-4 py-3.5 font-medium text-slate-800 whitespace-nowrap">
-                        {t.account}
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <div className="font-medium text-slate-900">{t.agentName}</div>
-                        <div className="text-xs text-slate-500">
-                          {t.agentId} · {t.agentTenure}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <div className="font-medium text-slate-800">{t.issueCategory}</div>
-                        <div className="text-xs text-slate-500">{t.triggerSource}</div>
-                      </td>
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold ${priorityBadgeClass(
-                            t.priorityLevel
-                          )}`}
-                        >
-                          {t.priorityLevel}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5 font-mono text-xs text-slate-600 whitespace-nowrap">
-                        {t.callReference}
-                      </td>
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold ${statusBadgeClass(
-                            t.ticketStatus
-                          )}`}
-                        >
-                          {t.ticketStatus}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                  {tickets.map((t) => {
+                    const rule = PRIORITY_MATRIX[t.priorityLevel];
+                    return (
+                      <tr
+                        key={t.ticketId}
+                        className="hover:bg-slate-50/80 transition"
+                      >
+                        <td className="px-4 py-3.5 font-mono text-xs font-bold text-indigo-700 whitespace-nowrap">
+                          {t.ticketId}
+                        </td>
+                        <td className="px-4 py-3.5 font-medium text-slate-800 whitespace-nowrap">
+                          {t.account}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <div className="font-medium text-slate-900">
+                            {t.agentName}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            {t.agentId} · {t.agentTenure}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <div className="font-medium text-slate-800">
+                            {t.issueCategory}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            {t.triggerSource}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <span
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold ${priorityBadgeClass(
+                              t.priorityLevel
+                            )}`}
+                          >
+                            {t.priorityLevel}
+                          </span>
+                          <div className="mt-1 text-[11px] text-slate-500">
+                            Ack: {rule.acknowledgmentTatLabel}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            TAT: {rule.interventionTatLabel}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold ${statusBadgeClass(
+                              t.ticketStatus
+                            )}`}
+                          >
+                            {t.ticketStatus}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap text-xs">
+                          {t.ticketStatus === "Closed" ? (
+                            <button
+                              type="button"
+                              onClick={() => handleValidateTicket(t.ticketId)}
+                              className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700 transition"
+                            >
+                              Validate Coaching
+                            </button>
+                          ) : t.ticketStatus === "Validated" ? (
+                            <span className="font-semibold text-emerald-700">
+                              Validated ✓
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">
+                              Awaiting Trainer
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
