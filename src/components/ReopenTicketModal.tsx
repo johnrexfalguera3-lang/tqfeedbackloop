@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { notifyPulseEvent } from "@/lib/notifyLoop";
 
 export type CorrectiveActionFlag =
   | "Coaching"
@@ -124,6 +125,27 @@ export function ReopenTicketModal({
       correctiveActionFlag: actionFlag,
       ticketStatus: "Reopened",
     });
+
+    await notifyPulseEvent({
+      eventType: "ticket_reopened",
+      ticketId: ticket.ticketId,
+      account: ticket.account,
+      agentName: ticket.agentName,
+      agentId: ticket.agentId,
+      priorityLevel: ticket.priorityLevel,
+      actorName,
+      actorRole,
+      headline: `Ticket Reopened — Occurrence #${nextOccurrence} (${actionFlag})`,
+      summary: `${actorName} (${actorRole}) reopened ${ticket.ticketId} as Occurrence #${nextOccurrence} with progressive flag "${actionFlag}": ${cleanedReason}`,
+      details: {
+        "Occurrence #": `#${nextOccurrence}`,
+        "Progressive Action": actionFlag,
+        "Reason": cleanedReason,
+      },
+      targetPath: "/dashboard/coaching",
+      actionButtonLabel: "Review Reopened Thread in Pulse",
+    });
+
     setSaving(false);
     onClose();
   };

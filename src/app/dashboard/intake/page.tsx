@@ -20,6 +20,7 @@ import {
   ReopenableTicket,
   CorrectiveActionFlag,
 } from "@/components/ReopenTicketModal";
+import { notifyPulseEvent } from "@/lib/notifyLoop";
 import {
   ACCOUNT_CODE,
   AccountName,
@@ -259,11 +260,28 @@ export default function DashboardIntakePage() {
       .eq("ticket_id", ticketId);
 
     if (!error) {
+      const ticket = tickets.find((item) => item.ticketId === ticketId);
       setTickets((prev) =>
         prev.map((t) =>
           t.ticketId === ticketId ? { ...t, ticketStatus: "Validated" } : t
         )
       );
+      if (ticket) {
+        await notifyPulseEvent({
+          eventType: "ticket_validated",
+          ticketId,
+          account: ticket.account,
+          agentName: ticket.agentName,
+          agentId: ticket.agentId,
+          priorityLevel: ticket.priorityLevel,
+          actorName: displayName,
+          actorRole: "QA",
+          headline: `Ticket Validated (${ticketId})`,
+          summary: `QA ${displayName} validated coaching for ticket ${ticketId}.`,
+          targetPath: "/dashboard/coaching",
+          actionButtonLabel: "View Validated Ticket in Pulse",
+        });
+      }
     }
   };
 
@@ -330,6 +348,30 @@ export default function DashboardIntakePage() {
       ackDueAt,
       interventionDueAt,
     };
+
+    await notifyPulseEvent({
+      eventType: "ticket_created",
+      ticketId,
+      account: input.account,
+      agentName: input.agentName,
+      agentId: input.agentId,
+      priorityLevel: input.priorityLevel,
+      actorName: displayName,
+      actorRole: "QA",
+      headline: `New QA Ticket Created (${ticketId}) — ${input.account}`,
+      summary: `QA ${displayName} created ticket ${ticketId} for ${input.agentName} (${input.agentId}). Trainer: please acknowledge and submit the coaching log in Pulse.`,
+      details: {
+        "Trigger Source": input.triggerSource || "QA Audit",
+        "Issue Category": input.issueCategory,
+        "Urgent Coaching":
+          input.priorityLevel === "High"
+            ? "Yes (Immediate)"
+            : "No",
+        "QA Notes": input.qaNotes || "—",
+      },
+      targetPath: "/dashboard/coaching",
+      actionButtonLabel: "Acknowledge & Log Coaching in Pulse",
+    });
 
     setTickets((prev) => [createdTicket, ...prev]);
     return createdTicket;

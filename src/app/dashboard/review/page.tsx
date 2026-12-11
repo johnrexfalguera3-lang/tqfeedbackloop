@@ -15,12 +15,14 @@ import {
   exportTrainerSlaToExcel,
   exportTrainerSlaToPdf,
 } from "@/lib/exportLogs";
+import { notifyPulseEvent } from "@/lib/notifyLoop";
 
 interface TicketSlaSource {
   ticket_id: string;
   account_code?: string | null;
   account?: string | null;
   agent_name: string;
+  agent_id?: string | null;
   priority_level: string;
   ticket_status: string;
   ack_due_at: string | null;
@@ -179,6 +181,36 @@ export default function DashboardReviewPage() {
       coaching_status: updated.review_status,
       message: notificationMessage,
       is_read: false,
+    });
+
+    const matchedTicket = tickets.find(
+      (ticket) => ticket.ticket_id === updated.ticket_id
+    );
+
+    await notifyPulseEvent({
+      eventType: "manager_review",
+      ticketId: updated.ticket_id,
+      account: matchedTicket?.account_code || matchedTicket?.account || "General",
+      agentName: matchedTicket?.agent_name || "Agent",
+      agentId: matchedTicket?.agent_id || undefined,
+      priorityLevel: matchedTicket?.priority_level,
+      actorName: displayName,
+      actorRole: roleLabel,
+      headline: `Coaching Review: ${updated.review_status} (${updated.ticket_id})`,
+      summary: notificationMessage,
+      details: {
+        "Decision": updated.review_status,
+        "Reviewer": `${displayName} (${roleLabel})`,
+        "Message / Polish Notes": updated.polish_suggestions || "—",
+        "Follow-Up Required": updated.follow_up_required
+          ? `Yes — ${updated.follow_up_details || "Required"}`
+          : "No",
+      },
+      targetPath: "/dashboard/coaching",
+      actionButtonLabel:
+        updated.review_status === "Approved"
+          ? "Close / Submit Ticket in Pulse"
+          : "Redo / Revise Coaching Log in Pulse",
     });
   };
 

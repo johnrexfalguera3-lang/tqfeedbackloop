@@ -22,6 +22,7 @@ import {
   ReopenableTicket,
   CorrectiveActionFlag,
 } from "@/components/ReopenTicketModal";
+import { notifyPulseEvent } from "@/lib/notifyLoop";
 import {
   PRIORITY_MATRIX,
   PriorityLevel,
@@ -308,6 +309,10 @@ export default function DashboardCoachingPage() {
 
   const handleSubmitLog = async (input: NewTrainerCoachingLogInput) => {
     const createdAt = new Date().toISOString();
+    const isRedo = Boolean(redoTicketId);
+    const matchedTicket = tickets.find(
+      (ticket) => ticket.ticketId === input.ticketId
+    );
 
     const { data: inserted, error: insertError } = await supabase
       .from("trainer_coaching_logs")
@@ -362,6 +367,44 @@ export default function DashboardCoachingPage() {
       coaching_status: input.coachingStatus,
       message: qaNotifMessage,
       created_at: createdAt,
+    });
+
+    if (input.coachingStatus === "Request Acknowledged") {
+      await notifyPulseEvent({
+        eventType: "ticket_acknowledged",
+        ticketId: input.ticketId,
+        account: matchedTicket?.account || "General",
+        agentName: matchedTicket?.agentName || "Agent",
+        agentId: matchedTicket?.agentId,
+        priorityLevel: matchedTicket?.priorityLevel,
+        actorName: displayName,
+        actorRole: "Trainer",
+        headline: `Ticket Acknowledged (${input.ticketId}) by ${displayName}`,
+        summary: `Trainer ${displayName} acknowledged ticket ${input.ticketId} for ${matchedTicket?.agentName || "Agent"} and moved status to Ticket Acknowledged.`,
+        targetPath: "/dashboard/coaching",
+        actionButtonLabel: "Open Coaching Log in Pulse",
+      });
+    }
+
+    await notifyPulseEvent({
+      eventType: isRedo ? "coaching_redone" : "coaching_logged",
+      ticketId: input.ticketId,
+      account: matchedTicket?.account || "General",
+      agentName: matchedTicket?.agentName || "Agent",
+      agentId: matchedTicket?.agentId,
+      priorityLevel: matchedTicket?.priorityLevel,
+      actorName: input.trainerName || displayName,
+      actorRole: "Trainer",
+      headline: `${isRedo ? "Coaching Log Redone/Revised" : "Coaching Log Submitted"} (${input.ticketId})`,
+      summary: `${input.trainerName || displayName} logged status "${input.coachingStatus}" with action plan: ${input.actionPlan}`,
+      details: {
+        "Coaching Status": input.coachingStatus,
+        "Session Date": input.coachingDate,
+        "Next Coaching Session": input.nextCoachingSession || "—",
+        "Action Plan": input.actionPlan,
+      },
+      targetPath: "/dashboard/intake",
+      actionButtonLabel: "View Ticket & Validate in Pulse",
     });
 
     setTickets((prev) =>
