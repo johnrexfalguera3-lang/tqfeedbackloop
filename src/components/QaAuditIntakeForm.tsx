@@ -6,6 +6,7 @@ import {
   AccountName,
   AgentTenure,
   IssueCategory,
+  PRIORITY_MATRIX,
   PriorityLevel,
   QaAuditTicket,
   TicketStatus,
@@ -33,16 +34,32 @@ const ISSUE_CATEGORIES: IssueCategory[] = [
 
 const PRIORITY_LEVELS: PriorityLevel[] = ["High", "Medium", "Low"];
 
-export type NewQaAuditTicketInput = Omit<QaAuditTicket, "ticketId" | "createdAt">;
+export type NewQaAuditTicketInput = Omit<
+  QaAuditTicket,
+  "ticketId" | "createdAt" | "ackDueAt" | "interventionDueAt"
+>;
 
 interface QaAuditIntakeFormProps {
-  onSubmitTicket: (ticketInput: NewQaAuditTicketInput) => Promise<QaAuditTicket | void>;
+  onSubmitTicket: (
+    ticketInput: NewQaAuditTicketInput
+  ) => Promise<QaAuditTicket | void>;
 }
 
 const inputClass =
   "mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 shadow-xs transition focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20";
 
-const labelClass = "block text-xs font-semibold uppercase tracking-wider text-slate-600";
+const labelClass =
+  "block text-xs font-semibold uppercase tracking-wider text-slate-600";
+
+function priorityCalloutClass(priority: PriorityLevel) {
+  if (priority === "High") {
+    return "border-rose-200 bg-rose-50/70 text-rose-950";
+  }
+  if (priority === "Medium") {
+    return "border-amber-200 bg-amber-50/70 text-amber-950";
+  }
+  return "border-emerald-200 bg-emerald-50/70 text-emerald-950";
+}
 
 export function QaAuditIntakeForm({ onSubmitTicket }: QaAuditIntakeFormProps) {
   const [account, setAccount] = useState<AccountName>("SPAVI");
@@ -50,7 +67,8 @@ export function QaAuditIntakeForm({ onSubmitTicket }: QaAuditIntakeFormProps) {
   const [agentId, setAgentId] = useState("");
   const [agentTenure, setAgentTenure] = useState<AgentTenure>("Regular");
   const [triggerSource, setTriggerSource] = useState<TriggerSource>("Error");
-  const [issueCategory, setIssueCategory] = useState<IssueCategory>("Process Error");
+  const [issueCategory, setIssueCategory] =
+    useState<IssueCategory>("Process Error");
   const [priorityLevel, setPriorityLevel] = useState<PriorityLevel>("Medium");
   const [callReference, setCallReference] = useState("");
   const [qaNotes, setQaNotes] = useState("");
@@ -59,6 +77,8 @@ export function QaAuditIntakeForm({ onSubmitTicket }: QaAuditIntakeFormProps) {
   const [lastCreatedId, setLastCreatedId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const selectedRule = PRIORITY_MATRIX[priorityLevel];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,7 +110,9 @@ export function QaAuditIntakeForm({ onSubmitTicket }: QaAuditIntakeFormProps) {
       setQaNotes("");
       setUnclosedReason("");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to save ticket.");
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to save ticket."
+      );
     } finally {
       setSubmitting(false);
     }
@@ -279,6 +301,33 @@ export function QaAuditIntakeForm({ onSubmitTicket }: QaAuditIntakeFormProps) {
         </div>
       </div>
 
+      {/* Live Training Intervention Matrix Callout */}
+      <div
+        className={`rounded-xl border p-4 text-xs space-y-2 ${priorityCalloutClass(
+          priorityLevel
+        )}`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-bold uppercase tracking-wider">
+            {priorityLevel.toUpperCase()} Priority — Training Intervention Guide
+          </span>
+          <div className="flex flex-wrap gap-2 font-semibold">
+            <span className="rounded-md bg-white/80 px-2.5 py-0.5 border border-black/10">
+              Ack TAT: {selectedRule.acknowledgmentTatLabel}
+            </span>
+            <span className="rounded-md bg-white/80 px-2.5 py-0.5 border border-black/10">
+              Intervention TAT: {selectedRule.interventionTatLabel}
+            </span>
+          </div>
+        </div>
+        <p>
+          <strong>Requirement:</strong> {selectedRule.requirement}
+        </p>
+        <p>
+          <strong>Recommended Action:</strong> {selectedRule.recommendedAction}
+        </p>
+      </div>
+
       {/* Conditional Unclosed / Pending Reason */}
       {ticketStatus !== "Closed" && (
         <div>
@@ -299,7 +348,10 @@ export function QaAuditIntakeForm({ onSubmitTicket }: QaAuditIntakeFormProps) {
       {/* Call Reference */}
       <div>
         <label htmlFor="callReference" className={labelClass}>
-          Call Reference <span className="normal-case font-normal text-slate-400">(Call ID, if available)</span>
+          Call Reference{" "}
+          <span className="normal-case font-normal text-slate-400">
+            (Call ID, if available)
+          </span>
         </label>
         <input
           id="callReference"
