@@ -32,6 +32,7 @@ export interface NewTrainerCoachingLogInput {
 interface TrainerCoachingLogFormProps {
   availableTickets: OpenTicketOption[];
   defaultTrainerName?: string;
+  initialTicketId?: string;
   onSubmitLog: (input: NewTrainerCoachingLogInput) => Promise<void>;
 }
 
@@ -53,10 +54,11 @@ const labelClass =
 export function TrainerCoachingLogForm({
   availableTickets,
   defaultTrainerName = "",
+  initialTicketId = "",
   onSubmitLog,
 }: TrainerCoachingLogFormProps) {
   const [ticketId, setTicketId] = useState<string>(
-    availableTickets[0]?.ticketId ?? ""
+    initialTicketId || availableTickets[0]?.ticketId || ""
   );
   const [copiedId, setCopiedId] = useState<boolean>(false);
   const [trainerName, setTrainerName] = useState<string>(defaultTrainerName);
@@ -81,6 +83,12 @@ export function TrainerCoachingLogForm({
       setTicketId(availableTickets[0].ticketId);
     }
   }, [availableTickets, ticketId]);
+
+  useEffect(() => {
+    if (initialTicketId) {
+      setTicketId(initialTicketId);
+    }
+  }, [initialTicketId]);
 
   useEffect(() => {
     if (defaultTrainerName && !trainerName) {

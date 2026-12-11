@@ -61,6 +61,12 @@ interface CoachingLogRecord {
   nextCoachingSession: string;
   coachingNotes: string;
   createdAt: string;
+  reviewStatus?: string;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  polishSuggestions?: string;
+  followUpRequired?: boolean;
+  followUpDetails?: string;
 }
 
 function coachingBadgeClass(status: CoachingStatus) {
@@ -157,6 +163,7 @@ export default function DashboardCoachingPage() {
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [reopenTarget, setReopenTarget] =
     useState<ReopenableTicket | null>(null);
+  const [redoTicketId, setRedoTicketId] = useState<string>("");
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -253,6 +260,12 @@ export default function DashboardCoachingPage() {
           nextCoachingSession: r.next_coaching_session || "",
           coachingNotes: r.coaching_notes,
           createdAt: r.created_at,
+          reviewStatus: r.review_status || "Pending Review",
+          reviewedBy: r.reviewed_by || null,
+          reviewedAt: r.reviewed_at || null,
+          polishSuggestions: r.polish_suggestions || undefined,
+          followUpRequired: Boolean(r.follow_up_required),
+          followUpDetails: r.follow_up_details || undefined,
         }))
       );
     }
@@ -378,9 +391,14 @@ export default function DashboardCoachingPage() {
         nextCoachingSession: input.nextCoachingSession,
         coachingNotes: input.coachingNotes,
         createdAt,
+        reviewStatus: "Pending Review",
+        polishSuggestions: undefined,
+        followUpRequired: false,
+        followUpDetails: undefined,
       },
       ...prev,
     ]);
+    setRedoTicketId("");
   };
 
   const visibleTickets = useMemo(() => {
@@ -702,6 +720,7 @@ export default function DashboardCoachingPage() {
           <TrainerCoachingLogForm
             availableTickets={visibleTickets}
             defaultTrainerName={displayName}
+            initialTicketId={redoTicketId}
             onSubmitLog={handleSubmitLog}
           />
         </section>
@@ -816,6 +835,53 @@ export default function DashboardCoachingPage() {
                         >
                           {item.coachingStatus}
                         </span>
+                        {item.reviewStatus && (
+                          <div className="mt-2 space-y-1 whitespace-normal">
+                            <span
+                              className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                                item.reviewStatus === "Approved"
+                                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                  : item.reviewStatus === "Update Requested"
+                                    ? "border-amber-200 bg-amber-50 text-amber-800"
+                                    : item.reviewStatus === "Declined"
+                                      ? "border-rose-200 bg-rose-50 text-rose-700"
+                                      : "border-slate-200 bg-slate-100 text-slate-700"
+                              }`}
+                            >
+                              Review: {item.reviewStatus}
+                            </span>
+                            {item.polishSuggestions && (
+                              <div className="max-w-64 text-[11px] text-slate-600">
+                                {item.polishSuggestions}
+                              </div>
+                            )}
+                            {item.followUpRequired && (
+                              <div className="max-w-64 text-[11px] font-medium text-amber-800">
+                                Follow-up: {item.followUpDetails || "Required"}
+                              </div>
+                            )}
+                            {item.reviewStatus === "Approved" && (
+                              <div className="max-w-64 text-[11px] font-semibold text-emerald-700">
+                                Approved to close/submit and update QA.
+                              </div>
+                            )}
+                            {(item.reviewStatus === "Update Requested" ||
+                              item.reviewStatus === "Declined") && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRedoTicketId(item.ticketId);
+                                  document
+                                    .getElementById("ticketId")
+                                    ?.scrollIntoView({ behavior: "smooth" });
+                                }}
+                                className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                              >
+                                Redo / Revise Coaching Log
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))}

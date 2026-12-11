@@ -166,10 +166,20 @@ export default function DashboardReviewPage() {
     router.replace("/login");
   };
 
-  const handleReviewSaved = (updated: CoachingLogForReview) => {
+  const handleReviewSaved = async (
+    updated: CoachingLogForReview,
+    notificationMessage: string
+  ) => {
     setLogs((previous) =>
       previous.map((item) => (item.id === updated.id ? updated : item))
     );
+
+    await supabase.from("qa_notifications").insert({
+      ticket_id: updated.ticket_id,
+      coaching_status: updated.review_status,
+      message: notificationMessage,
+      is_read: false,
+    });
   };
 
   const coachingExportRows: CoachingExportRow[] = useMemo(

@@ -32,7 +32,10 @@ interface ManagerReviewPanelProps {
   logs: CoachingLogForReview[];
   reviewerName: string;
   reviewerRole: string;
-  onReviewSaved: (updated: CoachingLogForReview) => void;
+  onReviewSaved: (
+    updated: CoachingLogForReview,
+    notificationMessage: string
+  ) => void | Promise<void>;
 }
 
 function reviewBadgeClass(status: ReviewDecisionStatus) {
@@ -57,29 +60,74 @@ function SingleLogReviewCard({
   log: CoachingLogForReview;
   reviewerName: string;
   reviewerRole: string;
-  onReviewSaved: (updated: CoachingLogForReview) => void;
+  onReviewSaved: (
+    updated: CoachingLogForReview,
+    notificationMessage: string
+  ) => void | Promise<void>;
 }) {
   const supabase = useMemo(() => createClient(), []);
-
   const [decision, setDecision] = useState<ReviewDecisionStatus>(
     log.review_status === "Pending Review" ? "Approved" : log.review_status
   );
-  const [polishSuggestions, setPolishSuggestions] = useState(log.polish_suggestions || "");
-  const [followUpRequired, setFollowUpRequired] = useState(Boolean(log.follow_up_required));
-  const [followUpDetails, setFollowUpDetails] = useState(log.follow_up_details || "");
+  const [reviewerMessage, setReviewerMessage] = useState(
+    log.polish_suggestions || ""
+  );
+  const [followUpRequired, setFollowUpRequired] = useState(
+    Boolean(log.follow_up_required)
+  );
+  const [followUpDetails, setFollowUpDetails] = useState(
+    log.follow_up_details || ""
+  );
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const needsMessage =
+    decision === "Declined" || decision === "Update Requested";
+
+  const buildTrainerNotification = (selectedDecision: ReviewDecisionStatus) => {
+    const noteText = reviewerMessage.trim();
+    const followUpText =
+      followUpRequired && followUpDetails.trim()
+        ? ` Follow-up required: ${followUpDetails.trim()}`
+        : followUpRequired
+          ? " Follow-up required."
+          : "";
+
+    if (selectedDecision === "Approved") {
+      return `Coaching log for ${log.ticket_id} was APPROVED by ${reviewerName} (${reviewerRole}). You can now close/submit the ticket and update QA.${noteText ? ` Notes: ${noteText}` : ""}${followUpText}`;
+    }
+    if (selectedDecision === "Declined") {
+      return `Coaching log for ${log.ticket_id} was DECLINED by ${reviewerName} (${reviewerRole}): ${noteText}. Please redo/revise the coaching log before closing the ticket and updating QA.${followUpText}`;
+    }
+    return `Update / Redo REQUESTED for coaching log ${log.ticket_id} by ${reviewerName} (${reviewerRole}): ${noteText}. Please redo/revise the coaching log before closing the ticket and updating QA.${followUpText}`;
+  };
 
   const handleSaveReview = async (event: React.FormEvent) => {
     event.preventDefault();
     setErrorMsg(null);
     setFeedback(null);
-    setSaving(true);
 
+    if (needsMessage && !reviewerMessage.trim()) {
+      setErrorMsg(
+        `Please enter a message explaining why this coaching log is being ${
+          decision === "Declined" ? "declined" : "sent back for update/redo"
+        }.`
+      );
+      return;
+    }
+    if (followUpRequired && !followUpDetails.trim()) {
+      setErrorMsg("Please enter the required Trainer follow-up details.");
+      return;
+    }
+
+    setSaving(true);
     const reviewedAt = new Date().toISOString();
-    const cleanedPolish = polishSuggestions.trim() || null;
-    const cleanedFollowUp = followUpRequired ? followUpDetails.trim() || null : null;
+    const cleanedMessage = reviewerMessage.trim() || null;
+    const cleanedFollowUp = followUpRequired
+      ? followUpDetails.trim() || null
+      : null;
+    const notificationMessage = buildTrainerNotification(decision);
 
     const { error } = await supabase
       .from("trainer_coaching_logs")
@@ -87,7 +135,7 @@ function SingleLogReviewCard({
         review_status: decision,
         reviewed_by: reviewerName,
         reviewed_at: reviewedAt,
-        polish_suggestions: cleanedPolish,
+        polish_suggestions: cleanedMessage,
         follow_up_required: followUpRequired,
         follow_up_details: cleanedFollowUp,
       })
@@ -99,19 +147,13 @@ function SingleLogReviewCard({
       return;
     }
 
-    const summaryParts = [`Decision: ${decision}`];
-    if (cleanedPolish) summaryParts.push(`Polish: ${cleanedPolish}`);
-    if (followUpRequired) {
-      summaryParts.push(`Follow-Up Required${cleanedFollowUp ? `: ${cleanedFollowUp}` : ""}`);
-    }
-
     await supabase.from("ticket_thread_entries").insert({
       ticket_id: log.ticket_id,
       entry_type: "Manager Review",
       occurrence_number: 1,
       actor_name: reviewerName,
       actor_role: reviewerRole.toUpperCase(),
-      summary: summaryParts.join(" · "),
+      summary: notificationMessage,
       created_at: reviewedAt,
     });
 
@@ -120,13 +162,13 @@ function SingleLogReviewCard({
       review_status: decision,
       reviewed_by: reviewerName,
       reviewed_at: reviewedAt,
-      polish_suggestions: cleanedPolish,
+      polish_suggestions: cleanedMessage,
       follow_up_required: followUpRequired,
       follow_up_details: cleanedFollowUp,
     };
 
-    onReviewSaved(updatedRecord);
-    setFeedback(`Saved "${decision}" review for ${log.ticket_id}.`);
+    await onReviewSaved(updatedRecord, notificationMessage);
+    setFeedback(`Saved "${decision}" and notified ${log.trainer_name}.`);
     setSaving(false);
   };
 
@@ -148,14 +190,8 @@ function SingleLogReviewCard({
           <p className="mt-1 text-sm font-semibold text-slate-900">Action Plan: {log.action_plan}</p>
           <p className="mt-0.5 text-xs text-slate-600">{log.coaching_notes}</p>
           <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
-            <span>
-              <strong className="text-slate-700">Employee Commitment:</strong>{" "}
-              {log.employee_commitment || "—"}
-            </span>
-            <span>
-              <strong className="text-slate-700">Supervisor Commitment:</strong>{" "}
-              {log.supervisor_commitment || "—"}
-            </span>
+            <span><strong className="text-slate-700">Employee Commitment:</strong> {log.employee_commitment || "—"}</span>
+            <span><strong className="text-slate-700">Supervisor Commitment:</strong> {log.supervisor_commitment || "—"}</span>
           </div>
         </div>
         <span className={`inline-flex items-center rounded-md border px-2.5 py-1 text-xs font-semibold ${reviewBadgeClass(log.review_status)}`}>
@@ -170,47 +206,82 @@ function SingleLogReviewCard({
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-700">{errorMsg}</div>
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div>
-          <label htmlFor={`decision-${log.id}`} className="block text-xs font-semibold uppercase tracking-wider text-slate-600">
-            Review Decision
-          </label>
-          <select
-            id={`decision-${log.id}`}
-            value={decision}
-            onChange={(event) => setDecision(event.target.value as ReviewDecisionStatus)}
-            className="mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+      <div>
+        <span className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-600">Review Action</span>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setDecision("Approved");
+              setErrorMsg(null);
+            }}
+            className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+              decision === "Approved"
+                ? "border-emerald-600 bg-emerald-600 text-white"
+                : "border-emerald-300 bg-white text-emerald-700 hover:bg-emerald-50"
+            }`}
           >
-            <option value="Approved">Approve</option>
-            <option value="Update Requested">Request to Update Coaching Log</option>
-            <option value="Declined">Decline</option>
-          </select>
+            Approve
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDecision("Update Requested");
+              setErrorMsg(null);
+            }}
+            className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+              decision === "Update Requested"
+                ? "border-amber-600 bg-amber-600 text-white"
+                : "border-amber-300 bg-white text-amber-800 hover:bg-amber-50"
+            }`}
+          >
+            Request Update / Redo
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDecision("Declined");
+              setErrorMsg(null);
+            }}
+            className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+              decision === "Declined"
+                ? "border-rose-600 bg-rose-600 text-white"
+                : "border-rose-300 bg-white text-rose-700 hover:bg-rose-50"
+            }`}
+          >
+            Decline
+          </button>
         </div>
-        <div className="flex items-end pb-1">
-          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
-            <input
-              type="checkbox"
-              checked={followUpRequired}
-              onChange={(event) => setFollowUpRequired(event.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-            />
-            Required Trainer Follow-Up
-          </label>
-        </div>
+        <p className="mt-1.5 text-[11px] text-slate-500">
+          {decision === "Approved"
+            ? "Trainer will be notified that the coaching log is approved and can close/submit the ticket and update QA."
+            : "Trainer will receive your message so they can redo/revise the coaching log before closing the ticket and updating QA."}
+        </p>
       </div>
 
       <div>
-        <label htmlFor={`polish-${log.id}`} className="block text-xs font-semibold uppercase tracking-wider text-slate-600">
-          Coaching Polish Suggestions
+        <label htmlFor={`message-${log.id}`} className="block text-xs font-semibold uppercase tracking-wider text-slate-600">
+          {needsMessage
+            ? "Required Message to Trainer (Redo / Decline Reason & Polish Notes)"
+            : "Coaching Polish Notes / Approval Remarks (Optional)"}{" "}
+          {needsMessage && <span className="text-rose-500">*</span>}
         </label>
         <textarea
-          id={`polish-${log.id}`}
+          id={`message-${log.id}`}
           rows={2}
-          value={polishSuggestions}
-          onChange={(event) => setPolishSuggestions(event.target.value)}
-          placeholder="Suggestions to make the coaching session or documentation sharper and more polished..."
+          value={reviewerMessage}
+          onChange={(event) => setReviewerMessage(event.target.value)}
+          placeholder={needsMessage ? "Explain what needs to be redone or revised in the coaching log..." : "Optional polish notes or remarks for the trainer..."}
           className="mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900"
+          required={needsMessage}
         />
+      </div>
+
+      <div className="flex items-center">
+        <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
+          <input type="checkbox" checked={followUpRequired} onChange={(event) => setFollowUpRequired(event.target.checked)} className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+          Required Trainer Follow-Up
+        </label>
       </div>
 
       {followUpRequired && (
@@ -223,7 +294,7 @@ function SingleLogReviewCard({
             rows={2}
             value={followUpDetails}
             onChange={(event) => setFollowUpDetails(event.target.value)}
-            placeholder="Specify required follow-up (e.g., calibration check, refresher huddle, floor check)..."
+            placeholder="Specify required follow-up..."
             className="mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900"
             required
           />
@@ -234,12 +305,8 @@ function SingleLogReviewCard({
         <span className="text-[11px] text-slate-400">
           {log.reviewed_by ? `Last reviewed by ${log.reviewed_by}` : "Awaiting management sign-off"}
         </span>
-        <button
-          type="submit"
-          disabled={saving}
-          className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
-        >
-          {saving ? "Saving Review..." : "Save Review Decision"}
+        <button type="submit" disabled={saving} className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50">
+          {saving ? "Saving & Notifying..." : `Submit ${decision}`}
         </button>
       </div>
     </form>
