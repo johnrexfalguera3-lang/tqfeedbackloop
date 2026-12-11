@@ -63,8 +63,12 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
         .maybeSingle();
 
       const rawRole = String(profile?.role || "").toLowerCase().trim();
+      const isQaRole =
+        rawRole === "qa" ||
+        rawRole === "qa_team_leader" ||
+        rawRole === "qa_specialist";
       const dashboardRole: DashboardRole =
-        rawRole === "qa"
+        isQaRole
           ? "qa"
           : rawRole === "trainer"
             ? "trainer"
@@ -73,11 +77,15 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
       if (!active) return;
       setRole(dashboardRole);
       setRoleLabel(
-        rawRole === "qa"
-          ? "QA"
-          : rawRole === "trainer"
-            ? "Trainer"
-            : "Management"
+        rawRole === "qa_team_leader"
+          ? "QA Team Leader"
+          : rawRole === "qa_specialist"
+            ? "QA Specialist"
+            : rawRole === "qa"
+              ? "QA"
+              : rawRole === "trainer"
+                ? "Trainer"
+                : "Management"
       );
 
       const { data: notifications } = await supabase

@@ -38,13 +38,13 @@ export function resolveAllowedAccounts(params: {
   }
 
   const email = (params.email || "").trim().toLowerCase();
-  if (
-    email === "qa_philcare@gicf.ph" ||
-    email === "trainer_philcare@gicf.ph" ||
-    email === "nelson.juanerio@gicf.ph"
-  ) {
+  if (email === "qa_philcare@gicf.ph" || email === "trainer_philcare@gicf.ph") {
     return ["PhilCare"];
   }
+  if (email === "nelson.juanerio@gicf.ph") return ["PhilCare"];
+  if (email === "maryann.magday@gicf.ph") return ["SPAVI"];
+  if (email === "josette.hangsitang@gicf.ph") return ["Lazada PSC", "Healthway"];
+  if (email === "jenny.ducut@gicf.ph") return ["Watsons", "Alaska", "Amber"];
 
   return [];
 }
