@@ -377,7 +377,11 @@ function DashboardCoachingPageContent() {
       router.replace("/dashboard/review");
       return;
     }
-    if (normalizedRole === "qa") {
+    if (
+      normalizedRole === "qa" ||
+      normalizedRole === "qa_team_leader" ||
+      normalizedRole === "qa_specialist"
+    ) {
       router.replace("/dashboard/intake");
       return;
     }
@@ -391,7 +395,16 @@ function DashboardCoachingPageContent() {
     const fallbackName = user.email ? user.email.split("@")[0] : "Trainer";
     setDisplayName(profile?.full_name || fallbackName);
     if (profile?.role) {
-      setRoleLabel(profile.role.toUpperCase());
+      const r = profile.role.toLowerCase().trim();
+      setRoleLabel(
+        r === "qa_team_leader"
+          ? "QA Team Leader"
+          : r === "qa_specialist"
+            ? "QA Specialist"
+            : r === "qa"
+              ? "QA"
+              : profile.role.toUpperCase()
+      );
     }
 
     const { data: ticketRowsRaw } = await supabase

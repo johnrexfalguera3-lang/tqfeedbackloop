@@ -220,7 +220,11 @@ function DashboardReviewPageContent() {
       .maybeSingle();
 
     const normalizedRole = (profile?.role || "").toLowerCase().trim();
-    if (normalizedRole === "qa") {
+    if (
+      normalizedRole === "qa" ||
+      normalizedRole === "qa_team_leader" ||
+      normalizedRole === "qa_specialist"
+    ) {
       router.replace("/dashboard/intake");
       return;
     }
