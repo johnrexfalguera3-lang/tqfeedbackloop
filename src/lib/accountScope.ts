@@ -13,9 +13,8 @@ export function isManagementRole(role?: string | null): boolean {
 }
 
 /**
- * Resolves the accounts an operator is allowed to access.
- * Management roles are unrestricted; QA and Trainer roles use their
- * directory assignments, profile account, or known account email fallback.
+ * Returns `null` if the user is in a management role (unrestricted across accounts).
+ * Returns an array of allowed account names (e.g., ["PhilCare"]) for QA / Trainer.
  */
 export function resolveAllowedAccounts(params: {
   role?: string | null;
@@ -28,7 +27,7 @@ export function resolveAllowedAccounts(params: {
   }
 
   const fromOperator = (params.operatorAccounts || [])
-    .map((account) => account.trim())
+    .map((a) => a.trim())
     .filter(Boolean);
   if (fromOperator.length > 0) {
     return fromOperator;
@@ -56,9 +55,39 @@ export function canAccessAccount(
 ): boolean {
   if (allowedAccounts === null) return true;
   if (allowedAccounts.length === 0) return false;
+  const accountAliases: Record<string, string> = {
+    phc: "philcare",
+    laz: "lazada",
+    wtsn: "watsons",
+    hw: "healthway",
+    spavi: "spavi",
+    alk: "alaska",
+    amb: "amber",
+    mrv: "miravia",
+  };
+  const targetRaw = normalizeAccountName(targetAccount);
+  const target = accountAliases[targetRaw] || targetRaw;
+  return allowedAccounts.some((acct) => normalizeAccountName(acct) === target);
+}
 
-  const target = normalizeAccountName(targetAccount);
-  return allowedAccounts.some(
-    (account) => normalizeAccountName(account) === target
-  );
+/**
+ * Temporary polishing flag: set `ENABLE_POLISHING_RESET_FOR_ALL = false`
+ * before finalizing so only explicitly allowed admin/test users can reset.
+ */
+const ENABLE_POLISHING_RESET_FOR_ALL = true;
+const ALLOWED_RESET_EMAILS = new Set([
+  "trainer_test@gicf.ph",
+  "admin@gicf.ph",
+]);
+
+export function canUseTestReset(params: {
+  role?: string | null;
+  email?: string | null;
+}): boolean {
+  if (ENABLE_POLISHING_RESET_FOR_ALL) {
+    return true;
+  }
+  const role = (params.role || "").trim().toLowerCase();
+  const email = (params.email || "").trim().toLowerCase();
+  return role === "admin" || ALLOWED_RESET_EMAILS.has(email);
 }

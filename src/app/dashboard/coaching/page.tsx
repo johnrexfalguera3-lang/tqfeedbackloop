@@ -26,10 +26,10 @@ import { notifyPulseEvent } from "@/lib/notifyLoop";
 import { useActiveOperator } from "@/components/ActiveOperatorProvider";
 import {
   canAccessAccount,
+  canUseTestReset,
   resolveAllowedAccounts,
 } from "@/lib/accountScope";
 import {
-  ACCOUNT_CODE,
   PRIORITY_MATRIX,
   PriorityLevel,
   computePriorityDeadlines,
@@ -41,10 +41,6 @@ type EscalationStage =
   | "Training Supervisor"
   | "Senior Training Manager"
   | "Archived / Abandoned";
-
-const ACCOUNT_CODE_TO_NAME: Record<string, string> = Object.fromEntries(
-  Object.entries(ACCOUNT_CODE).map(([name, code]) => [code, name])
-);
 
 interface QaTicketRow {
   ticket_id: string;
@@ -224,16 +220,6 @@ function DashboardCoachingPageContent() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
   const { activeOperator, authEmail } = useActiveOperator();
-  const [userRole, setUserRole] = useState<string | null>(null);
-  const allowedAccounts = useMemo(
-    () =>
-      resolveAllowedAccounts({
-        role: userRole,
-        operatorAccounts: activeOperator?.accounts,
-        email: authEmail,
-      }),
-    [userRole, activeOperator, authEmail]
-  );
   const [scopeMode, setScopeMode] = useState<"mine" | "all">("mine");
   const searchParams = useSearchParams();
   const ticketParam = searchParams.get("ticket");
@@ -241,31 +227,58 @@ function DashboardCoachingPageContent() {
 
   const [displayName, setDisplayName] = useState<string>("Trainer");
   const [roleLabel, setRoleLabel] = useState<string>("TRAINER");
+  const [rawUserRole, setRawUserRole] = useState<string>("trainer");
   const [tickets, setTickets] = useState<TicketWithTat[]>([]);
   const [logs, setLogs] = useState<CoachingLogRecord[]>([]);
   const [showArchived, setShowArchived] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
+  const [confirmReset, setConfirmReset] = useState<boolean>(false);
+  const [resetting, setResetting] = useState<boolean>(false);
+  const [resetMessage, setResetMessage] = useState<string | null>(null);
+
+  const allowedAccounts = useMemo(
+    () =>
+      resolveAllowedAccounts({
+        role: rawUserRole,
+        operatorAccounts: activeOperator?.accounts,
+        email: authEmail,
+      }),
+    [activeOperator?.accounts, authEmail, rawUserRole]
+  );
+
   const visibleLogs = useMemo(() => {
-    const accountLogs = logs.filter((log) =>
-      canAccessAccount(log.account, allowedAccounts)
-    );
-    if (scopeMode === "all" || !activeOperator) return accountLogs;
+    if (scopeMode === "all" || !activeOperator) return logs;
     const operatorName = activeOperator.full_name.trim().toLowerCase();
     const operatorId = activeOperator.id;
-    return accountLogs.filter(
+    return logs.filter(
       (log) =>
         (operatorId != null && log.operatorProfileId === operatorId) ||
         log.loggedByName?.trim().toLowerCase() === operatorName ||
         log.trainerName.trim().toLowerCase() === operatorName
     );
-  }, [activeOperator, allowedAccounts, logs, scopeMode]);
-  const [agentProfileOpen, setAgentProfileOpen] = useState(false);
-  const [selectedProfileAgentId, setSelectedProfileAgentId] =
-    useState<string | null>(null);
+  }, [activeOperator, logs, scopeMode]);
+
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [reopenTarget, setReopenTarget] =
     useState<ReopenableTicket | null>(null);
   const [redoTicketId, setRedoTicketId] = useState<string>("");
   const [focusedTicketId, setFocusedTicketId] = useState<string>("");
+
+  useEffect(() => {
+    const onOpenAgentProfiles = (event: Event) => {
+      const customEvent = event as CustomEvent<{ agentId?: string }>;
+      if (customEvent.detail?.agentId) {
+        setSelectedAgentId(customEvent.detail.agentId);
+      }
+      setProfileModalOpen(true);
+    };
+
+    window.addEventListener("pulse:open-agent-profiles", onOpenAgentProfiles);
+    return () => {
+      window.removeEventListener("pulse:open-agent-profiles", onOpenAgentProfiles);
+    };
+  }, []);
 
   useEffect(() => {
     if (!ticketParam) return;
@@ -326,8 +339,9 @@ function DashboardCoachingPageContent() {
       .eq("id", user.id)
       .maybeSingle();
 
-    const normalizedRole = profile?.role?.toLowerCase().trim();
-    setUserRole(profile?.role || null);
+    const normalizedRole = profile?.role?.toLowerCase().trim() || "trainer";
+    setRawUserRole(normalizedRole);
+
     if (
       normalizedRole === "training_manager" ||
       normalizedRole === "training manager" ||
@@ -343,134 +357,169 @@ function DashboardCoachingPageContent() {
       return;
     }
 
+    const effectiveAccounts = resolveAllowedAccounts({
+      role: normalizedRole,
+      operatorAccounts: activeOperator?.accounts,
+      email: activeOperator?.email || authEmail || user.email,
+    });
+
     const fallbackName = user.email ? user.email.split("@")[0] : "Trainer";
     setDisplayName(profile?.full_name || fallbackName);
     if (profile?.role) {
       setRoleLabel(profile.role.toUpperCase());
     }
 
-    let ticketQuery = supabase
+    const { data: ticketRowsRaw } = await supabase
       .from("qa_audit_tickets")
       .select("*")
       .order("created_at", { ascending: false });
 
-    if (allowedAccounts?.length === 1) {
-      const accountCode = Object.entries(ACCOUNT_CODE).find(
-        ([accountName]) =>
-          accountName.trim().toLowerCase() ===
-          allowedAccounts[0].trim().toLowerCase()
-      )?.[1];
-      if (accountCode) {
-        ticketQuery = ticketQuery.ilike("account_code", accountCode);
-      }
-    }
-
-    const { data: ticketRowsRaw } = await ticketQuery;
-
-    const typedTicketRows = ((ticketRowsRaw || []) as QaTicketRow[]).filter(
-      (row) =>
-        canAccessAccount(
-          ACCOUNT_CODE_TO_NAME[row.account_code],
-          allowedAccounts
-        )
+    const scopedTicketRows = ((ticketRowsRaw || []) as QaTicketRow[]).filter(
+      (row) => canAccessAccount(row.account_code, effectiveAccounts)
     );
 
-    if (ticketRowsRaw) {
-      setTickets(
-        typedTicketRows.map((row: QaTicketRow) => {
-          const tat = computeTatAndEscalation(
-            row.created_at,
-            row.priority_level,
-            row.ticket_status,
-            row.ack_due_at,
-            row.intervention_due_at,
-            row.escalation_stage
-          );
-          return {
-            ticketId: row.ticket_id,
-            account: ACCOUNT_CODE_TO_NAME[row.account_code] || row.account_code,
-            agentName: row.agent_name,
-            agentId: row.agent_id,
-            priorityLevel: row.priority_level,
-            issueCategory: row.issue_category,
-            ticketStatus: row.ticket_status,
-            createdAt: row.created_at,
-            occurrenceNumber: row.occurrence_number ?? undefined,
-            correctiveActionFlag: row.corrective_action_flag ?? undefined,
-            agentAcknowledgedAt: row.agent_acknowledged_at ?? null,
-            agentAcknowledgedBy: row.agent_acknowledged_by ?? null,
-            agentAcknowledgmentNote: row.agent_acknowledgment_note ?? null,
-            operatorProfileId: row.operator_profile_id ?? null,
-            loggedByName: row.logged_by_name ?? null,
-            ...tat,
-          };
-        })
-      );
-    }
+    setTickets(
+      scopedTicketRows.map((row: QaTicketRow) => {
+        const tat = computeTatAndEscalation(
+          row.created_at,
+          row.priority_level,
+          row.ticket_status,
+          row.ack_due_at,
+          row.intervention_due_at,
+          row.escalation_stage
+        );
+        return {
+          ticketId: row.ticket_id,
+          account: row.account_code,
+          agentName: row.agent_name,
+          agentId: row.agent_id,
+          priorityLevel: row.priority_level,
+          issueCategory: row.issue_category,
+          ticketStatus: row.ticket_status,
+          createdAt: row.created_at,
+          occurrenceNumber: row.occurrence_number ?? undefined,
+          correctiveActionFlag: row.corrective_action_flag ?? undefined,
+          agentAcknowledgedAt: row.agent_acknowledged_at ?? null,
+          agentAcknowledgedBy: row.agent_acknowledged_by ?? null,
+          agentAcknowledgmentNote: row.agent_acknowledgment_note ?? null,
+          operatorProfileId: row.operator_profile_id ?? null,
+          loggedByName: row.logged_by_name ?? null,
+          ...tat,
+        };
+      })
+    );
 
     const { data: logRowsRaw } = await supabase
       .from("trainer_coaching_logs")
       .select("*")
       .order("created_at", { ascending: false });
 
-    const typedLogRows = (logRowsRaw || []) as CoachingLogRow[];
+    const allowedTicketIds = new Set(scopedTicketRows.map((t) => t.ticket_id));
+    const ticketById = new Map<
+      string,
+      { account: string; agentName: string; priorityLevel: string }
+    >(
+      scopedTicketRows.map((ticket: QaTicketRow) => [
+        ticket.ticket_id,
+        {
+          account: ticket.account_code,
+          agentName: ticket.agent_name,
+          priorityLevel: ticket.priority_level,
+        },
+      ])
+    );
 
-    if (logRowsRaw) {
-      const ticketById = new Map<
-        string,
-        { account: string; agentName: string; priorityLevel: string }
-      >(
-        typedTicketRows.map((ticket: QaTicketRow) => [
-          ticket.ticket_id,
-          {
-            account: ACCOUNT_CODE_TO_NAME[ticket.account_code] || ticket.account_code,
-            agentName: ticket.agent_name,
-            priorityLevel: ticket.priority_level,
-          },
-        ])
-      );
-      setLogs(
-        typedLogRows.map((r: CoachingLogRow) => {
-          const ticket = ticketById.get(r.ticket_id);
-          return {
-            id: r.id,
-            ticketId: r.ticket_id,
-            trainerName: r.trainer_name,
-            coachingStatus: r.coaching_status as CoachingStatus,
-            coachingDate: r.coaching_date,
-            actionPlan: r.action_plan,
-            employeeCommitment: r.employee_commitment || "",
-            supervisorCommitment: r.supervisor_commitment || "",
-            nextCoachingSession: r.next_coaching_session || "",
-            coachingNotes: r.coaching_notes,
-            createdAt: r.created_at,
-            reviewStatus: r.review_status || "Pending Review",
-            reviewedBy: r.reviewed_by || null,
-            reviewedAt: r.reviewed_at || null,
-            polishSuggestions: r.polish_suggestions || undefined,
-            followUpRequired: Boolean(r.follow_up_required),
-            followUpDetails: r.follow_up_details || undefined,
-            account: ticket?.account,
-            agentName: ticket?.agentName,
-            priorityLevel: ticket?.priorityLevel,
-            forwardedToQa: Boolean(r.forwarded_to_qa),
-            forwardedAt: r.forwarded_at || null,
-            qaValidationStatus: r.qa_validation_status || null,
-            interventionRequired: Boolean(r.intervention_required),
-            interventionNotes: r.intervention_notes || null,
-            operatorProfileId: r.operator_profile_id ?? null,
-            loggedByName: r.logged_by_name || null,
-          };
-        })
-      );
-    }
+    const scopedLogRows = ((logRowsRaw || []) as CoachingLogRow[]).filter(
+      (r) => allowedTicketIds.has(r.ticket_id)
+    );
+
+    setLogs(
+      scopedLogRows.map((r: CoachingLogRow) => {
+        const ticket = ticketById.get(r.ticket_id);
+        return {
+          id: r.id,
+          ticketId: r.ticket_id,
+          trainerName: r.trainer_name,
+          coachingStatus: r.coaching_status as CoachingStatus,
+          coachingDate: r.coaching_date,
+          actionPlan: r.action_plan,
+          employeeCommitment: r.employee_commitment || "",
+          supervisorCommitment: r.supervisor_commitment || "",
+          nextCoachingSession: r.next_coaching_session || "",
+          coachingNotes: r.coaching_notes,
+          createdAt: r.created_at,
+          reviewStatus: r.review_status || "Pending Review",
+          reviewedBy: r.reviewed_by || null,
+          reviewedAt: r.reviewed_at || null,
+          polishSuggestions: r.polish_suggestions || undefined,
+          followUpRequired: Boolean(r.follow_up_required),
+          followUpDetails: r.follow_up_details || undefined,
+          account: ticket?.account,
+          agentName: ticket?.agentName,
+          priorityLevel: ticket?.priorityLevel,
+          forwardedToQa: Boolean(r.forwarded_to_qa),
+          forwardedAt: r.forwarded_at || null,
+          qaValidationStatus: r.qa_validation_status || null,
+          interventionRequired: Boolean(r.intervention_required),
+          interventionNotes: r.intervention_notes || null,
+          operatorProfileId: r.operator_profile_id ?? null,
+          loggedByName: r.logged_by_name || null,
+        };
+      })
+    );
 
     setLoading(false);
-  }, [allowedAccounts, router, supabase]);
+  }, [activeOperator, authEmail, router, supabase]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  const handleResetMyTestRecords = async () => {
+    setResetting(true);
+    setResetMessage(null);
+
+    try {
+      const targetTicketIds = tickets.map((t) => t.ticketId);
+      const operatorName = (activeOperator?.full_name || displayName).trim();
+
+      if (targetTicketIds.length > 0) {
+        await supabase
+          .from("ticket_thread_entries")
+          .delete()
+          .in("ticket_id", targetTicketIds);
+        await supabase
+          .from("trainer_coaching_logs")
+          .delete()
+          .in("ticket_id", targetTicketIds);
+        await supabase
+          .from("qa_notifications")
+          .delete()
+          .in("ticket_id", targetTicketIds);
+        await supabase
+          .from("qa_audit_tickets")
+          .delete()
+          .in("ticket_id", targetTicketIds);
+      } else if (operatorName) {
+        await supabase
+          .from("trainer_coaching_logs")
+          .delete()
+          .eq("trainer_name", operatorName);
+      }
+
+      setConfirmReset(false);
+      setResetMessage(
+        "Test records cleared for your scoped account/session. Starting fresh from zero."
+      );
+      await loadData();
+    } catch (err) {
+      setResetMessage(
+        err instanceof Error ? err.message : "Failed to reset test records."
+      );
+    } finally {
+      setResetting(false);
+    }
+  };
 
   const handleForwardToQA = async (logRow: CoachingLogRecord) => {
     if (!logRow.reviewStatus) return;
@@ -581,7 +630,8 @@ function DashboardCoachingPageContent() {
         coaching_notes: input.coachingNotes,
         created_at: createdAt,
         operator_profile_id: activeOperator?.id ?? null,
-        logged_by_name: activeOperator?.full_name || input.trainerName || displayName,
+        logged_by_name:
+          activeOperator?.full_name || input.trainerName || displayName,
       })
       .select("id")
       .single();
@@ -708,28 +758,24 @@ function DashboardCoachingPageContent() {
   };
 
   const visibleTickets = useMemo(() => {
-    const accountTickets =
-      showArchived
-        ? tickets
-        : tickets.filter((ticket) => ticket.escalationStage !== "Archived / Abandoned");
-    const scopedAccountTickets = accountTickets.filter((ticket) =>
-      canAccessAccount(ticket.account, allowedAccounts)
-    );
-    if (scopeMode === "all" || !activeOperator) return scopedAccountTickets;
+    const accountTickets = showArchived
+      ? tickets
+      : tickets.filter(
+          (ticket) => ticket.escalationStage !== "Archived / Abandoned"
+        );
+    if (scopeMode === "all" || !activeOperator) return accountTickets;
     const operatorName = activeOperator.full_name.trim().toLowerCase();
     const operatorId = activeOperator.id;
-    return scopedAccountTickets.filter(
+    return accountTickets.filter(
       (ticket) =>
         (operatorId != null && ticket.operatorProfileId === operatorId) ||
         ticket.loggedByName?.trim().toLowerCase() === operatorName
     );
-  }, [activeOperator, allowedAccounts, scopeMode, showArchived, tickets]);
+  }, [activeOperator, scopeMode, showArchived, tickets]);
 
   const profileTickets = useMemo<AgentTicketSummary[]>(
     () =>
-      tickets
-        .filter((ticket) => canAccessAccount(ticket.account, allowedAccounts))
-        .map((ticket) => ({
+      tickets.map((ticket) => ({
         ticketId: ticket.ticketId,
         account: ticket.account,
         agentName: ticket.agentName,
@@ -747,7 +793,7 @@ function DashboardCoachingPageContent() {
         agentAcknowledgedBy: ticket.agentAcknowledgedBy,
         agentAcknowledgmentNote: ticket.agentAcknowledgmentNote,
       })),
-    [allowedAccounts, tickets]
+    [tickets]
   );
 
   useEffect(() => {
@@ -761,20 +807,6 @@ function DashboardCoachingPageContent() {
       window.removeEventListener("pulse:open-notifications", onOpenNotifications);
     };
   }, [tickets]);
-
-  useEffect(() => {
-    const onOpenAgentProfiles = (event: Event) => {
-      const customEvent = event as CustomEvent<{ agentId?: string }>;
-      if (customEvent.detail?.agentId) {
-        setSelectedProfileAgentId(customEvent.detail.agentId);
-      }
-      setAgentProfileOpen(true);
-    };
-    window.addEventListener("pulse:open-agent-profiles", onOpenAgentProfiles);
-    return () => {
-      window.removeEventListener("pulse:open-agent-profiles", onOpenAgentProfiles);
-    };
-  }, []);
 
   const handleAcknowledged = (
     ticketId: string,
@@ -816,6 +848,11 @@ function DashboardCoachingPageContent() {
     );
   };
 
+  const resetAllowed = canUseTestReset({
+    role: rawUserRole,
+    email: activeOperator?.email || authEmail,
+  });
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <main className="max-w-5xl mx-auto px-6 py-8 space-y-6">
@@ -828,23 +865,78 @@ function DashboardCoachingPageContent() {
               Welcome, {activeOperator?.full_name || displayName}
             </h2>
             <p className="mt-1 text-sm text-slate-500">
-              Acknowledge assigned QA tickets, log coaching sessions, and submit completed coaching for QA validation.
+              Acknowledge assigned QA tickets, log coaching sessions, and submit
+              completed coaching for QA validation.
+              {allowedAccounts && allowedAccounts.length > 0
+                ? ` Scoped to: ${allowedAccounts.join(", ")}.`
+                : ""}
             </p>
           </div>
-          <div className="flex items-center gap-2 self-start sm:self-center">
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
             <span className="text-xs font-medium text-slate-500">Role:</span>
             <span className="inline-flex items-center rounded-md bg-indigo-50 border border-indigo-200 px-2.5 py-1 text-xs font-semibold uppercase tracking-wide text-indigo-700">
               {roleLabel}
             </span>
+            {resetAllowed && !confirmReset && (
+              <button
+                type="button"
+                onClick={() => setConfirmReset(true)}
+                className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition"
+              >
+                Reset Test Records
+              </button>
+            )}
+            {resetAllowed && confirmReset && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => void handleResetMyTestRecords()}
+                  className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 transition"
+                >
+                  {resetting ? "Clearing..." : "Confirm Clear"}
+                </button>
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => setConfirmReset(false)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
           </div>
         </section>
 
+        {resetMessage && (
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs font-medium text-indigo-800">
+            {resetMessage}
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800">
-            <button type="button" onClick={() => setScopeMode("mine")} className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${scopeMode === "mine" ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300" : "text-slate-600 dark:text-slate-300"}`}>
+            <button
+              type="button"
+              onClick={() => setScopeMode("mine")}
+              className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                scopeMode === "mine"
+                  ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300"
+                  : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
               My Logs &amp; Activities
             </button>
-            <button type="button" onClick={() => setScopeMode("all")} className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${scopeMode === "all" ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300" : "text-slate-600 dark:text-slate-300"}`}>
+            <button
+              type="button"
+              onClick={() => setScopeMode("all")}
+              className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                scopeMode === "all"
+                  ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300"
+                  : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
               All Account Logs
             </button>
           </div>
@@ -863,7 +955,8 @@ function DashboardCoachingPageContent() {
                 Assigned QA Tickets ({visibleTickets.length})
               </h3>
               <p className="mt-0.5 text-xs text-slate-500">
-                Escalation order: Assigned Trainer → Backup Trainer → Training Supervisor → Senior Training Manager → Archived / Abandoned.
+                Escalation order: Assigned Trainer → Backup Trainer → Training
+                Supervisor → Senior Training Manager → Archived / Abandoned.
               </p>
             </div>
 
@@ -925,8 +1018,8 @@ function DashboardCoachingPageContent() {
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedProfileAgentId(t.agentId);
-                              setAgentProfileOpen(true);
+                              setSelectedAgentId(t.agentId);
+                              setProfileModalOpen(true);
                             }}
                             className="font-medium text-indigo-700 hover:underline text-left"
                           >
@@ -1062,7 +1155,9 @@ function DashboardCoachingPageContent() {
                   Export .xlsx
                 </button>
                 <p className="max-w-64 text-right text-[10px] leading-relaxed text-slate-500">
-                  Tip: If desktop Excel prompts for a license, upload the file to Excel on the web / OneDrive or Google Sheets to edit directly in your browser.
+                  Tip: If desktop Excel prompts for a license, upload the file to
+                  Excel on the web / OneDrive or Google Sheets to edit directly in
+                  your browser.
                 </p>
               </div>
               <button
@@ -1246,10 +1341,10 @@ function DashboardCoachingPageContent() {
         </section>
       </main>
       <AgentProfileModal
-        isOpen={agentProfileOpen}
-        onClose={() => setAgentProfileOpen(false)}
-        selectedAgentId={selectedProfileAgentId}
-        onSelectAgentId={setSelectedProfileAgentId}
+        isOpen={profileModalOpen}
+        onClose={() => setProfileModalOpen(false)}
+        selectedAgentId={selectedAgentId}
+        onSelectAgentId={setSelectedAgentId}
         allTickets={profileTickets}
         recordedByRole="Trainer"
         onAcknowledged={handleAcknowledged}

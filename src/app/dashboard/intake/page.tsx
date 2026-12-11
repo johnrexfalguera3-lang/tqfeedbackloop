@@ -24,6 +24,7 @@ import { notifyPulseEvent } from "@/lib/notifyLoop";
 import { useActiveOperator } from "@/components/ActiveOperatorProvider";
 import {
   canAccessAccount,
+  canUseTestReset,
   resolveAllowedAccounts,
 } from "@/lib/accountScope";
 import {
@@ -148,15 +149,15 @@ function DashboardIntakePageContent() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
   const { activeOperator, authEmail } = useActiveOperator();
-  const [userRole, setUserRole] = useState<string | null>(null);
+  const [rawUserRole, setRawUserRole] = useState<string>("qa");
   const allowedAccounts = useMemo(
     () =>
       resolveAllowedAccounts({
-        role: userRole,
+        role: rawUserRole,
         operatorAccounts: activeOperator?.accounts,
         email: authEmail,
       }),
-    [userRole, activeOperator, authEmail]
+    [rawUserRole, activeOperator?.accounts, authEmail]
   );
   const [scopeMode, setScopeMode] = useState<"mine" | "all">("mine");
   const searchParams = useSearchParams();
@@ -165,6 +166,9 @@ function DashboardIntakePageContent() {
   const [tickets, setTickets] = useState<QaAuditTicket[]>([]);
   const [coachingLogs, setCoachingLogs] = useState<ForwardedCoachingLog[]>([]);
   const [loading, setLoading] = useState(true);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetMessage, setResetMessage] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState<string>("qatestuser");
   const [roleLabel, setRoleLabel] = useState<string>("QA");
   const [agentProfileOpen, setAgentProfileOpen] = useState(false);
@@ -246,7 +250,7 @@ function DashboardIntakePageContent() {
       .maybeSingle();
 
     const normalizedRole = profile?.role?.toLowerCase().trim();
-    setUserRole(profile?.role || null);
+    setRawUserRole(normalizedRole || "qa");
     if (
       normalizedRole === "training_manager" ||
       normalizedRole === "training manager" ||
@@ -315,6 +319,53 @@ function DashboardIntakePageContent() {
     loadSessionAndTickets();
   }, [loadSessionAndTickets]);
 
+  const handleResetMyTestRecords = async () => {
+    setResetting(true);
+    setResetMessage(null);
+
+    try {
+      const targetTicketIds = tickets
+        .filter((ticket) => canAccessAccount(ticket.account, allowedAccounts))
+        .map((ticket) => ticket.ticketId);
+
+      if (targetTicketIds.length > 0) {
+        await supabase
+          .from("ticket_thread_entries")
+          .delete()
+          .in("ticket_id", targetTicketIds);
+        await supabase
+          .from("trainer_coaching_logs")
+          .delete()
+          .in("ticket_id", targetTicketIds);
+        await supabase
+          .from("qa_notifications")
+          .delete()
+          .in("ticket_id", targetTicketIds);
+        await supabase
+          .from("qa_audit_tickets")
+          .delete()
+          .in("ticket_id", targetTicketIds);
+      }
+
+      setConfirmReset(false);
+      setResetMessage(
+        "Test records cleared for your scoped account/session. Starting fresh from zero."
+      );
+      await loadSessionAndTickets();
+    } catch (err) {
+      setResetMessage(
+        err instanceof Error ? err.message : "Failed to reset test records."
+      );
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  const resetAllowed = canUseTestReset({
+    role: rawUserRole,
+    email: activeOperator?.email || authEmail,
+  });
+
   useEffect(() => {
     const onOpenAgentProfiles = (event: Event) => {
       const customEvent = event as CustomEvent<{ agentId?: string }>;
@@ -331,7 +382,9 @@ function DashboardIntakePageContent() {
 
   const profileTickets = useMemo<AgentTicketSummary[]>(
     () =>
-      tickets.map((ticket) => ({
+      tickets
+        .filter((ticket) => canAccessAccount(ticket.account, allowedAccounts))
+        .map((ticket) => ({
         ticketId: ticket.ticketId,
         account: ticket.account,
         agentName: ticket.agentName,
@@ -349,7 +402,7 @@ function DashboardIntakePageContent() {
         agentAcknowledgedBy: ticket.agentAcknowledgedBy,
         agentAcknowledgmentNote: ticket.agentAcknowledgmentNote,
       })),
-    [tickets]
+    [allowedAccounts, tickets]
   );
 
   const handleAcknowledged = (
@@ -840,13 +893,48 @@ function DashboardIntakePageContent() {
               Log QA audit findings and validate completed coaching interventions.
             </p>
           </div>
-          <div className="flex items-center gap-2 self-start sm:self-center">
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
             <span className="text-xs font-medium text-slate-500">Role:</span>
             <span className="inline-flex items-center rounded-md bg-indigo-50 border border-indigo-200 px-2.5 py-1 text-xs font-semibold uppercase tracking-wide text-indigo-700">
               {roleLabel}
             </span>
+            {resetAllowed && !confirmReset && (
+              <button
+                type="button"
+                onClick={() => setConfirmReset(true)}
+                className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition"
+              >
+                Reset Test Records
+              </button>
+            )}
+            {resetAllowed && confirmReset && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => void handleResetMyTestRecords()}
+                  className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 transition"
+                >
+                  {resetting ? "Clearing..." : "Confirm Clear"}
+                </button>
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => setConfirmReset(false)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
           </div>
         </section>
+
+        {resetMessage && (
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs font-medium text-indigo-800">
+            {resetMessage}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800">
