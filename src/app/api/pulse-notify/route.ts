@@ -4,8 +4,10 @@ import type { PulseNotifyPayload } from "@/lib/notifyLoop";
 import {
   ACCOUNT_DIRECTORY,
   QA_ROSTER,
-  resolveAccountRecipients,
+  resolveAccountRecipientsAsync,
+  loadDirectoryProfilesFromSupabase,
 } from "@/lib/accountDirectory";
+import { createClient as createServerSupabaseClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 
@@ -55,6 +57,38 @@ function getAssignedPeople(accountName: string) {
     trainerLabel,
     qaLabel: qaParts.length > 0 ? qaParts.join(", ") : "Assigned QA",
   };
+}
+
+function getAssignedPeopleFromProfiles(
+  accountName: string,
+  profiles: Awaited<ReturnType<typeof loadDirectoryProfilesFromSupabase>>,
+  fallback: { trainerLabel: string; qaLabel: string }
+) {
+  const normalized = accountName.trim().toLowerCase();
+  const trainer = profiles.find(
+    (profile) =>
+      profile.role_category === "trainer" &&
+      profile.accounts.some((account) => account.toLowerCase() === normalized)
+  );
+  const qaProfiles = profiles.filter(
+    (profile) =>
+      profile.role_category === "qa" &&
+      profile.email &&
+      profile.accounts.some((account) =>
+        account.toLowerCase().includes(normalized)
+      )
+  );
+
+  const trainerLabel = trainer?.email
+    ? `${trainer.full_name} (${trainer.email})`
+    : trainer?.full_name || fallback.trainerLabel;
+  const qaLabel = qaProfiles.length
+    ? qaProfiles
+        .map((qa) => qa.email ? `${qa.full_name} <${qa.email}>` : qa.full_name)
+        .join(", ")
+    : fallback.qaLabel;
+
+  return { trainerLabel, qaLabel };
 }
 
 function buildEmailContent(
@@ -169,14 +203,24 @@ function buildRoleAdaptiveCard(
   qaLabel: string
 ) {
   const roleBucket = normalizeRoleBucket(payload.actorRole);
-  const badgeText =
-    roleBucket === "qa"
+  const eventBadges: Partial<Record<PulseNotifyPayload["eventType"], string>> = {
+    ticket_created: "QA AUDIT LOG · TRAINER ACTION NEEDED",
+    ticket_acknowledged: "TICKET ACKNOWLEDGED · COACHING IN PULSE",
+    coaching_logged: "TRAINER COACHING LOG · MANAGEMENT REVIEW",
+    coaching_redone: "TRAINER COACHING LOG · REVISED",
+    manager_review: "MANAGEMENT REVIEW DECISION · TRAINER & QA LOOPED",
+    coaching_forwarded_to_qa: "TRAINER COACHING · FORWARDED TO QA",
+    coaching_validated: "QA VALIDATION · COACHING VALIDATED",
+    intervention_required: "PRIORITY INTERVENTION · QA / TRAINER ACTION",
+    ticket_closed: "TICKET CLOSED / VALIDATED · TEAM NOTIFIED",
+    ticket_reopened: "TICKET REOPENED · TRAINER ACTION NEEDED",
+  };
+  const badgeText = eventBadges[payload.eventType] ||
+    (roleBucket === "qa"
       ? "QA AUDIT LOG · TRAINER ACTION NEEDED"
       : roleBucket === "trainer"
-        ? payload.headline.toLowerCase().includes("forward")
-          ? "TRAINER COACHING · FORWARDED TO QA"
-          : "TRAINER COACHING UPDATE"
-        : "MANAGEMENT REVIEW DECISION · TRAINER & QA LOOPED";
+        ? "TRAINER COACHING UPDATE"
+        : "MANAGEMENT REVIEW DECISION · TRAINER & QA LOOPED");
   const accentColor =
     roleBucket === "qa" ? "Accent" : roleBucket === "trainer" ? "Good" : "Warning";
   const mentionLine =
@@ -323,15 +367,24 @@ export async function POST(req: NextRequest) {
 
     const baseUrl = getAppBaseUrl(req);
     const encodedTicket = encodeURIComponent(payload.ticketId);
-    const coachingUrl = `${baseUrl}/dashboard/coaching?ticket=${encodedTicket}`;
-    const intakeUrl = `${baseUrl}/dashboard/intake?ticket=${encodedTicket}`;
+    const coachingUrl = `${baseUrl}/dashboard/coaching?ticket=${encodedTicket}&focus=acknowledge`;
+    const intakeUrl = `${baseUrl}/dashboard/intake?ticket=${encodedTicket}&focus=ticket`;
     const targetPath = payload.targetPath || "/dashboard/coaching";
+    const focusAction = payload.focusAction || "ticket";
     const separator = targetPath.includes("?") ? "&" : "?";
-    const primaryActionUrl = `${baseUrl}${targetPath}${separator}ticket=${encodedTicket}`;
+    const primaryActionUrl = `${baseUrl}${targetPath}${separator}ticket=${encodedTicket}&focus=${encodeURIComponent(focusAction)}`;
     const actionLabel =
       payload.actionButtonLabel || "Acknowledge & Log Coaching in Pulse";
 
-    const { trainerLabel, qaLabel } = getAssignedPeople(payload.account || "");
+    const fallbackPeople = getAssignedPeople(payload.account || "");
+    let profiles: Awaited<ReturnType<typeof loadDirectoryProfilesFromSupabase>> = [];
+    const supabase = await createServerSupabaseClient();
+    profiles = await loadDirectoryProfilesFromSupabase(supabase);
+    const { trainerLabel, qaLabel } = getAssignedPeopleFromProfiles(
+      payload.account || "",
+      profiles,
+      fallbackPeople
+    );
     const email = buildEmailContent(
       payload,
       coachingUrl,
@@ -344,11 +397,13 @@ export async function POST(req: NextRequest) {
 
     const envTo = parseRecipients(process.env.PULSE_NOTIFY_TO);
     const envCc = parseRecipients(process.env.PULSE_NOTIFY_CC);
-    const { to, cc, trainerName } = resolveAccountRecipients(
-      payload.account || "",
-      envTo,
-      envCc
-    );
+    const { to, cc, trainerName, managerEmails } =
+      await resolveAccountRecipientsAsync(
+        supabase,
+        payload.account || "",
+        envTo,
+        envCc
+      );
 
     const teamsWebhookUrl =
       process.env.TEAMS_TQ_FEEDBACK_WEBHOOK_URL ||
@@ -387,7 +442,14 @@ export async function POST(req: NextRequest) {
         skipped: true,
         reason:
           "SMTP credentials or resolved recipients not configured yet.",
-        resolvedRecipients: { to, cc, trainerName, trainerLabel, qaLabel },
+        resolvedRecipients: {
+          to,
+          cc,
+          managerEmails,
+          trainerName,
+          trainerLabel,
+          qaLabel,
+        },
         preview: { primaryActionUrl, coachingUrl, intakeUrl, email },
         teamsSent,
         teamsError,
@@ -417,10 +479,18 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
+      emailSent: true,
       actionUrl: primaryActionUrl,
       coachingUrl,
       intakeUrl,
-      resolvedRecipients: { to, cc, trainerName, trainerLabel, qaLabel },
+      resolvedRecipients: {
+        to,
+        cc,
+        managerEmails,
+        trainerName,
+        trainerLabel,
+        qaLabel,
+      },
       teamsSent,
       teamsError,
     });

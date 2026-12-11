@@ -396,7 +396,7 @@ function DashboardCoachingPageContent() {
     );
 
     await notifyPulseEvent({
-      eventType: "coaching_logged",
+      eventType: "coaching_forwarded_to_qa",
       ticketId: logRow.ticketId,
       account: logRow.account || "General",
       agentName: logRow.agentName || "Agent",
@@ -411,7 +411,8 @@ function DashboardCoachingPageContent() {
         "QA Status": nextValidationStatus,
       },
       targetPath: "/dashboard/intake",
-      actionButtonLabel: "Validate or Coordinate Intervention in Pulse",
+      focusAction: "validate",
+      actionButtonLabel: "Validate Coaching Log in Pulse",
     });
     await loadData();
   };
@@ -517,8 +518,9 @@ function DashboardCoachingPageContent() {
         actorRole: "Trainer",
         headline: `Ticket Acknowledged (${input.ticketId}) by ${displayName}`,
         summary: `Trainer ${displayName} acknowledged ticket ${input.ticketId} for ${matchedTicket?.agentName || "Agent"} and moved status to Ticket Acknowledged.`,
-        targetPath: "/dashboard/coaching",
-        actionButtonLabel: "Open Coaching Log in Pulse",
+          targetPath: "/dashboard/review",
+          focusAction: "review",
+          actionButtonLabel: "Review Trainer Coaching Log",
       });
     }
 
@@ -542,8 +544,9 @@ function DashboardCoachingPageContent() {
         "Supervisor Commitment": input.supervisorCommitment || "—",
         "QA Status": "Pending QA Validation",
       },
-      targetPath: "/dashboard/intake",
-      actionButtonLabel: "View Ticket & Validate in Pulse",
+      targetPath: "/dashboard/review",
+      focusAction: "review",
+      actionButtonLabel: "Review Trainer Coaching Log",
     });
 
     setTickets((prev) =>
@@ -617,15 +620,9 @@ function DashboardCoachingPageContent() {
         .getElementById("pulse-notifications-section")
         ?.scrollIntoView({ behavior: "smooth", block: "start" });
     };
-    const onOpenProfiles = () => {
-      setSelectedAgentId(tickets[0]?.agentId || null);
-      setProfileModalOpen(true);
-    };
     window.addEventListener("pulse:open-notifications", onOpenNotifications);
-    window.addEventListener("pulse:open-agent-profiles", onOpenProfiles);
     return () => {
       window.removeEventListener("pulse:open-notifications", onOpenNotifications);
-      window.removeEventListener("pulse:open-agent-profiles", onOpenProfiles);
     };
   }, [tickets]);
 

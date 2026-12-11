@@ -237,9 +237,10 @@ function DashboardReviewPageContent() {
           : "No",
       },
       targetPath: "/dashboard/coaching",
+      focusAction: "forward-qa",
       actionButtonLabel:
         updated.review_status === "Approved"
-          ? "Close / Submit Ticket in Pulse"
+          ? "Open Coaching Log & Forward to QA"
           : "Redo / Revise Coaching Log in Pulse",
     });
   };
@@ -340,15 +341,9 @@ function DashboardReviewPageContent() {
         .getElementById("pulse-notifications-section")
         ?.scrollIntoView({ behavior: "smooth", block: "start" });
     };
-    const onOpenProfiles = () => {
-      setSelectedAgentId(profileTickets[0]?.agentId || null);
-      setProfileModalOpen(true);
-    };
     window.addEventListener("pulse:open-notifications", onOpenNotifications);
-    window.addEventListener("pulse:open-agent-profiles", onOpenProfiles);
     return () => {
       window.removeEventListener("pulse:open-notifications", onOpenNotifications);
-      window.removeEventListener("pulse:open-agent-profiles", onOpenProfiles);
     };
   }, [profileTickets]);
 

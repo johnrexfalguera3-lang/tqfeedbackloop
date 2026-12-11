@@ -1,3 +1,16 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+export interface DirectoryProfileRecord {
+  id?: number;
+  full_name: string;
+  email: string | null;
+  role_category: "trainer" | "qa" | "management";
+  job_title: string;
+  accounts: string[];
+  sub_scope?: string | null;
+  is_active?: boolean;
+}
+
 export interface AccountRouteEntry {
   account: string;
   trainerEmail?: string;
@@ -90,5 +103,141 @@ export function resolveAccountRecipients(
     to: Array.from(toSet),
     cc: Array.from(ccSet),
     trainerName: matched?.trainerName || "Assigned Trainer",
+  };
+}
+
+export async function loadDirectoryProfilesFromSupabase(
+  supabase: SupabaseClient
+): Promise<DirectoryProfileRecord[]> {
+  const { data, error } = await supabase
+    .from("pulse_directory_profiles")
+    .select("id, full_name, email, role_category, job_title, accounts, sub_scope, is_active")
+    .eq("is_active", true)
+    .order("role_category", { ascending: true })
+    .order("full_name", { ascending: true });
+
+  if (error || !data) {
+    return [];
+  }
+  return data as DirectoryProfileRecord[];
+}
+
+export function resolveAccountRecipientsFromProfiles(
+  accountName: string,
+  profiles: DirectoryProfileRecord[],
+  extraTo: string[] = [],
+  extraCc: string[] = []
+): { to: string[]; cc: string[]; trainerName: string; managerEmails: string[] } {
+  const normalized = accountName.trim().toLowerCase();
+  const alias =
+    normalized === "lazada" ? "lazada psc" : normalized;
+
+  const matchedTrainer = profiles.find(
+    (profile) =>
+      profile.role_category === "trainer" &&
+      profile.accounts.some((account) =>
+        account.toLowerCase() === normalized ||
+        account.toLowerCase() === alias
+      )
+  );
+
+  const matchedQa = profiles.filter(
+    (profile) =>
+      profile.role_category === "qa" &&
+      profile.email &&
+      profile.accounts.some((account) => {
+        const profileAccount = account.toLowerCase();
+        return (
+          profileAccount.includes(normalized) ||
+          profileAccount.includes(alias)
+        );
+      })
+  );
+
+  const managerEmails = profiles
+    .filter((profile) => profile.role_category === "management" && profile.email)
+    .map((profile) => profile.email!.trim())
+    .filter(Boolean);
+
+  const toSet = new Set<string>();
+  const ccSet = new Set<string>();
+
+  for (const address of extraTo) {
+    if (address.trim()) toSet.add(address.trim());
+  }
+  if (matchedTrainer?.email) {
+    toSet.add(matchedTrainer.email.trim());
+  }
+  for (const qa of matchedQa) {
+    if (qa.email) ccSet.add(qa.email.trim());
+  }
+  for (const address of extraCc) {
+    if (address.trim()) ccSet.add(address.trim());
+  }
+  for (const managerEmail of managerEmails) {
+    ccSet.add(managerEmail);
+  }
+  for (const address of toSet) {
+    ccSet.delete(address);
+  }
+
+  return {
+    to: Array.from(toSet),
+    cc: Array.from(ccSet),
+    trainerName: matchedTrainer?.full_name || `${accountName} Trainer`,
+    managerEmails,
+  };
+}
+
+export async function resolveAccountRecipientsAsync(
+  supabase: SupabaseClient,
+  accountName: string,
+  extraTo: string[] = [],
+  extraCc: string[] = []
+): Promise<{ to: string[]; cc: string[]; trainerName: string; managerEmails: string[] }> {
+  const profiles = await loadDirectoryProfilesFromSupabase(supabase);
+
+  if (profiles.length === 0) {
+    const fallback = resolveAccountRecipients(accountName, extraTo, extraCc);
+    return {
+      ...fallback,
+      managerEmails: extraTo,
+    };
+  }
+
+  const live = resolveAccountRecipientsFromProfiles(
+    accountName,
+    profiles,
+    extraTo,
+    extraCc
+  );
+  const fallback = resolveAccountRecipients(accountName, extraTo, extraCc);
+
+  const toSet = new Set(live.to);
+  const ccSet = new Set(live.cc);
+
+  for (const address of fallback.to) {
+    toSet.add(address);
+  }
+  for (const address of fallback.cc) {
+    ccSet.add(address);
+  }
+  for (const address of toSet) {
+    ccSet.delete(address);
+  }
+
+  return {
+    to: Array.from(toSet),
+    cc: Array.from(ccSet),
+    trainerName:
+      profiles.find(
+        (profile) =>
+          profile.role_category === "trainer" &&
+          profile.accounts.some(
+            (account) =>
+              account.toLowerCase() === accountName.trim().toLowerCase()
+          )
+      )?.full_name || fallback.trainerName,
+    managerEmails: live.managerEmails,
   };
 }

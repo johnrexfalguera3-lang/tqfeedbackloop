@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { PulseSidePanel } from "@/components/PulseSidePanel";
 import { RoleNotificationsFeed } from "@/components/RoleNotificationsFeed";
+import { DirectoryProfilesModal } from "@/components/DirectoryProfilesModal";
 
 type DashboardRole = "qa" | "trainer" | "management";
 
@@ -15,11 +16,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [roleLabel, setRoleLabel] = useState("Dashboard");
   const [unreadCount, setUnreadCount] = useState(0);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [profilesOpen, setProfilesOpen] = useState(false);
 
   useEffect(() => {
     const handleOpenNotifications = () => setNotificationsOpen(true);
     window.addEventListener("pulse:open-notifications", handleOpenNotifications);
     return () => window.removeEventListener("pulse:open-notifications", handleOpenNotifications);
+  }, []);
+
+  useEffect(() => {
+    const handleOpenProfiles = () => setProfilesOpen(true);
+    window.addEventListener("pulse:open-agent-profiles", handleOpenProfiles);
+    return () =>
+      window.removeEventListener("pulse:open-agent-profiles", handleOpenProfiles);
   }, []);
 
   useEffect(() => {
@@ -145,6 +154,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         </div>
       )}
+      <DirectoryProfilesModal
+        isOpen={profilesOpen}
+        onClose={() => setProfilesOpen(false)}
+      />
     </div>
   );
 }

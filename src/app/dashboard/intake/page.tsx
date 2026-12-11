@@ -293,6 +293,7 @@ function DashboardIntakePageContent() {
           : ticket
       )
     );
+
   };
 
   const handleReopened = (updated: {
@@ -350,7 +351,7 @@ function DashboardIntakePageContent() {
       });
       if (ticket) {
         await notifyPulseEvent({
-          eventType: "ticket_validated",
+          eventType: "ticket_closed",
           ticketId,
           account: ticket.account,
           agentName: ticket.agentName,
@@ -360,8 +361,13 @@ function DashboardIntakePageContent() {
           actorRole: "QA",
           headline: `Ticket Validated (${ticketId})`,
           summary: `QA ${displayName} validated coaching for ticket ${ticketId}.`,
-          targetPath: "/dashboard/coaching",
-          actionButtonLabel: "View Validated Ticket in Pulse",
+          details: {
+            "Final Status": "Closed / Validated",
+            "Intervention Required": "No additional action needed",
+          },
+          targetPath: "/dashboard/intake",
+          focusAction: "ticket",
+          actionButtonLabel: "View Closed Ticket in Pulse",
         });
       }
     }
@@ -424,6 +430,39 @@ function DashboardIntakePageContent() {
           : ticket
       )
     );
+
+    const ticket = tickets.find((item) => item.ticketId === ticketId);
+    await supabase.from("qa_notifications").insert({
+      ticket_id: ticketId,
+      coaching_status: "Closed",
+      target_role: "management",
+      actor_name: displayName,
+      message: `QA ${displayName} closed and validated ticket ${ticketId}.`,
+      is_read: false,
+      created_at: new Date().toISOString(),
+    });
+    if (ticket) {
+      await notifyPulseEvent({
+        eventType: "ticket_closed",
+        ticketId,
+        account: ticket.account,
+        agentName: ticket.agentName,
+        agentId: ticket.agentId,
+        priorityLevel: ticket.priorityLevel,
+        actorName: displayName,
+        actorRole: "QA",
+        headline: `Ticket Closed & Validated (${ticketId}) — ${ticket.account}`,
+        summary: `Ticket ${ticketId} for ${ticket.agentName} is now Closed. Assigned QA and Assigned Trainer have been notified, and a closure summary has been sent to Management.`,
+        details: {
+          "Final Status": "Closed / Validated",
+          "Management Review": "Reviewed",
+          "Intervention Required": "No additional action needed",
+        },
+        targetPath: "/dashboard/intake",
+        focusAction: "ticket",
+        actionButtonLabel: "View Closed Ticket in Pulse",
+      });
+    }
   };
 
   const handleRequestIntervention = async (
@@ -485,6 +524,30 @@ function DashboardIntakePageContent() {
           : log
       )
     );
+
+    const ticket = tickets.find((item) => item.ticketId === ticketId);
+    if (ticket) {
+      await notifyPulseEvent({
+        eventType: "intervention_required",
+        ticketId,
+        account: ticket.account,
+        agentName: ticket.agentName,
+        agentId: ticket.agentId,
+        priorityLevel,
+        actorName: displayName,
+        actorRole: "QA",
+        headline: `Priority Intervention Required (${ticketId})`,
+        summary: `QA ${displayName} flagged a ${priorityLevel}-priority intervention for ${ticketId}: ${notes}`,
+        details: {
+          "Priority": priorityLevel,
+          "QA Status": "Intervention Required",
+          "Intervention Notes": notes,
+        },
+        targetPath: "/dashboard/coaching",
+        focusAction: "intervention",
+        actionButtonLabel: "Coordinate Intervention in Pulse",
+      });
+    }
   };
 
   const handleMarkInterventionRequired = async (ticket: QaAuditTicket) => {
@@ -537,7 +600,7 @@ function DashboardIntakePageContent() {
     ]);
 
     await notifyPulseEvent({
-      eventType: "coaching_logged",
+      eventType: "intervention_required",
       ticketId: ticket.ticketId,
       account: ticket.account,
       agentName: ticket.agentName,
@@ -553,7 +616,8 @@ function DashboardIntakePageContent() {
         "Intervention Notes": interventionNotes.trim(),
       },
       targetPath: "/dashboard/coaching",
-      actionButtonLabel: "Carry Out Intervention in Pulse",
+      focusAction: "intervention",
+      actionButtonLabel: "Coordinate Intervention in Pulse",
     });
 
     setInterventionTargetId(null);
@@ -650,7 +714,8 @@ function DashboardIntakePageContent() {
         "QA Notes": input.qaNotes || "—",
       },
       targetPath: "/dashboard/coaching",
-      actionButtonLabel: "Acknowledge & Log Coaching in Pulse",
+      focusAction: "acknowledge",
+      actionButtonLabel: "Open Audit / Acknowledge Audit",
     });
 
     await supabase.from("qa_notifications").insert({
@@ -673,15 +738,9 @@ function DashboardIntakePageContent() {
         .getElementById("pulse-notifications-section")
         ?.scrollIntoView({ behavior: "smooth", block: "start" });
     };
-    const onOpenProfiles = () => {
-      setSelectedAgentId(tickets[0]?.agentId || null);
-      setProfileModalOpen(true);
-    };
     window.addEventListener("pulse:open-notifications", onOpenNotifications);
-    window.addEventListener("pulse:open-agent-profiles", onOpenProfiles);
     return () => {
       window.removeEventListener("pulse:open-notifications", onOpenNotifications);
-      window.removeEventListener("pulse:open-agent-profiles", onOpenProfiles);
     };
   }, [tickets]);
 

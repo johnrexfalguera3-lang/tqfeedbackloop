@@ -153,6 +153,7 @@ export function ReopenTicketModal({
         "Reason": cleanedReason,
       },
       targetPath: "/dashboard/coaching",
+      focusAction: "acknowledge",
       actionButtonLabel: "Review Reopened Thread in Pulse",
     });
 
