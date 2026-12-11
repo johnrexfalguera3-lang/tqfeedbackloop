@@ -91,8 +91,18 @@ function slaBadgeClass(status: string) {
 function DashboardReviewPageContent() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
-  const { activeOperator } = useActiveOperator();
-  const [scopeMode, setScopeMode] = useState<"mine" | "all">("mine");
+  const { activeOperator, authEmail } = useActiveOperator();
+
+  const isTrainingManager = useMemo(() => {
+    const email = (activeOperator?.email || authEmail || "").trim().toLowerCase();
+    return (
+      email === "john.borromeo@gicf.ph" ||
+      email === "joselorenzo.eusebio@gicf.ph" ||
+      email === "mark.ignacio@gicf.ph"
+    );
+  }, [activeOperator?.email, authEmail]);
+
+  const [scopeMode, setScopeMode] = useState<"mine" | "all">("all");
   const searchParams = useSearchParams();
   const ticketParam = searchParams.get("ticket");
   const focusParam = searchParams.get("focus");
@@ -105,6 +115,11 @@ function DashboardReviewPageContent() {
   const [loading, setLoading] = useState(true);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setScopeMode(isTrainingManager ? "all" : "mine");
+  }, [isTrainingManager]);
+
   const visibleLogs = useMemo(() => {
     if (scopeMode === "all" || !activeOperator) return logs;
     const operatorName = activeOperator.full_name.trim().toLowerCase();
@@ -215,6 +230,8 @@ function DashboardReviewPageContent() {
     updated: CoachingLogForReview,
     notificationMessage: string
   ) => {
+    const reviewerName = activeOperator?.full_name || displayName;
+
     setLogs((previous) =>
       previous.map((item) => (item.id === updated.id ? updated : item))
     );
@@ -224,7 +241,7 @@ function DashboardReviewPageContent() {
       coaching_status: updated.review_status,
       message: notificationMessage,
       target_role: "trainer",
-      actor_name: displayName,
+      actor_name: reviewerName,
       is_read: false,
     });
 
@@ -239,7 +256,7 @@ function DashboardReviewPageContent() {
       agentName: matchedTicket?.agent_name || "Agent",
       agentId: matchedTicket?.agent_id || undefined,
       priorityLevel: matchedTicket?.priority_level,
-      actorName: activeOperator?.full_name || displayName,
+      actorName: reviewerName,
       actorRole: roleLabel,
       headline: `Coaching Review: ${updated.review_status} (${updated.ticket_id})`,
       summary: notificationMessage,
@@ -387,10 +404,26 @@ function DashboardReviewPageContent() {
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800">
-            <button type="button" onClick={() => setScopeMode("mine")} className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${scopeMode === "mine" ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300" : "text-slate-600 dark:text-slate-300"}`}>
+            <button
+              type="button"
+              onClick={() => setScopeMode("mine")}
+              className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                scopeMode === "mine"
+                  ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300"
+                  : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
               My Logs &amp; Activities
             </button>
-            <button type="button" onClick={() => setScopeMode("all")} className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${scopeMode === "all" ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300" : "text-slate-600 dark:text-slate-300"}`}>
+            <button
+              type="button"
+              onClick={() => setScopeMode("all")}
+              className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                scopeMode === "all"
+                  ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300"
+                  : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
               All Account Logs
             </button>
           </div>
@@ -504,7 +537,7 @@ function DashboardReviewPageContent() {
           <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
             <div>
               <h3 className="text-lg font-bold text-slate-900">
-                Coaching Log Reviews ({logs.length})
+                Coaching Log Reviews ({visibleLogs.length})
               </h3>
               <p className="mt-0.5 text-xs text-slate-500">
                 Approve, decline, or request updates on coaching logs with polish
