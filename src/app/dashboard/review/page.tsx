@@ -389,14 +389,19 @@ function DashboardReviewPageContent() {
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => exportTrainerSlaToExcel(trainerSlaRows)}
-                disabled={trainerSlaRows.length === 0}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
-              >
-                Export SLA Excel / Sheets
-              </button>
+              <div className="flex flex-col items-end gap-1">
+                <button
+                  type="button"
+                  onClick={() => exportTrainerSlaToExcel(trainerSlaRows)}
+                  disabled={trainerSlaRows.length === 0}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+                >
+                  Export SLA .xlsx
+                </button>
+                <p className="max-w-64 text-right text-[10px] leading-relaxed text-slate-500">
+                  Tip: If desktop Excel prompts for a license, upload the file to Excel on the web / OneDrive or Google Sheets to edit directly in your browser.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => exportTrainerSlaToPdf(trainerSlaRows)}
@@ -483,14 +488,19 @@ function DashboardReviewPageContent() {
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => exportCoachingLogsToExcel(coachingExportRows)}
-                disabled={coachingExportRows.length === 0}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
-              >
-                Export Excel / Sheets
-              </button>
+              <div className="flex flex-col items-end gap-1">
+                <button
+                  type="button"
+                  onClick={() => exportCoachingLogsToExcel(coachingExportRows)}
+                  disabled={coachingExportRows.length === 0}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+                >
+                  Export .xlsx
+                </button>
+                <p className="max-w-64 text-right text-[10px] leading-relaxed text-slate-500">
+                  Tip: If desktop Excel prompts for a license, upload the file to Excel on the web / OneDrive or Google Sheets to edit directly in your browser.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => exportCoachingLogsToPdf(coachingExportRows)}

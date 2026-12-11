@@ -731,14 +731,19 @@ function DashboardIntakePageContent() {
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => exportQaTicketsToExcel(tickets)}
-                disabled={tickets.length === 0}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition disabled:opacity-50"
-              >
-                Export Excel / Sheets
-              </button>
+              <div className="flex flex-col items-end gap-1">
+                <button
+                  type="button"
+                  onClick={() => exportQaTicketsToExcel(tickets)}
+                  disabled={tickets.length === 0}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition disabled:opacity-50"
+                >
+                  Export .xlsx
+                </button>
+                <p className="max-w-64 text-right text-[10px] leading-relaxed text-slate-500">
+                  Tip: If desktop Excel prompts for a license, upload the file to Excel on the web / OneDrive or Google Sheets to edit directly in your browser.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => exportQaTicketsToPdf(tickets)}

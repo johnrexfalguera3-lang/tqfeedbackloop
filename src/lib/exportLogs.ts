@@ -1,3 +1,5 @@
+import { exportRowsToExcel } from "@/lib/exportSpreadsheet";
+
 export interface QaExportRow {
   ticketId: string;
   account: string;
@@ -163,42 +165,25 @@ function openPrintablePdf(
 }
 
 export function exportQaTicketsToExcel(tickets: QaExportRow[]) {
-  const dateStamp = new Date().toISOString().split("T")[0];
-  const headers = [
-    "Ticket ID",
-    "Account",
-    "Agent Name",
-    "Agent ID",
-    "Tenure",
-    "Trigger Source",
-    "Issue Category",
-    "Priority Level",
-    "Status",
-    "Occurrence #",
-    "Progressive Action",
-    "Call Reference",
-    "QA Notes",
-    "Created At",
-  ];
-
-  const rows = tickets.map((t) => [
-    t.ticketId,
-    t.account,
-    t.agentName,
-    t.agentId,
-    t.agentTenure,
-    t.triggerSource,
-    t.issueCategory,
-    t.priorityLevel,
-    t.ticketStatus,
-    t.occurrenceNumber ?? 1,
-    t.correctiveActionFlag ?? "Coaching",
-    t.callReference,
-    t.qaNotes,
-    t.createdAt,
-  ]);
-
-  downloadCsv(`pulse-qa-audit-logs-${dateStamp}.csv`, headers, rows);
+  exportRowsToExcel(
+    tickets.map((ticket) => ({
+      "Ticket ID": ticket.ticketId,
+      Account: ticket.account,
+      "Agent Name": ticket.agentName,
+      "Agent ID": ticket.agentId,
+      Tenure: ticket.agentTenure,
+      "Trigger Source": ticket.triggerSource,
+      "Issue Category": ticket.issueCategory,
+      "Priority Level": ticket.priorityLevel,
+      Status: ticket.ticketStatus,
+      "Occurrence #": ticket.occurrenceNumber ?? 1,
+      "Progressive Action": ticket.correctiveActionFlag ?? "Coaching",
+      "Call Reference": ticket.callReference,
+      "QA Notes": ticket.qaNotes,
+      "Created At": ticket.createdAt,
+    })),
+    "pulse-qa-audit-logs"
+  );
 }
 
 export function exportQaTicketsToPdf(tickets: QaExportRow[]) {
@@ -232,42 +217,25 @@ export function exportQaTicketsToPdf(tickets: QaExportRow[]) {
 }
 
 export function exportCoachingLogsToExcel(logs: CoachingExportRow[]) {
-  const dateStamp = new Date().toISOString().split("T")[0];
-  const headers = [
-    "Log ID",
-    "Ticket ID",
-    "Trainer Name",
-    "Coaching Status",
-    "Coaching Date",
-    "Next Coaching Session",
-    "Action Plan",
-    "Employee Commitment",
-    "Supervisor Commitment",
-    "Coaching Notes",
-    "Review Status",
-    "Polish Suggestions",
-    "Follow-Up Required",
-    "Follow-Up Details",
-  ];
-
-  const rows = logs.map((l) => [
-    l.id,
-    l.ticketId,
-    l.trainerName,
-    l.coachingStatus,
-    l.coachingDate,
-    l.nextCoachingSession || "N/A",
-    l.actionPlan,
-    l.employeeCommitment,
-    l.supervisorCommitment,
-    l.coachingNotes,
-    l.reviewStatus || "Pending Review",
-    l.polishSuggestions || "",
-    l.followUpRequired ? "Yes" : "No",
-    l.followUpDetails || "",
-  ]);
-
-  downloadCsv(`pulse-trainer-coaching-logs-${dateStamp}.csv`, headers, rows);
+  exportRowsToExcel(
+    logs.map((log) => ({
+      "Log ID": log.id,
+      "Ticket ID": log.ticketId,
+      "Trainer Name": log.trainerName,
+      "Coaching Status": log.coachingStatus,
+      "Coaching Date": log.coachingDate,
+      "Next Coaching Session": log.nextCoachingSession || "N/A",
+      "Action Plan": log.actionPlan,
+      "Employee Commitment": log.employeeCommitment,
+      "Supervisor Commitment": log.supervisorCommitment,
+      "Coaching Notes": log.coachingNotes,
+      "Review Status": log.reviewStatus || "Pending Review",
+      "Polish Suggestions": log.polishSuggestions || "",
+      "Follow-Up Required": log.followUpRequired ? "Yes" : "No",
+      "Follow-Up Details": log.followUpDetails || "",
+    })),
+    "pulse-trainer-coaching-logs"
+  );
 }
 
 export function exportCoachingLogsToPdf(logs: CoachingExportRow[]) {
@@ -317,40 +285,24 @@ export interface TrainerSlaRow {
 }
 
 export function exportTrainerSlaToExcel(rowsData: TrainerSlaRow[]) {
-  const dateStamp = new Date().toISOString().split("T")[0];
-  const headers = [
-    "Ticket ID",
-    "Account",
-    "Agent Name",
-    "Priority Level",
-    "Trainer Name",
-    "Ticket Status",
-    "Ack Due At",
-    "Acknowledged At",
-    "Ack SLA Status",
-    "Intervention Due At",
-    "Coaching Date",
-    "Intervention SLA Status",
-    "Escalation Stage",
-  ];
-
-  const rows = rowsData.map((r) => [
-    r.ticketId,
-    r.account,
-    r.agentName,
-    r.priorityLevel,
-    r.trainerName,
-    r.ticketStatus,
-    r.ackDueAt || "N/A",
-    r.acknowledgedAt || "Pending",
-    r.ackSlaStatus,
-    r.interventionDueAt || "N/A",
-    r.coachingDate || "N/A",
-    r.interventionSlaStatus,
-    r.escalationStage,
-  ]);
-
-  downloadCsv(`pulse-trainer-sla-report-${dateStamp}.csv`, headers, rows);
+  exportRowsToExcel(
+    rowsData.map((row) => ({
+      "Ticket ID": row.ticketId,
+      Account: row.account,
+      "Agent Name": row.agentName,
+      "Priority Level": row.priorityLevel,
+      "Trainer Name": row.trainerName,
+      "Ticket Status": row.ticketStatus,
+      "Ack Due At": row.ackDueAt || "N/A",
+      "Acknowledged At": row.acknowledgedAt || "Pending",
+      "Ack SLA Status": row.ackSlaStatus,
+      "Intervention Due At": row.interventionDueAt || "N/A",
+      "Coaching Date": row.coachingDate || "N/A",
+      "Intervention SLA Status": row.interventionSlaStatus,
+      "Escalation Stage": row.escalationStage,
+    })),
+    "pulse-trainer-sla-report"
+  );
 }
 
 export function exportTrainerSlaToPdf(rowsData: TrainerSlaRow[]) {
