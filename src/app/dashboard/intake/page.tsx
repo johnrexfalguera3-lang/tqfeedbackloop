@@ -21,6 +21,7 @@ import {
   CorrectiveActionFlag,
 } from "@/components/ReopenTicketModal";
 import { notifyPulseEvent } from "@/lib/notifyLoop";
+import { RoleNotificationsFeed } from "@/components/RoleNotificationsFeed";
 import {
   ACCOUNT_CODE,
   AccountName,
@@ -373,6 +374,16 @@ export default function DashboardIntakePage() {
       actionButtonLabel: "Acknowledge & Log Coaching in Pulse",
     });
 
+    await supabase.from("qa_notifications").insert({
+      ticket_id: ticketId,
+      coaching_status: "Open",
+      message: `New QA ticket ${ticketId} created for ${input.agentName} (${input.agentId}). Trainer acknowledgement and coaching are required.`,
+      target_role: "trainer",
+      actor_name: displayName,
+      is_read: false,
+      created_at: createdAt,
+    });
+
     setTickets((prev) => [createdTicket, ...prev]);
     return createdTicket;
   };
@@ -401,6 +412,7 @@ export default function DashboardIntakePage() {
           </div>
 
           <div className="flex items-center gap-2">
+            <RoleNotificationsFeed roleLabel={roleLabel} viewerRole="qa" />
             <button
               type="button"
               onClick={() => {

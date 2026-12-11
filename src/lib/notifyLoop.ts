@@ -16,6 +16,8 @@ export interface PulseNotifyPayload {
   priorityLevel?: string;
   actorName: string;
   actorRole: string;
+  qaEmail?: string;
+  actorEmail?: string;
   headline: string;
   summary: string;
   details?: Record<string, string | number | boolean | null | undefined>;

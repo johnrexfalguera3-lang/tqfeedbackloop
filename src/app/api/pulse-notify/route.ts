@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import nodemailer from "nodemailer";
 import type { PulseNotifyPayload } from "@/lib/notifyLoop";
+import { resolveAccountRecipients } from "@/lib/accountDirectory";
 
 export const runtime = "nodejs";
 
@@ -111,20 +112,26 @@ export async function POST(req: NextRequest) {
 
     const email = buildEmailContent(payload, actionUrl, actionLabel);
 
-    const toList = parseRecipients(process.env.PULSE_NOTIFY_TO);
-    const ccList = parseRecipients(process.env.PULSE_NOTIFY_CC);
+    const envTo = parseRecipients(process.env.PULSE_NOTIFY_TO);
+    const envCc = parseRecipients(process.env.PULSE_NOTIFY_CC);
+    const { to, cc, trainerName } = resolveAccountRecipients(
+      payload.account || "",
+      envTo,
+      envCc
+    );
 
     if (
       !process.env.SMTP_HOST ||
       !process.env.SMTP_USER ||
       !process.env.SMTP_PASS ||
-      toList.length === 0
+      to.length === 0
     ) {
       return NextResponse.json({
         ok: true,
         skipped: true,
         reason:
-          "SMTP credentials or PULSE_NOTIFY_TO not configured yet in .env.local.",
+          "SMTP credentials or resolved recipients not configured yet.",
+        resolvedRecipients: { to, cc, trainerName },
         preview: { actionUrl, email },
       });
     }
@@ -144,14 +151,18 @@ export async function POST(req: NextRequest) {
 
     await transporter.sendMail({
       from: process.env.SMTP_FROM || process.env.SMTP_USER,
-      to: toList.join(", "),
-      cc: ccList.length > 0 ? ccList.join(", ") : undefined,
+      to: to.join(", "),
+      cc: cc.length > 0 ? cc.join(", ") : undefined,
       subject: email.subject,
       text: email.text,
       html: email.html,
     });
 
-    return NextResponse.json({ ok: true, actionUrl });
+    return NextResponse.json({
+      ok: true,
+      actionUrl,
+      resolvedRecipients: { to, cc, trainerName },
+    });
   } catch (error) {
     return NextResponse.json(
       {

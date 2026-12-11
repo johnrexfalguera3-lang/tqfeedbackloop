@@ -16,6 +16,7 @@ import {
   exportTrainerSlaToPdf,
 } from "@/lib/exportLogs";
 import { notifyPulseEvent } from "@/lib/notifyLoop";
+import { RoleNotificationsFeed } from "@/components/RoleNotificationsFeed";
 
 interface TicketSlaSource {
   ticket_id: string;
@@ -180,6 +181,8 @@ export default function DashboardReviewPage() {
       ticket_id: updated.ticket_id,
       coaching_status: updated.review_status,
       message: notificationMessage,
+      target_role: "trainer",
+      actor_name: displayName,
       is_read: false,
     });
 
@@ -299,13 +302,19 @@ export default function DashboardReviewPage() {
               TQ Feedback Loop
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
-          >
-            Sign out
-          </button>
+          <div className="flex items-center gap-2">
+            <RoleNotificationsFeed
+              roleLabel={roleLabel}
+              viewerRole="management"
+            />
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+            >
+              Sign out
+            </button>
+          </div>
         </div>
       </header>
 

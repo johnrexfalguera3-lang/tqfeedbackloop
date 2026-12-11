@@ -126,6 +126,16 @@ export function ReopenTicketModal({
       ticketStatus: "Reopened",
     });
 
+    await supabase.from("qa_notifications").insert({
+      ticket_id: ticket.ticketId,
+      coaching_status: "Reopened",
+      message: `Ticket ${ticket.ticketId} reopened as Occurrence #${nextOccurrence} (${actionFlag}). ${cleanedReason}`,
+      target_role: actorRole === "QA" ? "trainer" : "qa",
+      actor_name: actorName,
+      is_read: false,
+      created_at: nowIso,
+    });
+
     await notifyPulseEvent({
       eventType: "ticket_reopened",
       ticketId: ticket.ticketId,

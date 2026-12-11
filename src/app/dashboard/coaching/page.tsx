@@ -23,6 +23,7 @@ import {
   CorrectiveActionFlag,
 } from "@/components/ReopenTicketModal";
 import { notifyPulseEvent } from "@/lib/notifyLoop";
+import { RoleNotificationsFeed } from "@/components/RoleNotificationsFeed";
 import {
   PRIORITY_MATRIX,
   PriorityLevel,
@@ -366,6 +367,9 @@ export default function DashboardCoachingPage() {
       ticket_id: input.ticketId,
       coaching_status: input.coachingStatus,
       message: qaNotifMessage,
+      target_role: "qa",
+      actor_name: input.trainerName || displayName,
+      is_read: false,
       created_at: createdAt,
     });
 
@@ -536,6 +540,7 @@ export default function DashboardCoachingPage() {
           </div>
 
           <div className="flex items-center gap-2">
+            <RoleNotificationsFeed roleLabel={roleLabel} viewerRole="trainer" />
             <button
               type="button"
               onClick={() => {
