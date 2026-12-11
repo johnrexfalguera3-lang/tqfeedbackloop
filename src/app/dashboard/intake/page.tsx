@@ -316,11 +316,6 @@ function DashboardIntakePageContent() {
     );
   };
 
-  const handleSignOut = async () => {
-    await supabase.auth.signOut();
-    router.replace("/login");
-  };
-
   const handleValidateTicket = async (ticketId: string) => {
     const { error } = await supabase
       .from("qa_audit_tickets")
@@ -668,6 +663,24 @@ function DashboardIntakePageContent() {
     return createdTicket;
   };
 
+  useEffect(() => {
+    const onOpenNotifications = () => {
+      document
+        .getElementById("pulse-notifications-section")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    const onOpenProfiles = () => {
+      setSelectedAgentId(tickets[0]?.agentId || null);
+      setProfileModalOpen(true);
+    };
+    window.addEventListener("pulse:open-notifications", onOpenNotifications);
+    window.addEventListener("pulse:open-agent-profiles", onOpenProfiles);
+    return () => {
+      window.removeEventListener("pulse:open-notifications", onOpenNotifications);
+      window.removeEventListener("pulse:open-agent-profiles", onOpenProfiles);
+    };
+  }, [tickets]);
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <header className="bg-white border-b border-slate-200 px-6 py-4">
@@ -691,30 +704,11 @@ function DashboardIntakePageContent() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <RoleNotificationsFeed viewerRole="qa" title="QA Notifications" />
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedAgentId(tickets[0]?.agentId || null);
-                setProfileModalOpen(true);
-              }}
-              className="rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition"
-            >
-              Agent Profiles
-            </button>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
-            >
-              Sign out
-            </button>
-          </div>
         </div>
       </header>
 
       <main className="max-w-5xl mx-auto px-6 py-8 space-y-6">
+        <RoleNotificationsFeed viewerRole="qa" title="QA Notifications" />
         <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">

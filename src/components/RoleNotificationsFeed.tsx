@@ -196,7 +196,7 @@ export function RoleNotificationsFeed({
   ).length;
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+    <section id="pulse-notifications-section" className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
         <div>
           <h3 className="text-base font-bold text-slate-900">

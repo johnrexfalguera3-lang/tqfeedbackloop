@@ -17,6 +17,10 @@ import {
 } from "@/lib/exportLogs";
 import { notifyPulseEvent } from "@/lib/notifyLoop";
 import { RoleNotificationsFeed } from "@/components/RoleNotificationsFeed";
+import {
+  AgentProfileModal,
+  AgentTicketSummary,
+} from "@/components/AgentProfileModal";
 
 interface TicketSlaSource {
   ticket_id: string;
@@ -97,6 +101,8 @@ function DashboardReviewPageContent() {
   const [tickets, setTickets] = useState<TicketSlaSource[]>([]);
   const [nowMs, setNowMs] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
 
   useEffect(() => {
     setNowMs(Date.now());
@@ -191,11 +197,6 @@ function DashboardReviewPageContent() {
   useEffect(() => {
     void loadReviewData();
   }, [loadReviewData]);
-
-  const handleSignOut = async () => {
-    await supabase.auth.signOut();
-    router.replace("/login");
-  };
 
   const handleReviewSaved = async (
     updated: CoachingLogForReview,
@@ -320,6 +321,39 @@ function DashboardReviewPageContent() {
       row.interventionSlaStatus === "Overdue"
   ).length;
 
+  const profileTickets = useMemo<AgentTicketSummary[]>(
+    () =>
+      tickets.map((ticket) => ({
+        ticketId: ticket.ticket_id,
+        account: ticket.account_code || ticket.account || "Unknown",
+        agentName: ticket.agent_name,
+        agentId: ticket.agent_id || "",
+        issueCategory: "Coaching",
+        priorityLevel: ticket.priority_level,
+        ticketStatus: ticket.ticket_status,
+        createdAt: "",
+      })),
+    [tickets]
+  );
+
+  useEffect(() => {
+    const onOpenNotifications = () => {
+      document
+        .getElementById("pulse-notifications-section")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    const onOpenProfiles = () => {
+      setSelectedAgentId(profileTickets[0]?.agentId || null);
+      setProfileModalOpen(true);
+    };
+    window.addEventListener("pulse:open-notifications", onOpenNotifications);
+    window.addEventListener("pulse:open-agent-profiles", onOpenProfiles);
+    return () => {
+      window.removeEventListener("pulse:open-notifications", onOpenNotifications);
+      window.removeEventListener("pulse:open-agent-profiles", onOpenProfiles);
+    };
+  }, [profileTickets]);
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <header className="border-b border-slate-200 bg-white px-6 py-4">
@@ -330,23 +364,14 @@ function DashboardReviewPageContent() {
               TQ Feedback Loop
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <RoleNotificationsFeed
-              viewerRole="management"
-              title="Management Notifications"
-            />
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
-            >
-              Sign out
-            </button>
-          </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
+        <RoleNotificationsFeed
+          viewerRole="management"
+          title="Management Notifications"
+        />
         <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
@@ -505,6 +530,14 @@ function DashboardReviewPageContent() {
           )}
         </section>
       </main>
+      <AgentProfileModal
+        isOpen={profileModalOpen}
+        onClose={() => setProfileModalOpen(false)}
+        selectedAgentId={selectedAgentId}
+        onSelectAgentId={setSelectedAgentId}
+        allTickets={profileTickets}
+        recordedByRole="Trainer"
+      />
     </div>
   );
 }
