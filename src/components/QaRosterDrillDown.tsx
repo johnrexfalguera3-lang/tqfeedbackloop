@@ -11,17 +11,64 @@ import {
 
 interface QaRosterDrillDownProps {
   viewerEmail?: string | null;
-  selectedSpecialistName: string | null;
-  onSelectSpecialist: (specialist: QaSpecialistRosterItem | null) => void;
+  viewerRole?: string | null;
+  selectedSpecialistName?: string | null;
+  onSelectSpecialist?: (
+    | ((specialist: QaSpecialistRosterItem | null) => void)
+    | ((specialistName: string | null, group?: typeof QA_ROSTER_HIERARCHY[number]) => void)
+  );
 }
 
-export function QaRosterDrillDown({ viewerEmail, selectedSpecialistName, onSelectSpecialist }: QaRosterDrillDownProps) {
-  const isQaMgr = isQaManagerEmail(viewerEmail);
+export function QaRosterDrillDown({
+  viewerEmail,
+  viewerRole,
+  selectedSpecialistName,
+  onSelectSpecialist,
+}: QaRosterDrillDownProps) {
+  const normalizedRole = (viewerRole || "").trim().toLowerCase();
+  const isQaMgr = normalizedRole === "qa_manager" || isQaManagerEmail(viewerEmail);
   const matchingTeamLeader = useMemo(() => findTeamLeaderByEmail(viewerEmail), [viewerEmail]);
   const [expandedLeaderEmail, setExpandedLeaderEmail] = useState(QA_ROSTER_HIERARCHY[0]?.leaderEmail ?? "");
+  const [internalSelectedSpecialistName, setInternalSelectedSpecialistName] = useState<string | null>(null);
+  const activeSpecialistName = selectedSpecialistName ?? internalSelectedSpecialistName;
 
   if (!isQaMgr && !matchingTeamLeader) return null;
   const leadersToDisplay = isQaMgr ? QA_ROSTER_HIERARCHY : matchingTeamLeader ? [matchingTeamLeader] : [];
+
+  const selectSpecialist = (
+    specialist: QaSpecialistRosterItem | null,
+    leaderEmail: string
+  ) => {
+    const nextName = specialist?.name ?? null;
+    if (selectedSpecialistName === undefined) {
+      setInternalSelectedSpecialistName(nextName);
+    }
+    if (!onSelectSpecialist) return;
+
+    if (normalizedRole) {
+      const nameCallback = onSelectSpecialist as (
+        specialistName: string | null,
+        group?: typeof QA_ROSTER_HIERARCHY[number]
+      ) => void;
+      const group = QA_ROSTER_HIERARCHY.find((leader) => leader.leaderEmail === leaderEmail);
+      nameCallback(nextName, group);
+      return;
+    }
+
+    (onSelectSpecialist as (item: QaSpecialistRosterItem | null) => void)(specialist);
+  };
+
+  const clearSpecialist = () => {
+    if (selectedSpecialistName === undefined) {
+      setInternalSelectedSpecialistName(null);
+    }
+    if (!onSelectSpecialist) return;
+    if (normalizedRole) {
+      (onSelectSpecialist as (specialistName: string | null) => void)(null);
+    } else {
+      (onSelectSpecialist as (item: QaSpecialistRosterItem | null) => void)(null);
+    }
+  };
 
   return (
     <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
@@ -32,15 +79,17 @@ export function QaRosterDrillDown({ viewerEmail, selectedSpecialistName, onSelec
           </h4>
           <p className="text-xs text-slate-500">Click a QA Specialist to filter their audit tickets and coaching records.</p>
         </div>
-        {selectedSpecialistName && (
-          <button type="button" onClick={() => onSelectSpecialist(null)} className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100">
-            Clear Filter ({selectedSpecialistName})
+        {activeSpecialistName && (
+          <button type="button" onClick={clearSpecialist} className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+            Clear Filter ({activeSpecialistName})
           </button>
         )}
       </div>
       <div className="space-y-3">
         {leadersToDisplay.map((leader) => {
-          const isExpanded = !isQaMgr || expandedLeaderEmail === leader.leaderEmail;
+          const isExpanded = isQaMgr
+            ? expandedLeaderEmail === leader.leaderEmail
+            : true;
           return (
             <div key={leader.leaderEmail} className="space-y-2.5 rounded-lg border border-slate-200/80 bg-slate-50/50 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -50,7 +99,10 @@ export function QaRosterDrillDown({ viewerEmail, selectedSpecialistName, onSelec
                   <span className="text-[11px] text-slate-500">({leader.specialists.length} QA Specialists)</span>
                 </div>
                 {isQaMgr && (
-                  <button type="button" onClick={() => setExpandedLeaderEmail((previous) => previous === leader.leaderEmail ? "" : leader.leaderEmail)} className="text-xs font-semibold text-indigo-600 hover:underline">
+                  <button type="button" onClick={() => {
+                    setExpandedLeaderEmail((previous) => previous === leader.leaderEmail ? "" : leader.leaderEmail);
+                    clearSpecialist();
+                  }} className="text-xs font-semibold text-indigo-600 hover:underline">
                     {isExpanded ? "Hide Roster" : "View Roster"}
                   </button>
                 )}
@@ -58,9 +110,16 @@ export function QaRosterDrillDown({ viewerEmail, selectedSpecialistName, onSelec
               {isExpanded && (
                 <div className="flex flex-wrap gap-2">
                   {leader.specialists.map((specialist) => {
-                    const active = selectedSpecialistName === specialist.name;
+                    const active = activeSpecialistName === specialist.name;
                     return (
-                      <button key={specialist.name} type="button" onClick={() => onSelectSpecialist(active ? null : specialist)} className={`rounded-lg border px-3 py-1.5 text-left text-xs transition ${active ? "border-indigo-600 bg-indigo-600 text-white font-semibold" : "border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:bg-indigo-50/40"}`}>
+                      <button
+                        key={specialist.name}
+                        type="button"
+                        onClick={() =>
+                          selectSpecialist(active ? null : specialist, leader.leaderEmail)
+                        }
+                        className={`rounded-lg border px-3 py-1.5 text-left text-xs transition ${active ? "border-indigo-600 bg-indigo-600 text-white font-semibold" : "border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:bg-indigo-50/40"}`}
+                      >
                         <div>{specialist.name}</div>
                         <div className={`text-[10px] ${active ? "text-indigo-100" : "text-slate-400"}`}>{specialist.accountScope}</div>
                       </button>

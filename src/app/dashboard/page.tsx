@@ -1,6 +1,22 @@
 import { Suspense } from 'react'
 import { redirect } from 'next/navigation'
+import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
+import { QaRosterDrillDown } from '@/components/QaRosterDrillDown'
+
+function formatRole(role?: string | null) {
+  const normalized = (role || "").trim().toLowerCase()
+  const labels: Record<string, string> = {
+    qa: "QA",
+    qa_manager: "QA Manager",
+    qa_team_leader: "QA Team Leader",
+    qa_specialist: "QA Specialist",
+    senior_manager: "Senior Manager",
+    "senior manager": "Senior Manager",
+    trainer: "Trainer",
+  }
+  return labels[normalized] || "Unassigned"
+}
 
 async function DashboardContent() {
   const supabase = await createClient()
@@ -20,7 +36,7 @@ async function DashboardContent() {
 
   const role = profile?.role?.toLowerCase().trim()
 
-  if (role === 'qa') {
+  if (role === 'qa' || role === 'qa_specialist' || role === 'qa_team_leader') {
     redirect('/dashboard/intake')
   }
 
@@ -38,33 +54,9 @@ async function DashboardContent() {
     redirect('/dashboard/review')
   }
 
-  async function signOut() {
-    'use server'
-    const supabase = await createClient()
-    await supabase.auth.signOut()
-    redirect('/login')
-  }
-
   return (
     <main className="min-h-screen bg-slate-50">
-      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">Pulse</h1>
-          <p className="text-xs font-semibold uppercase tracking-widest text-indigo-600">
-            TQ Feedback Loop
-          </p>
-        </div>
-        <form action={signOut}>
-          <button
-            type="submit"
-            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 transition"
-          >
-            Sign out
-          </button>
-        </form>
-      </header>
-
-      <div className="max-w-4xl mx-auto p-6">
+      <div className="max-w-6xl mx-auto p-6 space-y-5">
         <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
             Active Session
@@ -74,11 +66,34 @@ async function DashboardContent() {
           </h2>
           <p className="mt-1 text-sm text-slate-600">
             Role:{' '}
-            <span className="inline-flex items-center rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold uppercase text-indigo-700">
-              {profile?.role || 'Unassigned'}
+            <span className="inline-flex items-center rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700">
+              {formatRole(profile?.role)}
             </span>
           </p>
         </div>
+
+        {role === 'qa_manager' && (
+          <>
+            <div className="flex flex-wrap gap-3">
+              <Link
+                href="/dashboard/intake"
+                className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100 transition"
+              >
+                QA Intake
+              </Link>
+              <Link
+                href="/dashboard/review"
+                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition"
+              >
+                QA Review
+              </Link>
+            </div>
+            <QaRosterDrillDown
+              viewerRole="qa_manager"
+              viewerEmail={profile?.email || user.email}
+            />
+          </>
+        )}
       </div>
     </main>
   )
