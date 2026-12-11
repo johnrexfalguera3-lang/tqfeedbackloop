@@ -11,7 +11,7 @@ interface PulseNotifyBody {
   actorRole?: string;
   headline?: string;
   summary?: string;
-  details?: Record<string, string>;
+  details?: Record<string, string | number | boolean | null | undefined>;
   targetPath?: string;
   focusAction?: string;
   actionButtonLabel?: string;
@@ -21,69 +21,97 @@ interface PulseNotifyBody {
   };
 }
 
+function cleanText(value: unknown, fallback = ""): string {
+  if (value === null || value === undefined) return fallback;
+  return String(value).replace(/\r?\n+/g, " ").trim() || fallback;
+}
+
 function buildActionUrl(req: NextRequest, body: PulseNotifyBody): string {
   const origin =
     process.env.NEXT_PUBLIC_APP_URL?.trim() ||
     req.nextUrl.origin ||
     "http://localhost:3000";
+  const basePath = cleanText(body.targetPath, "/dashboard/coaching");
+  const url = new URL(basePath, origin);
 
-  const basePath = body.targetPath || "/dashboard/coaching";
-  const targetUrl = new URL(basePath, origin);
+  const ticketId = cleanText(body.ticketId);
+  const focusAction = cleanText(body.focusAction);
 
-  if (body.ticketId) {
-    targetUrl.searchParams.set("ticket", body.ticketId);
+  if (ticketId) {
+    url.searchParams.set("ticket", ticketId);
   }
-  if (body.focusAction) {
-    targetUrl.searchParams.set("focus", body.focusAction);
+  if (focusAction) {
+    url.searchParams.set("focus", focusAction);
   }
-
-  const relativeDestination = `${targetUrl.pathname}${targetUrl.search}`;
-  const loginUrl = new URL("/login", origin);
-  loginUrl.searchParams.set("redirect", relativeDestination);
-
-  return loginUrl.toString();
+  return url.toString();
 }
 
 export async function POST(req: NextRequest) {
   let body: PulseNotifyBody = {};
   try {
-    body = (await req.json()) as PulseNotifyBody;
+    const raw = await req.json();
+    if (raw && typeof raw === "object") {
+      body = raw as PulseNotifyBody;
+    }
   } catch {
     return NextResponse.json(
-      { ok: false, error: "Invalid JSON payload" },
+      {
+        ok: false,
+        teamsSent: false,
+        teamsError: "Invalid JSON payload sent to /api/pulse-notify",
+      },
       { status: 400 }
     );
   }
 
   const webhookUrl = process.env.TEAMS_TQ_FEEDBACK_WEBHOOK_URL?.trim();
   const actionUrl = buildActionUrl(req, body);
-  const actionLabel = body.actionButtonLabel || "Open in Pulse";
-  const headline =
-    body.headline ||
-    `${body.eventType || "Pulse Update"}${body.ticketId ? ` (${body.ticketId})` : ""}`;
-  const summary = body.summary || "Activity logged in Pulse.";
+  const actionLabel = cleanText(body.actionButtonLabel, "Open in Pulse");
+  const ticketId = cleanText(body.ticketId);
+  const eventType = cleanText(body.eventType, "Pulse Update");
+  const headline = cleanText(
+    body.headline,
+    `${eventType}${ticketId ? ` (${ticketId})` : ""}`
+  );
+  const summary = cleanText(
+    body.summary,
+    "Activity logged in Pulse TQ Feedback Loop."
+  );
 
-  const factItems = [
-    body.ticketId ? { title: "Ticket ID", value: body.ticketId } : null,
-    body.account ? { title: "Account", value: body.account } : null,
-    body.agentName
+  const rawFacts: Array<{ title: string; value: string } | null> = [
+    ticketId ? { title: "Ticket ID", value: ticketId } : null,
+    cleanText(body.account)
+      ? { title: "Account", value: cleanText(body.account) }
+      : null,
+    cleanText(body.agentName)
       ? {
           title: "Agent",
-          value: body.agentId ? `${body.agentName} (${body.agentId})` : body.agentName,
+          value: cleanText(body.agentId)
+            ? `${cleanText(body.agentName)} (${cleanText(body.agentId)})`
+            : cleanText(body.agentName),
         }
       : null,
-    body.priorityLevel ? { title: "Priority", value: body.priorityLevel } : null,
-    body.actorName
+    cleanText(body.priorityLevel)
+      ? { title: "Priority", value: cleanText(body.priorityLevel) }
+      : null,
+    cleanText(body.actorName)
       ? {
           title: "Actor",
-          value: body.actorRole ? `${body.actorName} (${body.actorRole})` : body.actorName,
+          value: cleanText(body.actorRole)
+            ? `${cleanText(body.actorName)} (${cleanText(body.actorRole)})`
+            : cleanText(body.actorName),
         }
       : null,
-    ...Object.entries(body.details || {}).map(([title, value]) => ({
-      title,
-      value: String(value),
-    })),
-  ].filter((item): item is { title: string; value: string } => Boolean(item));
+    ...Object.entries(body.details || {}).map(([key, val]) => {
+      const k = cleanText(key);
+      const v = cleanText(val);
+      return k && v ? { title: k, value: v } : null;
+    }),
+  ];
+
+  const factItems = rawFacts.filter(
+    (item): item is { title: string; value: string } => item !== null
+  );
 
   const adaptiveCardPayload = {
     type: "message",
@@ -148,17 +176,16 @@ export async function POST(req: NextRequest) {
       body: JSON.stringify(adaptiveCardPayload),
     });
 
+    const responseBody = await response.text().catch(() => "");
+
     if (!response.ok) {
-      const errorText = await response.text().catch(() => "");
-      return NextResponse.json(
-        {
-          ok: false,
-          teamsSent: false,
-          teamsError: `Teams webhook responded with ${response.status}: ${errorText || response.statusText}`,
-          actionUrl,
-        },
-        { status: 502 }
-      );
+      return NextResponse.json({
+        ok: true,
+        skipped: false,
+        teamsSent: false,
+        teamsError: `Webhook returned ${response.status}: ${responseBody || response.statusText}`,
+        actionUrl,
+      });
     }
 
     return NextResponse.json({
@@ -168,17 +195,16 @@ export async function POST(req: NextRequest) {
       teamsError: null,
       actionUrl,
     });
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to reach Teams webhook";
-    return NextResponse.json(
-      {
-        ok: false,
-        teamsSent: false,
-        teamsError: message,
-        actionUrl,
-      },
-      { status: 502 }
-    );
+  } catch (error) {
+    return NextResponse.json({
+      ok: true,
+      skipped: false,
+      teamsSent: false,
+      teamsError:
+        error instanceof Error
+          ? error.message
+          : "Network error calling Teams webhook",
+      actionUrl,
+    });
   }
 }
