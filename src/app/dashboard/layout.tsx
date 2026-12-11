@@ -13,10 +13,17 @@ import {
 
 type DashboardRole = "qa" | "trainer" | "management";
 
+interface NotificationReadRow {
+  id: number;
+  is_read: boolean | null;
+  read_by_user_ids?: string[] | null;
+  read_by_actor_keys?: string[] | null;
+}
+
 function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
-  const { activeOperator, actorKey } = useActiveOperator();
+  const { actorKey } = useActiveOperator();
   const [role, setRole] = useState<DashboardRole | null>(null);
   const [roleLabel, setRoleLabel] = useState("Dashboard");
   const [unreadCount, setUnreadCount] = useState(0);
@@ -79,7 +86,8 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
         .in("target_role", [dashboardRole, "all"]);
 
       if (!active) return;
-      const count = (notifications || []).filter((item) => {
+      const typedNotifications = (notifications || []) as NotificationReadRow[];
+      const count = typedNotifications.filter((item: NotificationReadRow) => {
         const readers = Array.isArray(item.read_by_user_ids) ? item.read_by_user_ids : [];
         const actorReaders = Array.isArray(item.read_by_actor_keys)
           ? item.read_by_actor_keys

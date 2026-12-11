@@ -92,9 +92,20 @@ export function RoleNotificationsFeed({
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data }) => {
-      setCurrentUserId(data.user?.id ?? null);
-    });
+    let active = true;
+
+    async function loadCurrentUser() {
+      const { data } = await supabase.auth.getUser();
+      if (active) {
+        setCurrentUserId(data?.user?.id ?? null);
+      }
+    }
+
+    void loadCurrentUser();
+
+    return () => {
+      active = false;
+    };
   }, [supabase]);
 
   const isItemReadForUser = useCallback(

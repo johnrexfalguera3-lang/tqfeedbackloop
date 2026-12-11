@@ -37,6 +37,54 @@ type EscalationStage =
   | "Senior Training Manager"
   | "Archived / Abandoned";
 
+interface QaTicketRow {
+  ticket_id: string;
+  account_code: string;
+  agent_name: string;
+  agent_id: string;
+  priority_level: string;
+  issue_category: string;
+  ticket_status: string;
+  created_at: string;
+  ack_due_at?: string | null;
+  intervention_due_at?: string | null;
+  escalation_stage?: string | null;
+  occurrence_number?: number | null;
+  corrective_action_flag?: string | null;
+  agent_acknowledged_at?: string | null;
+  agent_acknowledged_by?: string | null;
+  agent_acknowledgment_note?: string | null;
+  operator_profile_id?: number | null;
+  logged_by_name?: string | null;
+}
+
+interface CoachingLogRow {
+  id: number;
+  ticket_id: string;
+  trainer_name: string;
+  coaching_status: string;
+  coaching_date: string;
+  action_plan: string;
+  employee_commitment?: string | null;
+  supervisor_commitment?: string | null;
+  next_coaching_session?: string | null;
+  coaching_notes: string;
+  created_at: string;
+  review_status?: string | null;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  polish_suggestions?: string | null;
+  follow_up_required?: boolean | null;
+  follow_up_details?: string | null;
+  forwarded_to_qa?: boolean | null;
+  forwarded_at?: string | null;
+  qa_validation_status?: string | null;
+  intervention_required?: boolean | null;
+  intervention_notes?: string | null;
+  operator_profile_id?: number | null;
+  logged_by_name?: string | null;
+}
+
 interface TicketWithTat extends OpenTicketOption {
   createdAt: string;
   ackDueAt: string;
@@ -209,8 +257,9 @@ function DashboardCoachingPageContent() {
       if (targetEl) {
         targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
         targetEl.classList.add("ring-2", "ring-indigo-500", "ring-offset-2");
-        targetEl instanceof HTMLElement &&
+        if (targetEl instanceof HTMLElement) {
           targetEl.focus({ preventScroll: true });
+        }
         window.setTimeout(() => {
           targetEl.classList.remove(
             "ring-2",
@@ -276,14 +325,16 @@ function DashboardCoachingPageContent() {
       setRoleLabel(profile.role.toUpperCase());
     }
 
-    const { data: ticketRows } = await supabase
+    const { data: ticketRowsRaw } = await supabase
       .from("qa_audit_tickets")
       .select("*")
       .order("created_at", { ascending: false });
 
-    if (ticketRows) {
+    const typedTicketRows = (ticketRowsRaw || []) as QaTicketRow[];
+
+    if (ticketRowsRaw) {
       setTickets(
-        ticketRows.map((row) => {
+        typedTicketRows.map((row: QaTicketRow) => {
           const tat = computeTatAndEscalation(
             row.created_at,
             row.priority_level,
@@ -314,16 +365,19 @@ function DashboardCoachingPageContent() {
       );
     }
 
-
-
-    const { data: logRows } = await supabase
+    const { data: logRowsRaw } = await supabase
       .from("trainer_coaching_logs")
       .select("*")
       .order("created_at", { ascending: false });
 
-    if (logRows) {
-      const ticketById = new Map(
-        (ticketRows || []).map((ticket) => [
+    const typedLogRows = (logRowsRaw || []) as CoachingLogRow[];
+
+    if (logRowsRaw) {
+      const ticketById = new Map<
+        string,
+        { account: string; agentName: string; priorityLevel: string }
+      >(
+        typedTicketRows.map((ticket: QaTicketRow) => [
           ticket.ticket_id,
           {
             account: ticket.account_code,
@@ -333,7 +387,7 @@ function DashboardCoachingPageContent() {
         ])
       );
       setLogs(
-        logRows.map((r) => {
+        typedLogRows.map((r: CoachingLogRow) => {
           const ticket = ticketById.get(r.ticket_id);
           return {
             id: r.id,
@@ -372,7 +426,7 @@ function DashboardCoachingPageContent() {
   }, [router, supabase]);
 
   useEffect(() => {
-    loadData();
+    void loadData();
   }, [loadData]);
 
   const handleForwardToQA = async (logRow: CoachingLogRecord) => {
@@ -542,9 +596,9 @@ function DashboardCoachingPageContent() {
         actorRole: "Trainer",
         headline: `Ticket Acknowledged (${input.ticketId}) by ${displayName}`,
         summary: `Trainer ${displayName} acknowledged ticket ${input.ticketId} for ${matchedTicket?.agentName || "Agent"} and moved status to Ticket Acknowledged.`,
-          targetPath: "/dashboard/review",
-          focusAction: "review",
-          actionButtonLabel: "Review Trainer Coaching Log",
+        targetPath: "/dashboard/review",
+        focusAction: "review",
+        actionButtonLabel: "Review Trainer Coaching Log",
       });
     }
 

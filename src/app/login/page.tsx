@@ -31,11 +31,16 @@ function LoginPageContent() {
 
   useEffect(() => {
     let active = true
-    supabase.auth.getUser().then(({ data: { user } }) => {
-      if (active && user) {
+
+    async function checkExistingUser() {
+      const { data } = await supabase.auth.getUser()
+      if (active && data?.user) {
         router.replace(getSafeRedirectPath(searchParams.get('redirect')))
       }
-    })
+    }
+
+    void checkExistingUser()
+
     return () => {
       active = false
     }

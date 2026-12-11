@@ -5,7 +5,6 @@ import React, {
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useState,
 } from "react";
 import { createClient } from "@/lib/supabase/client";
@@ -38,7 +37,6 @@ export function ActiveOperatorProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const supabase = useMemo(() => createClient(), []);
   const [authUserId, setAuthUserId] = useState<string | null>(null);
   const [authEmail, setAuthEmail] = useState<string | null>(null);
   const [matchingProfiles, setMatchingProfiles] = useState<
@@ -49,6 +47,7 @@ export function ActiveOperatorProvider({
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const loadSessionProfiles = useCallback(async () => {
+    const supabase = createClient();
     const { data: authData } = await supabase.auth.getUser();
     const user = authData.user;
     if (!user) return;
@@ -89,7 +88,7 @@ export function ActiveOperatorProvider({
     } else if (matches.length > 1) {
       setPickerOpen(true);
     }
-  }, [supabase]);
+  }, []);
 
   useEffect(() => {
     void loadSessionProfiles();
