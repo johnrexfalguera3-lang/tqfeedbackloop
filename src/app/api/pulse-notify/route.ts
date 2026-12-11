@@ -26,15 +26,22 @@ function buildActionUrl(req: NextRequest, body: PulseNotifyBody): string {
     process.env.NEXT_PUBLIC_APP_URL?.trim() ||
     req.nextUrl.origin ||
     "http://localhost:3000";
+
   const basePath = body.targetPath || "/dashboard/coaching";
-  const url = new URL(basePath, origin);
+  const targetUrl = new URL(basePath, origin);
+
   if (body.ticketId) {
-    url.searchParams.set("ticket", body.ticketId);
+    targetUrl.searchParams.set("ticket", body.ticketId);
   }
   if (body.focusAction) {
-    url.searchParams.set("focus", body.focusAction);
+    targetUrl.searchParams.set("focus", body.focusAction);
   }
-  return url.toString();
+
+  const relativeDestination = `${targetUrl.pathname}${targetUrl.search}`;
+  const loginUrl = new URL("/login", origin);
+  loginUrl.searchParams.set("redirect", relativeDestination);
+
+  return loginUrl.toString();
 }
 
 export async function POST(req: NextRequest) {

@@ -1,12 +1,24 @@
 'use client'
 
-import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { Suspense, useEffect, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import Image from 'next/image'
 import { createClient } from '@/lib/supabase/client'
 
-export default function LoginPage() {
+function getSafeRedirectPath(rawRedirect: string | null): string {
+  if (
+    rawRedirect &&
+    rawRedirect.startsWith('/') &&
+    !rawRedirect.startsWith('//')
+  ) {
+    return rawRedirect
+  }
+  return '/dashboard'
+}
+
+function LoginPageContent() {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const supabase = createClient()
 
   const [email, setEmail] = useState('')
@@ -16,6 +28,18 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [infoMessage, setInfoMessage] = useState<string | null>(null)
+
+  useEffect(() => {
+    let active = true
+    supabase.auth.getUser().then(({ data: { user } }) => {
+      if (active && user) {
+        router.replace(getSafeRedirectPath(searchParams.get('redirect')))
+      }
+    })
+    return () => {
+      active = false
+    }
+  }, [router, searchParams, supabase])
 
   async function handleSignIn(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -34,7 +58,8 @@ export default function LoginPage() {
       return
     }
 
-    router.push('/dashboard')
+    const destination = getSafeRedirectPath(searchParams.get('redirect'))
+    router.replace(destination)
     router.refresh()
   }
 
@@ -231,5 +256,13 @@ export default function LoginPage() {
         </p>
       </div>
     </main>
+  )
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={null}>
+      <LoginPageContent />
+    </Suspense>
   )
 }
