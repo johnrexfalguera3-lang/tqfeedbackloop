@@ -1009,9 +1009,20 @@ export default function DashboardCoachingPage() {
                               </div>
                             )}
                             {item.reviewStatus === "Approved" && (
-                              <div className="max-w-64 text-[11px] font-semibold text-emerald-700">
-                                Approved to close/submit and update QA.
-                              </div>
+                              <>
+                                <div className="max-w-64 text-[11px] font-semibold text-emerald-700">
+                                  Approved to close/submit and update QA.
+                                </div>
+                                {!item.forwardedToQa && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleForwardToQA(item)}
+                                    className="mt-2 inline-flex items-center rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition"
+                                  >
+                                    Forward to QA
+                                  </button>
+                                )}
+                              </>
                             )}
                             {(item.reviewStatus === "Update Requested" ||
                               item.reviewStatus === "Declined") && (
@@ -1028,34 +1039,25 @@ export default function DashboardCoachingPage() {
                                 Redo / Revise Coaching Log
                               </button>
                             )}
-                            {item.reviewStatus !== "Pending Review" && (
-                              item.forwardedToQa ? (
-                                <div className="space-y-1">
-                                  <div
-                                    className={`inline-block rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
-                                      item.qaValidationStatus === "Validated by QA"
-                                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                        : "border-blue-200 bg-blue-50 text-blue-700"
-                                    }`}
-                                  >
-                                    {item.qaValidationStatus || "Pending QA Validation"}
-                                  </div>
-                                  {item.interventionRequired && (
-                                    <p className="max-w-64 rounded border border-amber-200 bg-amber-50 p-1.5 text-[11px] font-medium text-amber-700">
-                                      <strong>Intervention Needed:</strong>{" "}
-                                      {item.interventionNotes || "—"}
-                                    </p>
-                                  )}
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleForwardToQA(item)}
-                                  className="mt-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition"
+                            {item.forwardedToQa && (
+                              <div className="space-y-1">
+                                <div
+                                  className={`inline-block rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
+                                    item.qaValidationStatus === "Validated by QA"
+                                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                      : "border-blue-200 bg-blue-50 text-blue-700"
+                                  }`}
                                 >
-                                  Forward to QA
-                                </button>
-                              )
+                                  {item.qaValidationStatus ||
+                                    "Forwarded to QA · Pending Validation"}
+                                </div>
+                                {item.interventionRequired && (
+                                  <p className="max-w-64 rounded border border-amber-200 bg-amber-50 p-1.5 text-[11px] font-medium text-amber-700">
+                                    <strong>Intervention Needed:</strong>{" "}
+                                    {item.interventionNotes || "—"}
+                                  </p>
+                                )}
+                              </div>
                             )}
                           </div>
                         )}
