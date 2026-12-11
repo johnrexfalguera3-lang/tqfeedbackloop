@@ -5,7 +5,7 @@ import {
   exportQaTicketsToPdf,
 } from "@/lib/exportLogs";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
   NewQaAuditTicketInput,
@@ -136,9 +136,12 @@ function statusBadgeClass(status: TicketStatus) {
   return "bg-slate-100 text-slate-700 border-slate-200";
 }
 
-export default function DashboardIntakePage() {
+function DashboardIntakePageContent() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
+  const searchParams = useSearchParams();
+  const ticketParam = searchParams.get("ticket");
+  const focusParam = searchParams.get("focus");
   const [tickets, setTickets] = useState<QaAuditTicket[]>([]);
   const [coachingLogs, setCoachingLogs] = useState<ForwardedCoachingLog[]>([]);
   const [loading, setLoading] = useState(true);
@@ -151,6 +154,31 @@ export default function DashboardIntakePage() {
   const [interventionTargetId, setInterventionTargetId] =
     useState<string | null>(null);
   const [interventionNotes, setInterventionNotes] = useState("");
+  useEffect(() => {
+    if (!ticketParam) return;
+    setFocusedTicketId(ticketParam);
+    const timer = window.setTimeout(() => {
+      const actionEl = focusParam
+        ? document.getElementById(`action-${focusParam}-${ticketParam}`)
+        : null;
+      const rowEl = document.getElementById(`ticket-row-${ticketParam}`);
+      const targetEl = actionEl || rowEl;
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        targetEl.classList.add("ring-2", "ring-indigo-500", "ring-offset-2");
+        targetEl instanceof HTMLElement &&
+          targetEl.focus({ preventScroll: true });
+        window.setTimeout(() => {
+          targetEl.classList.remove(
+            "ring-2",
+            "ring-indigo-500",
+            "ring-offset-2"
+          );
+        }, 2600);
+      }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [ticketParam, focusParam, loading]);
   const [focusedTicketId, setFocusedTicketId] = useState<string>("");
 
   useEffect(() => {
@@ -664,7 +692,7 @@ export default function DashboardIntakePage() {
           </div>
 
           <div className="flex items-center gap-2">
-            <RoleNotificationsFeed roleLabel={roleLabel} viewerRole="qa" />
+            <RoleNotificationsFeed viewerRole="qa" title="QA Notifications" />
             <button
               type="button"
               onClick={() => {
@@ -788,7 +816,7 @@ export default function DashboardIntakePage() {
                     return (
                       <tr
                         key={t.ticketId}
-                        id={`intake-ticket-${t.ticketId}`}
+                        id={`ticket-row-${t.ticketId}`}
                         className={`hover:bg-slate-50/80 transition ${
                           focusedTicketId === t.ticketId
                             ? "bg-indigo-50 ring-2 ring-inset ring-indigo-300"
@@ -882,6 +910,7 @@ export default function DashboardIntakePage() {
                             {t.ticketStatus !== "Validated" && (
                               <button
                                 type="button"
+                                id={`action-intervention-${t.ticketId}`}
                                 onClick={() => {
                                   setInterventionTargetId(t.ticketId);
                                   setInterventionNotes(t.interventionNotes || "");
@@ -902,6 +931,7 @@ export default function DashboardIntakePage() {
                                   <div className="mt-2 flex flex-wrap gap-2">
                                     <button
                                       type="button"
+                                      id={`action-validate-${t.ticketId}`}
                                       onClick={() =>
                                         void handleValidateCoaching(
                                           ticketLog.id,
@@ -926,6 +956,8 @@ export default function DashboardIntakePage() {
                                             notes.trim()
                                           );
                                         }
+
+
                                       }}
                                       className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
                                     >
@@ -1033,5 +1065,13 @@ export default function DashboardIntakePage() {
         onReopened={handleReopened}
       />
     </div>
+  );
+}
+
+export default function DashboardIntakePage() {
+  return (
+    <React.Suspense fallback={null}>
+      <DashboardIntakePageContent />
+    </React.Suspense>
   );
 }

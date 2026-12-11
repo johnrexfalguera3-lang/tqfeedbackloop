@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
   CoachingLogForReview,
@@ -84,9 +84,12 @@ function slaBadgeClass(status: string) {
   return "bg-amber-50 text-amber-800 border-amber-200";
 }
 
-export default function DashboardReviewPage() {
+function DashboardReviewPageContent() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
+  const searchParams = useSearchParams();
+  const ticketParam = searchParams.get("ticket");
+  const focusParam = searchParams.get("focus");
 
   const [displayName, setDisplayName] = useState("Manager");
   const [roleLabel, setRoleLabel] = useState("MANAGER");
@@ -98,6 +101,31 @@ export default function DashboardReviewPage() {
   useEffect(() => {
     setNowMs(Date.now());
   }, []);
+
+  useEffect(() => {
+    if (!ticketParam) return;
+    const timer = window.setTimeout(() => {
+      const actionEl = focusParam
+        ? document.getElementById(`action-${focusParam}-${ticketParam}`)
+        : null;
+      const rowEl = document.getElementById(`ticket-row-${ticketParam}`);
+      const targetEl = actionEl || rowEl;
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        targetEl.classList.add("ring-2", "ring-indigo-500", "ring-offset-2");
+        targetEl instanceof HTMLElement &&
+          targetEl.focus({ preventScroll: true });
+        window.setTimeout(() => {
+          targetEl.classList.remove(
+            "ring-2",
+            "ring-indigo-500",
+            "ring-offset-2"
+          );
+        }, 2600);
+      }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [ticketParam, focusParam, loading]);
 
   const loadReviewData = useCallback(async () => {
     setLoading(true);
@@ -304,8 +332,8 @@ export default function DashboardReviewPage() {
           </div>
           <div className="flex items-center gap-2">
             <RoleNotificationsFeed
-              roleLabel={roleLabel}
               viewerRole="management"
+              title="Management Notifications"
             />
             <button
               type="button"
@@ -478,5 +506,13 @@ export default function DashboardReviewPage() {
         </section>
       </main>
     </div>
+  );
+}
+
+export default function DashboardReviewPage() {
+  return (
+    <React.Suspense fallback={null}>
+      <DashboardReviewPageContent />
+    </React.Suspense>
   );
 }

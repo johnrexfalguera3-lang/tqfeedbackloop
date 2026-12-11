@@ -175,6 +175,7 @@ function SingleLogReviewCard({
   return (
     <form
       onSubmit={handleSaveReview}
+      id={`ticket-row-${log.ticket_id}`}
       className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs"
     >
       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3">
@@ -305,7 +306,12 @@ function SingleLogReviewCard({
         <span className="text-[11px] text-slate-400">
           {log.reviewed_by ? `Last reviewed by ${log.reviewed_by}` : "Awaiting management sign-off"}
         </span>
-        <button type="submit" disabled={saving} className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50">
+        <button
+          type="submit"
+          id={`action-review-${log.ticket_id}`}
+          disabled={saving}
+          className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+        >
           {saving ? "Saving & Notifying..." : `Submit ${decision}`}
         </button>
       </div>

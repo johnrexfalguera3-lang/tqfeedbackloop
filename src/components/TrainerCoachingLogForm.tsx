@@ -392,6 +392,7 @@ export function TrainerCoachingLogForm({
       <div className="pt-2">
         <button
           type="submit"
+          id={ticketId ? `action-acknowledge-${ticketId}` : "action-acknowledge"}
           disabled={submitting}
           className="w-full sm:w-auto rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-600/30 disabled:cursor-not-allowed disabled:opacity-60"
         >

@@ -5,7 +5,7 @@ import {
   exportCoachingLogsToPdf,
 } from "@/lib/exportLogs";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
   CoachingStatus,
@@ -159,9 +159,12 @@ function computeTatAndEscalation(
   };
 }
 
-export default function DashboardCoachingPage() {
+function DashboardCoachingPageContent() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
+  const searchParams = useSearchParams();
+  const ticketParam = searchParams.get("ticket");
+  const focusParam = searchParams.get("focus");
 
   const [displayName, setDisplayName] = useState<string>("Trainer");
   const [roleLabel, setRoleLabel] = useState<string>("TRAINER");
@@ -175,6 +178,33 @@ export default function DashboardCoachingPage() {
     useState<ReopenableTicket | null>(null);
   const [redoTicketId, setRedoTicketId] = useState<string>("");
   const [focusedTicketId, setFocusedTicketId] = useState<string>("");
+
+  useEffect(() => {
+    if (!ticketParam) return;
+    setFocusedTicketId(ticketParam);
+    if (focusParam === "redo") setRedoTicketId(ticketParam);
+    const timer = window.setTimeout(() => {
+      const actionEl = focusParam
+        ? document.getElementById(`action-${focusParam}-${ticketParam}`)
+        : null;
+      const rowEl = document.getElementById(`ticket-row-${ticketParam}`);
+      const targetEl = actionEl || rowEl;
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        targetEl.classList.add("ring-2", "ring-indigo-500", "ring-offset-2");
+        targetEl instanceof HTMLElement &&
+          targetEl.focus({ preventScroll: true });
+        window.setTimeout(() => {
+          targetEl.classList.remove(
+            "ring-2",
+            "ring-indigo-500",
+            "ring-offset-2"
+          );
+        }, 2600);
+      }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [ticketParam, focusParam, loading]);
 
   useEffect(() => {
     const ticketId = new URLSearchParams(window.location.search).get("ticket");
@@ -264,6 +294,8 @@ export default function DashboardCoachingPage() {
         })
       );
     }
+
+
 
     const { data: logRows } = await supabase
       .from("trainer_coaching_logs")
@@ -645,7 +677,7 @@ export default function DashboardCoachingPage() {
           </div>
 
           <div className="flex items-center gap-2">
-            <RoleNotificationsFeed roleLabel={roleLabel} viewerRole="trainer" />
+            <RoleNotificationsFeed viewerRole="trainer" title="Trainer Notifications" />
             <button
               type="button"
               onClick={() => {
@@ -737,7 +769,7 @@ export default function DashboardCoachingPage() {
                     return (
                       <tr
                         key={t.ticketId}
-                        id={`coaching-ticket-${t.ticketId}`}
+                        id={`ticket-row-${t.ticketId}`}
                         className={`hover:bg-slate-50/80 transition ${
                           focusedTicketId === t.ticketId
                             ? "bg-indigo-50 ring-2 ring-inset ring-indigo-300"
@@ -931,6 +963,7 @@ export default function DashboardCoachingPage() {
                   {logs.map((item) => (
                     <tr
                       key={item.id}
+                      id={`ticket-row-${item.ticketId}`}
                       className="hover:bg-slate-50/80 transition"
                     >
                       <td className="px-4 py-3.5 font-mono text-xs font-bold text-indigo-700 whitespace-nowrap">
@@ -1017,6 +1050,7 @@ export default function DashboardCoachingPage() {
                                   <button
                                     type="button"
                                     onClick={() => void handleForwardToQA(item)}
+                                    id={`action-forward-qa-${item.ticketId}`}
                                     className="mt-2 inline-flex items-center rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition"
                                   >
                                     Forward to QA
@@ -1034,6 +1068,7 @@ export default function DashboardCoachingPage() {
                                     .getElementById("ticketId")
                                     ?.scrollIntoView({ behavior: "smooth" });
                                 }}
+                                id={`action-redo-${item.ticketId}`}
                                 className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
                               >
                                 Redo / Revise Coaching Log
@@ -1088,5 +1123,13 @@ export default function DashboardCoachingPage() {
         onReopened={handleReopened}
       />
     </div>
+  );
+}
+
+export default function DashboardCoachingPage() {
+  return (
+    <React.Suspense fallback={null}>
+      <DashboardCoachingPageContent />
+    </React.Suspense>
   );
 }
