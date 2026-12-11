@@ -6,6 +6,7 @@ export interface PulseNotifyEventInput {
     | "coaching_redone"
     | "manager_review"
     | "coaching_forwarded_to_qa"
+    | "intervention_required"
     | "ticket_closed"
     | "ticket_reopened";
   ticketId: string;
