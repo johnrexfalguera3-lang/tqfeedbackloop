@@ -118,6 +118,9 @@ export interface QaAuditTicket {
   agentAcknowledgedAt?: string | null;
   agentAcknowledgedBy?: string | null;
   agentAcknowledgmentNote?: string | null;
+  qaValidationStatus?: string | null;
+  interventionRequired?: boolean;
+  interventionNotes?: string | null;
 }
 
 export const ACCOUNTS: AccountName[] = [

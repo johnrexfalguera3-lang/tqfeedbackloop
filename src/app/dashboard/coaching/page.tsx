@@ -69,6 +69,14 @@ interface CoachingLogRecord {
   polishSuggestions?: string;
   followUpRequired?: boolean;
   followUpDetails?: string;
+  account?: string;
+  agentName?: string;
+  priorityLevel?: string;
+  forwardedToQa?: boolean;
+  forwardedAt?: string | null;
+  qaValidationStatus?: string | null;
+  interventionRequired?: boolean;
+  interventionNotes?: string | null;
 }
 
 function coachingBadgeClass(status: CoachingStatus) {
@@ -263,26 +271,47 @@ export default function DashboardCoachingPage() {
       .order("created_at", { ascending: false });
 
     if (logRows) {
+      const ticketById = new Map(
+        (ticketRows || []).map((ticket) => [
+          ticket.ticket_id,
+          {
+            account: ticket.account_code,
+            agentName: ticket.agent_name,
+            priorityLevel: ticket.priority_level,
+          },
+        ])
+      );
       setLogs(
-        logRows.map((r) => ({
-          id: r.id,
-          ticketId: r.ticket_id,
-          trainerName: r.trainer_name,
-          coachingStatus: r.coaching_status as CoachingStatus,
-          coachingDate: r.coaching_date,
-          actionPlan: r.action_plan,
-          employeeCommitment: r.employee_commitment || "",
-          supervisorCommitment: r.supervisor_commitment || "",
-          nextCoachingSession: r.next_coaching_session || "",
-          coachingNotes: r.coaching_notes,
-          createdAt: r.created_at,
-          reviewStatus: r.review_status || "Pending Review",
-          reviewedBy: r.reviewed_by || null,
-          reviewedAt: r.reviewed_at || null,
-          polishSuggestions: r.polish_suggestions || undefined,
-          followUpRequired: Boolean(r.follow_up_required),
-          followUpDetails: r.follow_up_details || undefined,
-        }))
+        logRows.map((r) => {
+          const ticket = ticketById.get(r.ticket_id);
+          return {
+            id: r.id,
+            ticketId: r.ticket_id,
+            trainerName: r.trainer_name,
+            coachingStatus: r.coaching_status as CoachingStatus,
+            coachingDate: r.coaching_date,
+            actionPlan: r.action_plan,
+            employeeCommitment: r.employee_commitment || "",
+            supervisorCommitment: r.supervisor_commitment || "",
+            nextCoachingSession: r.next_coaching_session || "",
+            coachingNotes: r.coaching_notes,
+            createdAt: r.created_at,
+            reviewStatus: r.review_status || "Pending Review",
+            reviewedBy: r.reviewed_by || null,
+            reviewedAt: r.reviewed_at || null,
+            polishSuggestions: r.polish_suggestions || undefined,
+            followUpRequired: Boolean(r.follow_up_required),
+            followUpDetails: r.follow_up_details || undefined,
+            account: ticket?.account,
+            agentName: ticket?.agentName,
+            priorityLevel: ticket?.priorityLevel,
+            forwardedToQa: Boolean(r.forwarded_to_qa),
+            forwardedAt: r.forwarded_at || null,
+            qaValidationStatus: r.qa_validation_status || null,
+            interventionRequired: Boolean(r.intervention_required),
+            interventionNotes: r.intervention_notes || null,
+          };
+        })
       );
     }
 
@@ -296,6 +325,68 @@ export default function DashboardCoachingPage() {
   const handleSignOut = async () => {
     await supabase.auth.signOut();
     router.replace("/login");
+  };
+
+  const handleForwardToQA = async (logRow: CoachingLogRecord) => {
+    if (!logRow.reviewStatus) return;
+    const forwardedAt = new Date().toISOString();
+    const nextValidationStatus = "Pending QA Validation";
+
+    const { error } = await supabase
+      .from("trainer_coaching_logs")
+      .update({
+        forwarded_to_qa: true,
+        forwarded_at: forwardedAt,
+        qa_validation_status: nextValidationStatus,
+      })
+      .eq("id", logRow.id);
+
+    if (error) {
+      alert(`Failed to forward to QA: ${error.message}`);
+      return;
+    }
+
+    await supabase.from("qa_notifications").insert({
+      ticket_id: logRow.ticketId,
+      coaching_status: "Forwarded to QA",
+      target_role: "qa",
+      actor_name: displayName,
+      message: `Trainer ${displayName} forwarded coaching log for ${logRow.ticketId} (Management Review: ${logRow.reviewStatus}) to QA for validation or priority-based intervention.`,
+      is_read: false,
+      created_at: forwardedAt,
+    });
+
+    setLogs((previous) =>
+      previous.map((log) =>
+        log.id === logRow.id
+          ? {
+              ...log,
+              forwardedToQa: true,
+              forwardedAt,
+              qaValidationStatus: nextValidationStatus,
+            }
+          : log
+      )
+    );
+
+    await notifyPulseEvent({
+      eventType: "coaching_logged",
+      ticketId: logRow.ticketId,
+      account: logRow.account || "General",
+      agentName: logRow.agentName || "Agent",
+      priorityLevel: logRow.priorityLevel,
+      actorName: displayName,
+      actorRole: "Trainer",
+      headline: `Coaching Log Forwarded to QA (${logRow.ticketId})`,
+      summary: `${displayName} forwarded the coaching log for ${logRow.ticketId} to QA after management review (${logRow.reviewStatus}).`,
+      details: {
+        "Management Review": logRow.reviewStatus,
+        "QA Status": nextValidationStatus,
+      },
+      targetPath: "/dashboard/intake",
+      actionButtonLabel: "Validate or Coordinate Intervention in Pulse",
+    });
+    await loadData();
   };
 
   const handleArchiveTicket = async (ticketId: string) => {
@@ -936,6 +1027,35 @@ export default function DashboardCoachingPage() {
                               >
                                 Redo / Revise Coaching Log
                               </button>
+                            )}
+                            {item.reviewStatus !== "Pending Review" && (
+                              item.forwardedToQa ? (
+                                <div className="space-y-1">
+                                  <div
+                                    className={`inline-block rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                                      item.qaValidationStatus === "Validated by QA"
+                                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                        : "border-blue-200 bg-blue-50 text-blue-700"
+                                    }`}
+                                  >
+                                    {item.qaValidationStatus || "Pending QA Validation"}
+                                  </div>
+                                  {item.interventionRequired && (
+                                    <p className="max-w-64 rounded border border-amber-200 bg-amber-50 p-1.5 text-[11px] font-medium text-amber-700">
+                                      <strong>Intervention Needed:</strong>{" "}
+                                      {item.interventionNotes || "—"}
+                                    </p>
+                                  )}
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleForwardToQA(item)}
+                                  className="mt-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition"
+                                >
+                                  Forward to QA
+                                </button>
+                              )
                             )}
                           </div>
                         )}

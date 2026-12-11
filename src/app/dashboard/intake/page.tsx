@@ -67,6 +67,20 @@ interface DbTicketRow {
   agent_acknowledged_at?: string | null;
   agent_acknowledged_by?: string | null;
   agent_acknowledgment_note?: string | null;
+  qa_validation_status?: string | null;
+  intervention_required?: boolean;
+  intervention_notes?: string | null;
+}
+
+interface ForwardedCoachingLog {
+  id: number;
+  ticket_id: string;
+  review_status?: string | null;
+  forwarded_to_qa?: boolean;
+  forwarded_at?: string | null;
+  qa_validation_status?: string | null;
+  intervention_required?: boolean;
+  intervention_notes?: string | null;
 }
 
 function mapRowToTicket(row: DbTicketRow): QaAuditTicket {
@@ -95,6 +109,9 @@ function mapRowToTicket(row: DbTicketRow): QaAuditTicket {
     agentAcknowledgedAt: row.agent_acknowledged_at ?? null,
     agentAcknowledgedBy: row.agent_acknowledged_by ?? null,
     agentAcknowledgmentNote: row.agent_acknowledgment_note ?? null,
+    qaValidationStatus: row.qa_validation_status ?? null,
+    interventionRequired: Boolean(row.intervention_required),
+    interventionNotes: row.intervention_notes ?? null,
   };
 }
 
@@ -123,6 +140,7 @@ export default function DashboardIntakePage() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
   const [tickets, setTickets] = useState<QaAuditTicket[]>([]);
+  const [coachingLogs, setCoachingLogs] = useState<ForwardedCoachingLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [displayName, setDisplayName] = useState<string>("qatestuser");
   const [roleLabel, setRoleLabel] = useState<string>("QA");
@@ -130,6 +148,9 @@ export default function DashboardIntakePage() {
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [reopenTarget, setReopenTarget] =
     useState<ReopenableTicket | null>(null);
+  const [interventionTargetId, setInterventionTargetId] =
+    useState<string | null>(null);
+  const [interventionNotes, setInterventionNotes] = useState("");
   const [focusedTicketId, setFocusedTicketId] = useState<string>("");
 
   useEffect(() => {
@@ -192,6 +213,11 @@ export default function DashboardIntakePage() {
     if (!error && data) {
       setTickets((data as DbTicketRow[]).map(mapRowToTicket));
     }
+    const { data: logData } = await supabase
+      .from("trainer_coaching_logs")
+      .select("*")
+      .order("created_at", { ascending: false });
+    setCoachingLogs((logData as ForwardedCoachingLog[]) || []);
     setLoading(false);
   }, [router, supabase]);
 
@@ -270,16 +296,36 @@ export default function DashboardIntakePage() {
   const handleValidateTicket = async (ticketId: string) => {
     const { error } = await supabase
       .from("qa_audit_tickets")
-      .update({ ticket_status: "Validated" })
+      .update({
+        ticket_status: "Validated",
+        qa_validation_status: "Validated",
+        intervention_required: false,
+      })
       .eq("ticket_id", ticketId);
 
     if (!error) {
       const ticket = tickets.find((item) => item.ticketId === ticketId);
       setTickets((prev) =>
         prev.map((t) =>
-          t.ticketId === ticketId ? { ...t, ticketStatus: "Validated" } : t
+          t.ticketId === ticketId
+            ? {
+                ...t,
+                ticketStatus: "Validated",
+                qaValidationStatus: "Validated",
+                interventionRequired: false,
+              }
+            : t
         )
       );
+      await supabase.from("qa_notifications").insert({
+        ticket_id: ticketId,
+        coaching_status: "Validated",
+        target_role: "trainer",
+        actor_name: displayName,
+        message: `QA ${displayName} validated coaching for ${ticketId}.`,
+        is_read: false,
+        created_at: new Date().toISOString(),
+      });
       if (ticket) {
         await notifyPulseEvent({
           eventType: "ticket_validated",
@@ -297,6 +343,199 @@ export default function DashboardIntakePage() {
         });
       }
     }
+  };
+
+  const handleValidateCoaching = async (
+    logId: number,
+    ticketId: string
+  ) => {
+    const { error: logError } = await supabase
+      .from("trainer_coaching_logs")
+      .update({
+        qa_validation_status: "Validated by QA",
+        intervention_required: false,
+        intervention_notes: null,
+      })
+      .eq("id", logId);
+    if (logError) return;
+
+    await supabase
+      .from("qa_audit_tickets")
+      .update({
+        ticket_status: "Closed",
+        qa_validation_status: "Validated",
+        intervention_required: false,
+      })
+      .eq("ticket_id", ticketId);
+
+    await supabase.from("qa_notifications").insert({
+      ticket_id: ticketId,
+      coaching_status: "Validated by QA",
+      target_role: "trainer",
+      actor_name: displayName,
+      message: `QA (${displayName}) validated the coaching log for ${ticketId}. No additional intervention required.`,
+      is_read: false,
+      created_at: new Date().toISOString(),
+    });
+
+    setCoachingLogs((previous) =>
+      previous.map((log) =>
+        log.id === logId
+          ? {
+              ...log,
+              qa_validation_status: "Validated by QA",
+              intervention_required: false,
+              intervention_notes: null,
+            }
+          : log
+      )
+    );
+    setTickets((previous) =>
+      previous.map((ticket) =>
+        ticket.ticketId === ticketId
+          ? {
+              ...ticket,
+              ticketStatus: "Closed",
+              qaValidationStatus: "Validated",
+              interventionRequired: false,
+            }
+          : ticket
+      )
+    );
+  };
+
+  const handleRequestIntervention = async (
+    logId: number,
+    ticketId: string,
+    priorityLevel: string,
+    notes: string
+  ) => {
+    const { error } = await supabase
+      .from("trainer_coaching_logs")
+      .update({
+        qa_validation_status: "Intervention Required",
+        intervention_required: true,
+        intervention_notes: notes,
+      })
+      .eq("id", logId);
+    if (error) return;
+
+    await supabase
+      .from("qa_audit_tickets")
+      .update({
+        qa_validation_status: "Intervention Required",
+        intervention_required: true,
+        intervention_notes: notes,
+      })
+      .eq("ticket_id", ticketId);
+
+    const now = new Date().toISOString();
+    await supabase.from("qa_notifications").insert([
+      {
+        ticket_id: ticketId,
+        coaching_status: `Intervention Required (${priorityLevel})`,
+        target_role: "trainer",
+        actor_name: displayName,
+        message: `QA (${displayName}) flagged a ${priorityLevel}-priority intervention on ${ticketId}: ${notes}. Please coordinate with QA and execute retraining.`,
+        is_read: false,
+        created_at: now,
+      },
+      {
+        ticket_id: ticketId,
+        coaching_status: `Intervention Required (${priorityLevel})`,
+        target_role: "management",
+        actor_name: displayName,
+        message: `QA flagged a ${priorityLevel}-priority intervention on ${ticketId} with Trainer.`,
+        is_read: false,
+        created_at: now,
+      },
+    ]);
+
+    setCoachingLogs((previous) =>
+      previous.map((log) =>
+        log.id === logId
+          ? {
+              ...log,
+              qa_validation_status: "Intervention Required",
+              intervention_required: true,
+              intervention_notes: notes,
+            }
+          : log
+      )
+    );
+  };
+
+  const handleMarkInterventionRequired = async (ticket: QaAuditTicket) => {
+    if (!interventionNotes.trim()) return;
+    const now = new Date().toISOString();
+    const { error } = await supabase
+      .from("qa_audit_tickets")
+      .update({
+        qa_validation_status: "Intervention Required",
+        intervention_required: true,
+        intervention_notes: interventionNotes.trim(),
+      })
+      .eq("ticket_id", ticket.ticketId);
+
+    if (error) return;
+
+    setTickets((previous) =>
+      previous.map((item) =>
+        item.ticketId === ticket.ticketId
+          ? {
+              ...item,
+              qaValidationStatus: "Intervention Required",
+              interventionRequired: true,
+              interventionNotes: interventionNotes.trim(),
+            }
+          : item
+      )
+    );
+
+    const message = `QA ${displayName} marked ${ticket.ticketId} as Intervention Required (${ticket.priorityLevel}). ${interventionNotes.trim()}`;
+    await supabase.from("qa_notifications").insert([
+      {
+        ticket_id: ticket.ticketId,
+        coaching_status: "Intervention Required",
+        target_role: "trainer",
+        actor_name: displayName,
+        message,
+        is_read: false,
+        created_at: now,
+      },
+      {
+        ticket_id: ticket.ticketId,
+        coaching_status: "Intervention Required",
+        target_role: "management",
+        actor_name: displayName,
+        message,
+        is_read: false,
+        created_at: now,
+      },
+    ]);
+
+    await notifyPulseEvent({
+      eventType: "coaching_logged",
+      ticketId: ticket.ticketId,
+      account: ticket.account,
+      agentName: ticket.agentName,
+      agentId: ticket.agentId,
+      priorityLevel: ticket.priorityLevel,
+      actorName: displayName,
+      actorRole: "QA",
+      headline: `Priority Intervention Required (${ticket.ticketId})`,
+      summary: message,
+      details: {
+        "Priority": ticket.priorityLevel,
+        "QA Status": "Intervention Required",
+        "Intervention Notes": interventionNotes.trim(),
+      },
+      targetPath: "/dashboard/coaching",
+      actionButtonLabel: "Carry Out Intervention in Pulse",
+    });
+
+    setInterventionTargetId(null);
+    setInterventionNotes("");
   };
 
   const handleSubmitTicket = async (
@@ -543,6 +782,9 @@ export default function DashboardIntakePage() {
                 <tbody className="divide-y divide-slate-100 bg-white">
                   {tickets.map((t) => {
                     const rule = PRIORITY_MATRIX[t.priorityLevel];
+                    const ticketLog = coachingLogs.find(
+                      (log) => log.ticket_id === t.ticketId
+                    );
                     return (
                       <tr
                         key={t.ticketId}
@@ -615,6 +857,11 @@ export default function DashboardIntakePage() {
                         </td>
                         <td className="px-4 py-3.5 whitespace-nowrap text-xs">
                           <div className="flex items-center gap-2">
+                            {t.qaValidationStatus && (
+                              <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700">
+                                {t.qaValidationStatus}
+                              </span>
+                            )}
                             {t.ticketStatus === "Closed" ? (
                               <button
                                 type="button"
@@ -632,6 +879,61 @@ export default function DashboardIntakePage() {
                                 Awaiting Trainer
                               </span>
                             )}
+                            {t.ticketStatus !== "Validated" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setInterventionTargetId(t.ticketId);
+                                  setInterventionNotes(t.interventionNotes || "");
+                                }}
+                                className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition"
+                              >
+                                Intervention Needed
+                              </button>
+                            )}
+                            {ticketLog?.forwarded_to_qa &&
+                              ticketLog.qa_validation_status !==
+                                "Validated by QA" && (
+                                <div className="mt-3 max-w-xs rounded-xl border border-indigo-200 bg-indigo-50/40 p-3">
+                                  <p className="text-xs font-semibold text-slate-800">
+                                    QA Validation &amp; Priority Check (
+                                    {t.priorityLevel} Priority)
+                                  </p>
+                                  <div className="mt-2 flex flex-wrap gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleValidateCoaching(
+                                          ticketLog.id,
+                                          t.ticketId
+                                        )
+                                      }
+                                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                                    >
+                                      Validate (No Additional Action)
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const notes = window.prompt(
+                                          `Enter ${t.priorityLevel}-priority intervention instructions for Trainer & QA:`
+                                        );
+                                        if (notes?.trim()) {
+                                          void handleRequestIntervention(
+                                            ticketLog.id,
+                                            t.ticketId,
+                                            t.priorityLevel,
+                                            notes.trim()
+                                          );
+                                        }
+                                      }}
+                                      className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                                    >
+                                      Require Intervention ({t.priorityLevel})
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
                             <button
                               type="button"
                               onClick={() =>
@@ -661,6 +963,56 @@ export default function DashboardIntakePage() {
               </table>
             </div>
           )}
+          {interventionTargetId &&
+            (() => {
+              const targetTicket = tickets.find(
+                (ticket) => ticket.ticketId === interventionTargetId
+              );
+              if (!targetTicket) return null;
+              return (
+                <div className="mt-5 rounded-xl border border-rose-200 bg-rose-50/60 p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-bold text-slate-900">
+                        Intervention Needed — {targetTicket.ticketId}
+                      </p>
+                      <p className="mt-0.5 text-xs text-slate-600">
+                        Priority: <strong>{targetTicket.priorityLevel}</strong>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInterventionTargetId(null);
+                        setInterventionNotes("");
+                      }}
+                      className="text-xs font-semibold text-slate-600 hover:text-slate-900"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={interventionNotes}
+                    onChange={(event) =>
+                      setInterventionNotes(event.target.value)
+                    }
+                    placeholder="Describe the retraining, coaching, or priority-based intervention required..."
+                    className="mt-3 block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    disabled={!interventionNotes.trim()}
+                    onClick={() =>
+                      void handleMarkInterventionRequired(targetTicket)
+                    }
+                    className="mt-3 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                  >
+                    Set Intervention Required
+                  </button>
+                </div>
+              );
+            })()}
         </section>
       </main>
       <AgentProfileModal
