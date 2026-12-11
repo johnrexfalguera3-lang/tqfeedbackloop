@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { PulseSidePanel } from "@/components/PulseSidePanel";
+import { RoleNotificationsFeed } from "@/components/RoleNotificationsFeed";
 
 type DashboardRole = "qa" | "trainer" | "management";
 
@@ -13,6 +14,22 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [role, setRole] = useState<DashboardRole | null>(null);
   const [roleLabel, setRoleLabel] = useState("Dashboard");
   const [unreadCount, setUnreadCount] = useState(0);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+
+  useEffect(() => {
+    const handleOpenNotifications = () => setNotificationsOpen(true);
+    window.addEventListener("pulse:open-notifications", handleOpenNotifications);
+    return () => window.removeEventListener("pulse:open-notifications", handleOpenNotifications);
+  }, []);
+
+  useEffect(() => {
+    if (!notificationsOpen) return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setNotificationsOpen(false);
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [notificationsOpen]);
 
   useEffect(() => {
     let active = true;
@@ -87,6 +104,47 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <main className="flex-1 min-w-0 overflow-y-auto">
         {children}
       </main>
+      {notificationsOpen && role && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+          onClick={() => setNotificationsOpen(false)}
+        >
+          <div
+            className="relative w-full max-w-3xl max-h-[85vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-2"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 pt-3 pb-1">
+              <span className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Notification Center</span>
+              <button
+                type="button"
+                onClick={() => setNotificationsOpen(false)}
+                className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+              >
+                Close (Esc)
+              </button>
+            </div>
+            <RoleNotificationsFeed
+              viewerRole={role}
+              title={
+                role === "trainer"
+                  ? "Trainer Notifications"
+                  : role === "management"
+                    ? "Management Notifications"
+                    : "QA Notifications"
+              }
+              onSelectTicket={(ticketId, status, focusAction) => {
+                setNotificationsOpen(false);
+                window.dispatchEvent(
+                  new CustomEvent("pulse:select-ticket", {
+                    detail: { ticketId, status, focusAction },
+                  })
+                );
+              }}
+              onAfterNavigate={() => setNotificationsOpen(false)}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

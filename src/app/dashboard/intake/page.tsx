@@ -21,7 +21,6 @@ import {
   CorrectiveActionFlag,
 } from "@/components/ReopenTicketModal";
 import { notifyPulseEvent } from "@/lib/notifyLoop";
-import { RoleNotificationsFeed } from "@/components/RoleNotificationsFeed";
 import {
   ACCOUNT_CODE,
   AccountName,
@@ -683,32 +682,7 @@ function DashboardIntakePageContent() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="bg-white border-b border-slate-200 px-6 py-4">
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <img
-              src="/gicf-pulse-logo.png"
-              alt="GICF Pulse"
-              className="h-9 w-auto object-contain"
-              onError={(e) => {
-                e.currentTarget.style.display = "none";
-              }}
-            />
-            <div>
-              <h1 className="text-xl font-bold tracking-tight text-slate-900">
-                Pulse
-              </h1>
-              <p className="text-xs font-semibold uppercase tracking-widest text-indigo-600">
-                TQ Feedback Loop
-              </p>
-            </div>
-          </div>
-
-        </div>
-      </header>
-
       <main className="max-w-5xl mx-auto px-6 py-8 space-y-6">
-        <RoleNotificationsFeed viewerRole="qa" title="QA Notifications" />
         <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">

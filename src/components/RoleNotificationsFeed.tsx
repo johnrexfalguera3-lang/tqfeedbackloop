@@ -24,6 +24,7 @@ interface RoleNotificationsFeedProps {
     status: string,
     focusAction?: string
   ) => void;
+  onAfterNavigate?: () => void;
 }
 
 export function resolveNotificationDestination(
@@ -78,6 +79,7 @@ export function RoleNotificationsFeed({
   viewerRole,
   title = "Activity Notifications",
   onSelectTicket,
+  onAfterNavigate,
 }: RoleNotificationsFeedProps) {
   const supabase = useMemo(() => createClient(), []);
   const router = useRouter();
@@ -189,6 +191,7 @@ export function RoleNotificationsFeed({
     } else {
       router.push(destination.url);
     }
+    onAfterNavigate?.();
   };
 
   const unreadCount = items.filter(

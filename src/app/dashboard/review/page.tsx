@@ -16,7 +16,6 @@ import {
   exportTrainerSlaToPdf,
 } from "@/lib/exportLogs";
 import { notifyPulseEvent } from "@/lib/notifyLoop";
-import { RoleNotificationsFeed } from "@/components/RoleNotificationsFeed";
 import {
   AgentProfileModal,
   AgentTicketSummary,
@@ -356,22 +355,7 @@ function DashboardReviewPageContent() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white px-6 py-4">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900">Pulse</h1>
-            <p className="text-xs font-semibold uppercase tracking-widest text-indigo-600">
-              TQ Feedback Loop
-            </p>
-          </div>
-        </div>
-      </header>
-
       <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
-        <RoleNotificationsFeed
-          viewerRole="management"
-          title="Management Notifications"
-        />
         <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">

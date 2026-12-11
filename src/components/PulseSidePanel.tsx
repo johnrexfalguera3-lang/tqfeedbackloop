@@ -34,10 +34,19 @@ export function PulseSidePanel({
   return (
     <aside className="w-64 shrink-0 lg:sticky lg:top-0 lg:h-screen bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col justify-between p-4 select-none">
       <div className="space-y-5 overflow-y-auto pr-0.5">
-        <div className="pb-3 border-b border-slate-100 dark:border-slate-800">
-          <div className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">Pulse</div>
-          <div className="text-[10px] font-bold tracking-wider uppercase text-indigo-600 dark:text-indigo-400">TQ Feedback Loop</div>
-          {activeRoleLabel && <div className="mt-1 inline-block rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">{activeRoleLabel}</div>}
+        <div className="pb-3 border-b border-slate-100 dark:border-slate-800 space-y-2.5">
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/gicf-pulse-logo.png"
+              alt="GICF Pulse - TQ Feedback Loop"
+              className="h-10 w-auto object-contain shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white leading-tight">Pulse</div>
+              <div className="text-[10px] font-bold tracking-wider uppercase text-indigo-600 dark:text-indigo-400 truncate">TQ Feedback Loop</div>
+            </div>
+          </div>
+          {activeRoleLabel && <div className="inline-block rounded-md bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">{activeRoleLabel}</div>}
         </div>
         <nav className="space-y-1.5">
           <button type="button" onClick={onOpenNotifications} className="w-full flex items-center justify-between rounded-xl px-3 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition">
