@@ -23,6 +23,7 @@ import {
   CorrectiveActionFlag,
 } from "@/components/ReopenTicketModal";
 import { notifyPulseEvent } from "@/lib/notifyLoop";
+import { useActiveOperator } from "@/components/ActiveOperatorProvider";
 import {
   PRIORITY_MATRIX,
   PriorityLevel,
@@ -48,6 +49,8 @@ interface TicketWithTat extends OpenTicketOption {
   agentAcknowledgedAt?: string | null;
   agentAcknowledgedBy?: string | null;
   agentAcknowledgmentNote?: string | null;
+  operatorProfileId?: number | null;
+  loggedByName?: string | null;
 }
 
 interface CoachingLogRecord {
@@ -76,6 +79,8 @@ interface CoachingLogRecord {
   qaValidationStatus?: string | null;
   interventionRequired?: boolean;
   interventionNotes?: string | null;
+  operatorProfileId?: number | null;
+  loggedByName?: string | null;
 }
 
 function coachingBadgeClass(status: CoachingStatus) {
@@ -161,6 +166,8 @@ function computeTatAndEscalation(
 function DashboardCoachingPageContent() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
+  const { activeOperator } = useActiveOperator();
+  const [scopeMode, setScopeMode] = useState<"mine" | "all">("mine");
   const searchParams = useSearchParams();
   const ticketParam = searchParams.get("ticket");
   const focusParam = searchParams.get("focus");
@@ -171,6 +178,17 @@ function DashboardCoachingPageContent() {
   const [logs, setLogs] = useState<CoachingLogRecord[]>([]);
   const [showArchived, setShowArchived] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
+  const visibleLogs = useMemo(() => {
+    if (scopeMode === "all" || !activeOperator) return logs;
+    const operatorName = activeOperator.full_name.trim().toLowerCase();
+    const operatorId = activeOperator.id;
+    return logs.filter(
+      (log) =>
+        (operatorId != null && log.operatorProfileId === operatorId) ||
+        log.loggedByName?.trim().toLowerCase() === operatorName ||
+        log.trainerName.trim().toLowerCase() === operatorName
+    );
+  }, [activeOperator, logs, scopeMode]);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [reopenTarget, setReopenTarget] =
@@ -288,6 +306,8 @@ function DashboardCoachingPageContent() {
             agentAcknowledgedAt: row.agent_acknowledged_at ?? null,
             agentAcknowledgedBy: row.agent_acknowledged_by ?? null,
             agentAcknowledgmentNote: row.agent_acknowledgment_note ?? null,
+            operatorProfileId: row.operator_profile_id ?? null,
+            loggedByName: row.logged_by_name ?? null,
             ...tat,
           };
         })
@@ -341,6 +361,8 @@ function DashboardCoachingPageContent() {
             qaValidationStatus: r.qa_validation_status || null,
             interventionRequired: Boolean(r.intervention_required),
             interventionNotes: r.intervention_notes || null,
+            operatorProfileId: r.operator_profile_id ?? null,
+            loggedByName: r.logged_by_name || null,
           };
         })
       );
@@ -401,7 +423,7 @@ function DashboardCoachingPageContent() {
       account: logRow.account || "General",
       agentName: logRow.agentName || "Agent",
       priorityLevel: logRow.priorityLevel,
-      actorName: displayName,
+      actorName: activeOperator?.full_name || displayName,
       actorRole: "Trainer",
       headline: `Coaching Log Forwarded to QA (${logRow.ticketId})`,
       summary: `${displayName} forwarded the coaching log for ${logRow.ticketId} to QA after management review (${logRow.reviewStatus}).`,
@@ -461,6 +483,8 @@ function DashboardCoachingPageContent() {
         next_coaching_session: input.nextCoachingSession || null,
         coaching_notes: input.coachingNotes,
         created_at: createdAt,
+        operator_profile_id: activeOperator?.id ?? null,
+        logged_by_name: activeOperator?.full_name || input.trainerName || displayName,
       })
       .select("id")
       .single();
@@ -514,7 +538,7 @@ function DashboardCoachingPageContent() {
         agentName: matchedTicket?.agentName || "Agent",
         agentId: matchedTicket?.agentId,
         priorityLevel: matchedTicket?.priorityLevel,
-        actorName: displayName,
+        actorName: activeOperator?.full_name || displayName,
         actorRole: "Trainer",
         headline: `Ticket Acknowledged (${input.ticketId}) by ${displayName}`,
         summary: `Trainer ${displayName} acknowledged ticket ${input.ticketId} for ${matchedTicket?.agentName || "Agent"} and moved status to Ticket Acknowledged.`,
@@ -531,7 +555,7 @@ function DashboardCoachingPageContent() {
       agentName: matchedTicket?.agentName || "Agent",
       agentId: matchedTicket?.agentId,
       priorityLevel: matchedTicket?.priorityLevel,
-      actorName: input.trainerName || displayName,
+      actorName: activeOperator?.full_name || input.trainerName || displayName,
       actorRole: "Trainer",
       headline: `${isRedo ? "Coaching Log Redone/Revised" : "Coaching Log Submitted"} (${input.ticketId})`,
       summary: `${input.trainerName || displayName} logged status "${input.coachingStatus}" with action plan: ${input.actionPlan}`,
@@ -587,9 +611,19 @@ function DashboardCoachingPageContent() {
   };
 
   const visibleTickets = useMemo(() => {
-    if (showArchived) return tickets;
-    return tickets.filter((t) => t.escalationStage !== "Archived / Abandoned");
-  }, [tickets, showArchived]);
+    const accountTickets =
+      showArchived
+        ? tickets
+        : tickets.filter((ticket) => ticket.escalationStage !== "Archived / Abandoned");
+    if (scopeMode === "all" || !activeOperator) return accountTickets;
+    const operatorName = activeOperator.full_name.trim().toLowerCase();
+    const operatorId = activeOperator.id;
+    return accountTickets.filter(
+      (ticket) =>
+        (operatorId != null && ticket.operatorProfileId === operatorId) ||
+        ticket.loggedByName?.trim().toLowerCase() === operatorName
+    );
+  }, [activeOperator, scopeMode, showArchived, tickets]);
 
   const profileTickets = useMemo<AgentTicketSummary[]>(
     () =>
@@ -675,7 +709,7 @@ function DashboardCoachingPageContent() {
               Active Session
             </p>
             <h2 className="mt-1 text-xl font-bold text-slate-900">
-              Welcome, {displayName}
+              Welcome, {activeOperator?.full_name || displayName}
             </h2>
             <p className="mt-1 text-sm text-slate-500">
               Acknowledge assigned QA tickets, log coaching sessions, and submit completed coaching for QA validation.
@@ -688,6 +722,22 @@ function DashboardCoachingPageContent() {
             </span>
           </div>
         </section>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800">
+            <button type="button" onClick={() => setScopeMode("mine")} className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${scopeMode === "mine" ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300" : "text-slate-600 dark:text-slate-300"}`}>
+              My Logs &amp; Activities
+            </button>
+            <button type="button" onClick={() => setScopeMode("all")} className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${scopeMode === "all" ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300" : "text-slate-600 dark:text-slate-300"}`}>
+              All Account Logs
+            </button>
+          </div>
+          {activeOperator && (
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              Viewing as <strong>{activeOperator.full_name}</strong>
+            </span>
+          )}
+        </div>
 
         {/* Assigned QA Tickets Queue */}
         <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
@@ -868,7 +918,7 @@ function DashboardCoachingPageContent() {
 
           <TrainerCoachingLogForm
             availableTickets={visibleTickets}
-            defaultTrainerName={displayName}
+            defaultTrainerName={activeOperator?.full_name || displayName}
             initialTicketId={redoTicketId}
             onSubmitLog={handleSubmitLog}
           />
@@ -934,7 +984,7 @@ function DashboardCoachingPageContent() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
-                  {logs.map((item) => (
+                  {visibleLogs.map((item) => (
                     <tr
                       key={item.id}
                       id={`ticket-row-${item.ticketId}`}

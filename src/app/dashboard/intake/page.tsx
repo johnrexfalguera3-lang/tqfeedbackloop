@@ -21,6 +21,7 @@ import {
   CorrectiveActionFlag,
 } from "@/components/ReopenTicketModal";
 import { notifyPulseEvent } from "@/lib/notifyLoop";
+import { useActiveOperator } from "@/components/ActiveOperatorProvider";
 import {
   ACCOUNT_CODE,
   AccountName,
@@ -69,6 +70,8 @@ interface DbTicketRow {
   qa_validation_status?: string | null;
   intervention_required?: boolean;
   intervention_notes?: string | null;
+  operator_profile_id?: number | null;
+  logged_by_name?: string | null;
 }
 
 interface ForwardedCoachingLog {
@@ -111,6 +114,8 @@ function mapRowToTicket(row: DbTicketRow): QaAuditTicket {
     qaValidationStatus: row.qa_validation_status ?? null,
     interventionRequired: Boolean(row.intervention_required),
     interventionNotes: row.intervention_notes ?? null,
+    operatorProfileId: row.operator_profile_id ?? null,
+    loggedByName: row.logged_by_name ?? null,
   };
 }
 
@@ -138,6 +143,8 @@ function statusBadgeClass(status: TicketStatus) {
 function DashboardIntakePageContent() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
+  const { activeOperator } = useActiveOperator();
+  const [scopeMode, setScopeMode] = useState<"mine" | "all">("mine");
   const searchParams = useSearchParams();
   const ticketParam = searchParams.get("ticket");
   const focusParam = searchParams.get("focus");
@@ -153,6 +160,16 @@ function DashboardIntakePageContent() {
   const [interventionTargetId, setInterventionTargetId] =
     useState<string | null>(null);
   const [interventionNotes, setInterventionNotes] = useState("");
+  const visibleTickets = useMemo(() => {
+    if (scopeMode === "all" || !activeOperator) return tickets;
+    const operatorName = activeOperator.full_name.trim().toLowerCase();
+    const operatorId = activeOperator.id;
+    return tickets.filter(
+      (ticket) =>
+        (operatorId != null && ticket.operatorProfileId === operatorId) ||
+        ticket.loggedByName?.trim().toLowerCase() === operatorName
+    );
+  }, [activeOperator, scopeMode, tickets]);
   useEffect(() => {
     if (!ticketParam) return;
     setFocusedTicketId(ticketParam);
@@ -674,6 +691,8 @@ function DashboardIntakePageContent() {
         created_at: createdAt,
         ack_due_at: ackDueAt,
         intervention_due_at: interventionDueAt,
+        operator_profile_id: activeOperator?.id ?? null,
+        logged_by_name: activeOperator?.full_name || displayName,
       });
 
     if (insertError) {
@@ -686,6 +705,8 @@ function DashboardIntakePageContent() {
       createdAt,
       ackDueAt,
       interventionDueAt,
+      operatorProfileId: activeOperator?.id ?? null,
+      loggedByName: activeOperator?.full_name || displayName,
     };
 
     await notifyPulseEvent({
@@ -695,7 +716,7 @@ function DashboardIntakePageContent() {
       agentName: input.agentName,
       agentId: input.agentId,
       priorityLevel: input.priorityLevel,
-      actorName: displayName,
+      actorName: activeOperator?.full_name || displayName,
       actorRole: "QA",
       headline: `New QA Ticket Created (${ticketId}) — ${input.account}`,
       summary: `QA ${displayName} created ticket ${ticketId} for ${input.agentName} (${input.agentId}). Trainer: please acknowledge and submit the coaching log in Pulse.`,
@@ -753,7 +774,7 @@ function DashboardIntakePageContent() {
               Active Session
             </p>
             <h2 className="mt-1 text-xl font-bold text-slate-900">
-              Welcome, {displayName}
+              Welcome, {activeOperator?.full_name || displayName}
             </h2>
             <p className="mt-1 text-sm text-slate-500">
               Log QA audit findings and validate completed coaching interventions.
@@ -766,6 +787,22 @@ function DashboardIntakePageContent() {
             </span>
           </div>
         </section>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800">
+            <button type="button" onClick={() => setScopeMode("mine")} className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${scopeMode === "mine" ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300" : "text-slate-600 dark:text-slate-300"}`}>
+              My Logs &amp; Activities
+            </button>
+            <button type="button" onClick={() => setScopeMode("all")} className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${scopeMode === "all" ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300" : "text-slate-600 dark:text-slate-300"}`}>
+              All Account Logs
+            </button>
+          </div>
+          {activeOperator && (
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              Viewing as <strong>{activeOperator.full_name}</strong>
+            </span>
+          )}
+        </div>
 
         <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
           <div className="border-b border-slate-100 pb-4 mb-6">
@@ -788,7 +825,7 @@ function DashboardIntakePageContent() {
           <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-5">
             <div>
               <h3 className="text-lg font-bold text-slate-900">
-                Saved Tickets ({tickets.length})
+                Saved Tickets ({visibleTickets.length})
               </h3>
               <p className="mt-0.5 text-xs text-slate-500">
                 Most recent QA audit submissions persisted in Supabase
@@ -798,8 +835,8 @@ function DashboardIntakePageContent() {
               <div className="flex flex-col items-end gap-1">
                 <button
                   type="button"
-                  onClick={() => exportQaTicketsToExcel(tickets)}
-                  disabled={tickets.length === 0}
+                  onClick={() => exportQaTicketsToExcel(visibleTickets)}
+                  disabled={visibleTickets.length === 0}
                   className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition disabled:opacity-50"
                 >
                   Export .xlsx
@@ -810,8 +847,8 @@ function DashboardIntakePageContent() {
               </div>
               <button
                 type="button"
-                onClick={() => exportQaTicketsToPdf(tickets)}
-                disabled={tickets.length === 0}
+                onClick={() => exportQaTicketsToPdf(visibleTickets)}
+                disabled={visibleTickets.length === 0}
                 className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 transition disabled:opacity-50"
               >
                 Export PDF
@@ -821,7 +858,7 @@ function DashboardIntakePageContent() {
 
           {loading ? (
             <p className="text-sm text-slate-500">Loading tickets...</p>
-          ) : tickets.length === 0 ? (
+          ) : visibleTickets.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 py-10 text-center">
               <p className="text-sm font-medium text-slate-600">
                 No tickets logged yet.
@@ -845,7 +882,7 @@ function DashboardIntakePageContent() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
-                  {tickets.map((t) => {
+                  {visibleTickets.map((t) => {
                     const rule = PRIORITY_MATRIX[t.priorityLevel];
                     const ticketLog = coachingLogs.find(
                       (log) => log.ticket_id === t.ticketId

@@ -121,6 +121,8 @@ export interface QaAuditTicket {
   qaValidationStatus?: string | null;
   interventionRequired?: boolean;
   interventionNotes?: string | null;
+  operatorProfileId?: number | null;
+  loggedByName?: string | null;
 }
 
 export const ACCOUNTS: AccountName[] = [

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { useActiveOperator } from "./ActiveOperatorProvider";
 
 export interface LoopNotification {
   id: number;
@@ -13,6 +14,7 @@ export interface LoopNotification {
   actor_name: string | null;
   is_read: boolean;
   read_by_user_ids?: string[] | null;
+  read_by_actor_keys?: string[] | null;
   created_at: string;
 }
 
@@ -86,6 +88,7 @@ export function RoleNotificationsFeed({
   const currentPathname = usePathname();
   const [items, setItems] = useState<LoopNotification[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const { actorKey } = useActiveOperator();
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -95,7 +98,10 @@ export function RoleNotificationsFeed({
   }, [supabase]);
 
   const isItemReadForUser = useCallback(
-    (item: LoopNotification, userId: string | null) => {
+    (item: LoopNotification, userId: string | null, currentActorKey: string | null) => {
+      if (currentActorKey && Array.isArray(item.read_by_actor_keys)) {
+        if (item.read_by_actor_keys.includes(currentActorKey)) return true;
+      }
       if (userId && Array.isArray(item.read_by_user_ids)) {
         return item.read_by_user_ids.includes(userId);
       }
@@ -139,6 +145,13 @@ export function RoleNotificationsFeed({
       const existingReaders = Array.isArray(item.read_by_user_ids)
         ? item.read_by_user_ids
         : [];
+      const existingActorReaders = Array.isArray(item.read_by_actor_keys)
+        ? item.read_by_actor_keys
+        : [];
+      const nextActorReaders =
+        actorKey && !existingActorReaders.includes(actorKey)
+          ? [...existingActorReaders, actorKey]
+          : existingActorReaders;
       const nextReaders =
         currentUserId && !existingReaders.includes(currentUserId)
           ? [...existingReaders, currentUserId]
@@ -147,7 +160,12 @@ export function RoleNotificationsFeed({
       setItems((previous) =>
         previous.map((row) =>
           row.id === item.id
-            ? { ...row, is_read: true, read_by_user_ids: nextReaders }
+            ? {
+                ...row,
+                is_read: true,
+                read_by_user_ids: nextReaders,
+                read_by_actor_keys: nextActorReaders,
+              }
             : row
         )
       );
@@ -157,6 +175,7 @@ export function RoleNotificationsFeed({
         .update({
           is_read: true,
           read_by_user_ids: nextReaders,
+          read_by_actor_keys: nextActorReaders,
         })
         .eq("id", item.id);
       if (error) {
@@ -166,18 +185,18 @@ export function RoleNotificationsFeed({
         );
       }
     },
-    [currentUserId, supabase]
+    [actorKey, currentUserId, supabase]
   );
 
   const markAllRead = async () => {
     const unreadItems = items.filter(
-      (item) => !isItemReadForUser(item, currentUserId)
+      (item) => !isItemReadForUser(item, currentUserId, actorKey)
     );
     await Promise.all(unreadItems.map((item) => markRead(item)));
   };
 
   const handleNotificationClick = async (item: LoopNotification) => {
-    if (!isItemReadForUser(item, currentUserId)) {
+    if (!isItemReadForUser(item, currentUserId, actorKey)) {
       await markRead(item);
     }
     const destination = resolveNotificationDestination(item, viewerRole);
@@ -195,7 +214,7 @@ export function RoleNotificationsFeed({
   };
 
   const unreadCount = items.filter(
-    (item) => !isItemReadForUser(item, currentUserId)
+    (item) => !isItemReadForUser(item, currentUserId, actorKey)
   ).length;
 
   return (
@@ -232,7 +251,7 @@ export function RoleNotificationsFeed({
       ) : (
         <div className="max-h-72 space-y-2.5 overflow-y-auto pr-1">
           {items.map((item) => {
-            const read = isItemReadForUser(item, currentUserId);
+            const read = isItemReadForUser(item, currentUserId, actorKey);
             return (
               <div
                 key={item.id}

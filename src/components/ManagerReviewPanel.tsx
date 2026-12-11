@@ -20,6 +20,8 @@ export interface CoachingLogForReview {
   employee_commitment: string;
   supervisor_commitment: string;
   coaching_notes: string;
+  operator_profile_id?: number | null;
+  logged_by_name?: string | null;
   review_status: ReviewDecisionStatus;
   reviewed_by: string | null;
   reviewed_at: string | null;

@@ -6,12 +6,17 @@ import { createClient } from "@/lib/supabase/client";
 import { PulseSidePanel } from "@/components/PulseSidePanel";
 import { RoleNotificationsFeed } from "@/components/RoleNotificationsFeed";
 import { DirectoryProfilesModal } from "@/components/DirectoryProfilesModal";
+import {
+  ActiveOperatorProvider,
+  useActiveOperator,
+} from "@/components/ActiveOperatorProvider";
 
 type DashboardRole = "qa" | "trainer" | "management";
 
-export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
+  const { activeOperator, actorKey } = useActiveOperator();
   const [role, setRole] = useState<DashboardRole | null>(null);
   const [roleLabel, setRoleLabel] = useState("Dashboard");
   const [unreadCount, setUnreadCount] = useState(0);
@@ -70,13 +75,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       const { data: notifications } = await supabase
         .from("qa_notifications")
-        .select("id, is_read, read_by_user_ids")
+        .select("id, is_read, read_by_user_ids, read_by_actor_keys")
         .in("target_role", [dashboardRole, "all"]);
 
       if (!active) return;
       const count = (notifications || []).filter((item) => {
         const readers = Array.isArray(item.read_by_user_ids) ? item.read_by_user_ids : [];
-        return !Boolean(item.is_read) && (!readers.includes(user.id));
+        const actorReaders = Array.isArray(item.read_by_actor_keys)
+          ? item.read_by_actor_keys
+          : [];
+        const readByActor = actorKey ? actorReaders.includes(actorKey) : false;
+        return !Boolean(item.is_read) && !readers.includes(user.id) && !readByActor;
       }).length;
       setUnreadCount(count);
     };
@@ -94,9 +103,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       active = false;
       void supabase.removeChannel(channel);
     };
-  }, [router, supabase]);
+  }, [actorKey, router, supabase]);
 
   const handleSignOut = async () => {
+    window.sessionStorage.removeItem("pulse_active_operator_v1");
     await supabase.auth.signOut();
     router.replace("/login");
   };
@@ -159,5 +169,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         onClose={() => setProfilesOpen(false)}
       />
     </div>
+  );
+}
+
+export default function DashboardLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <ActiveOperatorProvider>
+      <DashboardLayoutContent>{children}</DashboardLayoutContent>
+    </ActiveOperatorProvider>
   );
 }

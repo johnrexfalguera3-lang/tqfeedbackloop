@@ -2,6 +2,7 @@
 
 import React from "react";
 import { usePulseTheme } from "./ThemeProvider";
+import { useActiveOperator } from "./ActiveOperatorProvider";
 
 interface PulseSidePanelProps {
   activeRoleLabel?: string;
@@ -30,6 +31,13 @@ export function PulseSidePanel({
   children,
 }: PulseSidePanelProps) {
   const { theme, toggleTheme } = usePulseTheme();
+  const { activeOperator, matchingProfiles, openPicker } =
+    useActiveOperator();
+
+  const handleSignOutClick = () => {
+    window.sessionStorage.removeItem("pulse_active_operator_v1");
+    onSignOut();
+  };
 
   return (
     <aside className="w-64 shrink-0 lg:sticky lg:top-0 lg:h-screen bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col justify-between p-4 select-none">
@@ -46,7 +54,32 @@ export function PulseSidePanel({
               <div className="text-[10px] font-bold tracking-wider uppercase text-indigo-600 dark:text-indigo-400 truncate">TQ Feedback Loop</div>
             </div>
           </div>
-          {activeRoleLabel && <div className="inline-block rounded-md bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">{activeRoleLabel}</div>}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {activeRoleLabel && (
+              <span className="inline-block rounded-md bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                {activeRoleLabel}
+              </span>
+            )}
+            {matchingProfiles.length > 1 && (
+              <button
+                type="button"
+                onClick={openPicker}
+                className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
+              >
+                Switch User
+              </button>
+            )}
+          </div>
+          {activeOperator && (
+            <div className="rounded-lg border border-slate-200/80 bg-slate-50 px-2.5 py-1.5 dark:border-slate-700/80 dark:bg-slate-800/70">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Active Operator
+              </div>
+              <div className="truncate text-xs font-bold text-slate-800 dark:text-slate-100">
+                {activeOperator.full_name}
+              </div>
+            </div>
+          )}
         </div>
         <nav className="space-y-1.5">
           <button type="button" onClick={onOpenNotifications} className="w-full flex items-center justify-between rounded-xl px-3 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition">
@@ -64,7 +97,7 @@ export function PulseSidePanel({
           <span className="flex items-center gap-2"><Icon name={theme === "dark" ? "sun" : "moon"} className={`w-4 h-4 ${theme === "dark" ? "text-amber-400" : "text-slate-700"}`} />{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>
           <span className="inline-flex items-center gap-1 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-500 dark:text-slate-400"><Icon name="sun" className="w-3 h-3 text-amber-500" /><Icon name="moon" className="w-3 h-3 text-indigo-400" /></span>
         </button>
-        <button type="button" onClick={onSignOut} className="w-full flex items-center justify-center gap-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/50 px-3 py-2.5 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/60 transition">
+        <button type="button" onClick={handleSignOutClick} className="w-full flex items-center justify-center gap-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/50 px-3 py-2.5 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/60 transition">
           <Icon name="signout" className="w-4 h-4" />Sign out
         </button>
       </div>

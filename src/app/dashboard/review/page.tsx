@@ -20,6 +20,7 @@ import {
   AgentProfileModal,
   AgentTicketSummary,
 } from "@/components/AgentProfileModal";
+import { useActiveOperator } from "@/components/ActiveOperatorProvider";
 
 interface TicketSlaSource {
   ticket_id: string;
@@ -90,6 +91,8 @@ function slaBadgeClass(status: string) {
 function DashboardReviewPageContent() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
+  const { activeOperator } = useActiveOperator();
+  const [scopeMode, setScopeMode] = useState<"mine" | "all">("mine");
   const searchParams = useSearchParams();
   const ticketParam = searchParams.get("ticket");
   const focusParam = searchParams.get("focus");
@@ -102,6 +105,17 @@ function DashboardReviewPageContent() {
   const [loading, setLoading] = useState(true);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const visibleLogs = useMemo(() => {
+    if (scopeMode === "all" || !activeOperator) return logs;
+    const operatorName = activeOperator.full_name.trim().toLowerCase();
+    const operatorId = activeOperator.id;
+    return logs.filter(
+      (log) =>
+        (operatorId != null && log.operator_profile_id === operatorId) ||
+        log.logged_by_name?.trim().toLowerCase() === operatorName ||
+        log.trainer_name.trim().toLowerCase() === operatorName
+    );
+  }, [activeOperator, logs, scopeMode]);
 
   useEffect(() => {
     setNowMs(Date.now());
@@ -225,7 +239,7 @@ function DashboardReviewPageContent() {
       agentName: matchedTicket?.agent_name || "Agent",
       agentId: matchedTicket?.agent_id || undefined,
       priorityLevel: matchedTicket?.priority_level,
-      actorName: displayName,
+      actorName: activeOperator?.full_name || displayName,
       actorRole: roleLabel,
       headline: `Coaching Review: ${updated.review_status} (${updated.ticket_id})`,
       summary: notificationMessage,
@@ -247,7 +261,7 @@ function DashboardReviewPageContent() {
 
   const coachingExportRows: CoachingExportRow[] = useMemo(
     () =>
-      logs.map((log) => ({
+      visibleLogs.map((log) => ({
         id: log.id,
         ticketId: log.ticket_id,
         trainerName: log.trainer_name,
@@ -263,7 +277,7 @@ function DashboardReviewPageContent() {
         followUpRequired: log.follow_up_required,
         followUpDetails: log.follow_up_details || undefined,
       })),
-    [logs]
+    [visibleLogs]
   );
 
   const trainerSlaRows: TrainerSlaRow[] = useMemo(() => {
@@ -356,7 +370,7 @@ function DashboardReviewPageContent() {
               Active Session
             </p>
             <h2 className="mt-1 text-xl font-bold text-slate-900">
-              Welcome, {displayName}
+              Welcome, {activeOperator?.full_name || displayName}
             </h2>
             <p className="mt-1 text-sm text-slate-500">
               Review trainer coaching logs, monitor trainer turnaround time
@@ -370,6 +384,22 @@ function DashboardReviewPageContent() {
             </span>
           </div>
         </section>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800">
+            <button type="button" onClick={() => setScopeMode("mine")} className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${scopeMode === "mine" ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300" : "text-slate-600 dark:text-slate-300"}`}>
+              My Logs &amp; Activities
+            </button>
+            <button type="button" onClick={() => setScopeMode("all")} className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${scopeMode === "all" ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300" : "text-slate-600 dark:text-slate-300"}`}>
+              All Account Logs
+            </button>
+          </div>
+          {activeOperator && (
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              Viewing as <strong>{activeOperator.full_name}</strong>
+            </span>
+          )}
+        </div>
 
         <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
@@ -510,8 +540,8 @@ function DashboardReviewPageContent() {
             <p className="text-sm text-slate-500">Loading coaching logs...</p>
           ) : (
             <ManagerReviewPanel
-              logs={logs}
-              reviewerName={displayName}
+              logs={visibleLogs}
+              reviewerName={activeOperator?.full_name || displayName}
               reviewerRole={roleLabel}
               onReviewSaved={handleReviewSaved}
             />
