@@ -166,6 +166,20 @@ export default function DashboardCoachingPage() {
   const [reopenTarget, setReopenTarget] =
     useState<ReopenableTicket | null>(null);
   const [redoTicketId, setRedoTicketId] = useState<string>("");
+  const [focusedTicketId, setFocusedTicketId] = useState<string>("");
+
+  useEffect(() => {
+    const ticketId = new URLSearchParams(window.location.search).get("ticket");
+    if (ticketId) {
+      setRedoTicketId(ticketId);
+      setFocusedTicketId(ticketId);
+      window.requestAnimationFrame(() => {
+        document
+          .getElementById("ticketId")
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    }
+  }, []);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -632,7 +646,12 @@ export default function DashboardCoachingPage() {
                     return (
                       <tr
                         key={t.ticketId}
-                        className="hover:bg-slate-50/80 transition"
+                        id={`coaching-ticket-${t.ticketId}`}
+                        className={`hover:bg-slate-50/80 transition ${
+                          focusedTicketId === t.ticketId
+                            ? "bg-indigo-50 ring-2 ring-inset ring-indigo-300"
+                            : ""
+                        }`}
                       >
                         <td className="px-4 py-3.5 font-mono text-xs font-bold text-indigo-700 whitespace-nowrap">
                           {t.ticketId}

@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import nodemailer from "nodemailer";
 import type { PulseNotifyPayload } from "@/lib/notifyLoop";
-import { resolveAccountRecipients } from "@/lib/accountDirectory";
+import {
+  ACCOUNT_DIRECTORY,
+  QA_ROSTER,
+  resolveAccountRecipients,
+} from "@/lib/accountDirectory";
 
 export const runtime = "nodejs";
 
@@ -22,25 +26,63 @@ function parseRecipients(raw?: string): string[] {
     .filter(Boolean);
 }
 
+function getAssignedPeople(accountName: string) {
+  const normalized = accountName.trim().toLowerCase();
+  const account = ACCOUNT_DIRECTORY.find(
+    (entry) => entry.account.toLowerCase() === normalized
+  );
+  const rosterQa = QA_ROSTER.filter((qa) =>
+    qa.accounts.some((accountNameItem) =>
+      accountNameItem.toLowerCase().includes(normalized)
+    )
+  );
+
+  const trainerLabel = account?.trainerEmail
+    ? `${account.trainerName} (${account.trainerEmail})`
+    : account?.trainerName || "Assigned Trainer";
+
+  const qaParts: string[] = [];
+  for (const qa of rosterQa) {
+    qaParts.push(`${qa.name} <${qa.email}>`);
+  }
+  for (const qaEmail of account?.qaEmails || []) {
+    if (!qaParts.some((part) => part.includes(qaEmail))) {
+      qaParts.push(qaEmail);
+    }
+  }
+
+  return {
+    trainerLabel,
+    qaLabel: qaParts.length > 0 ? qaParts.join(", ") : "Assigned QA",
+  };
+}
+
 function buildEmailContent(
   payload: PulseNotifyPayload,
-  actionUrl: string,
-  actionLabel: string
+  coachingUrl: string,
+  intakeUrl: string,
+  primaryActionUrl: string,
+  actionLabel: string,
+  trainerLabel: string,
+  qaLabel: string
 ) {
   const subject = `[Pulse · ${payload.account}] ${payload.ticketId} — ${payload.headline}`;
   const detailLines = payload.details
     ? Object.entries(payload.details)
-        .filter(([, val]) =>
-          val !== undefined &&
-          val !== null &&
-          String(val).trim() !== ""
+        .filter(([, value]) =>
+          value !== undefined &&
+          value !== null &&
+          String(value).trim() !== ""
         )
-        .map(([key, val]) => `- ${key}: ${String(val)}`)
+        .map(([key, value]) => `- ${key}: ${String(value)}`)
         .join("\n")
     : "";
 
   const text = [
     "Hi Team (TQ Feedback Loop),",
+    "",
+    `Assigned QA: ${qaLabel}`,
+    `Assigned Trainer: ${trainerLabel}`,
     "",
     `${payload.actorName} (${payload.actorRole}) logged an update in Pulse:`,
     payload.summary,
@@ -51,7 +93,9 @@ function buildEmailContent(
     payload.priorityLevel ? `Priority: ${payload.priorityLevel}` : "",
     detailLines,
     "",
-    `${actionLabel}: ${actionUrl}`,
+    `${actionLabel}: ${primaryActionUrl}`,
+    `Trainer Coaching Log (/dashboard/coaching): ${coachingUrl}`,
+    `QA Log / Validation (/dashboard/intake): ${intakeUrl}`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -59,6 +103,10 @@ function buildEmailContent(
   const html = `
     <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #0f172a;">
       <p><strong>Hi Team (TQ Feedback Loop),</strong></p>
+      <p>
+        <strong>Assigned QA:</strong> ${qaLabel}<br/>
+        <strong>Assigned Trainer:</strong> ${trainerLabel}
+      </p>
       <p><strong>${payload.actorName}</strong> (${payload.actorRole}) logged an update in <strong>Pulse</strong>:</p>
       <p>${payload.summary}</p>
       <ul>
@@ -69,19 +117,25 @@ function buildEmailContent(
         ${
           payload.details
             ? Object.entries(payload.details)
-                .filter(([, val]) =>
-                  val !== undefined &&
-                  val !== null &&
-                  String(val).trim() !== ""
+                .filter(([, value]) =>
+                  value !== undefined &&
+                  value !== null &&
+                  String(value).trim() !== ""
                 )
-                .map(([key, val]) => `<li><strong>${key}:</strong> ${String(val)}</li>`)
+                .map(([key, value]) => `<li><strong>${key}:</strong> ${String(value)}</li>`)
                 .join("")
             : ""
         }
       </ul>
       <p>
-        <a href="${actionUrl}" style="display:inline-block;padding:10px 16px;background:#4f46e5;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;">
+        <a href="${primaryActionUrl}" style="display:inline-block;padding:10px 16px;margin-right:8px;background:#4f46e5;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;">
           ${actionLabel}
+        </a>
+        <a href="${coachingUrl}" style="display:inline-block;padding:10px 16px;margin-right:8px;background:#0f172a;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;">
+          Trainer: Acknowledge &amp; Coach
+        </a>
+        <a href="${intakeUrl}" style="display:inline-block;padding:10px 16px;background:#e2e8f0;color:#0f172a;text-decoration:none;border-radius:8px;font-weight:600;">
+          QA: Complete / View Log
         </a>
       </p>
     </div>
@@ -102,15 +156,25 @@ export async function POST(req: NextRequest) {
     }
 
     const baseUrl = getAppBaseUrl(req);
+    const encodedTicket = encodeURIComponent(payload.ticketId);
+    const coachingUrl = `${baseUrl}/dashboard/coaching?ticket=${encodedTicket}`;
+    const intakeUrl = `${baseUrl}/dashboard/intake?ticket=${encodedTicket}`;
     const targetPath = payload.targetPath || "/dashboard/coaching";
     const separator = targetPath.includes("?") ? "&" : "?";
-    const actionUrl = `${baseUrl}${targetPath}${separator}ticket=${encodeURIComponent(
-      payload.ticketId
-    )}`;
+    const primaryActionUrl = `${baseUrl}${targetPath}${separator}ticket=${encodedTicket}`;
     const actionLabel =
       payload.actionButtonLabel || "Acknowledge & Log Coaching in Pulse";
 
-    const email = buildEmailContent(payload, actionUrl, actionLabel);
+    const { trainerLabel, qaLabel } = getAssignedPeople(payload.account || "");
+    const email = buildEmailContent(
+      payload,
+      coachingUrl,
+      intakeUrl,
+      primaryActionUrl,
+      actionLabel,
+      trainerLabel,
+      qaLabel
+    );
 
     const envTo = parseRecipients(process.env.PULSE_NOTIFY_TO);
     const envCc = parseRecipients(process.env.PULSE_NOTIFY_CC);
@@ -131,14 +195,13 @@ export async function POST(req: NextRequest) {
         skipped: true,
         reason:
           "SMTP credentials or resolved recipients not configured yet.",
-        resolvedRecipients: { to, cc, trainerName },
-        preview: { actionUrl, email },
+        resolvedRecipients: { to, cc, trainerName, trainerLabel, qaLabel },
+        preview: { primaryActionUrl, coachingUrl, intakeUrl, email },
       });
     }
 
     const port = Number(process.env.SMTP_PORT || 587);
     const secure = process.env.SMTP_SECURE === "true" || port === 465;
-
     const transporter = nodemailer.createTransport({
       host: process.env.SMTP_HOST,
       port,
@@ -160,8 +223,10 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
-      actionUrl,
-      resolvedRecipients: { to, cc, trainerName },
+      actionUrl: primaryActionUrl,
+      coachingUrl,
+      intakeUrl,
+      resolvedRecipients: { to, cc, trainerName, trainerLabel, qaLabel },
     });
   } catch (error) {
     return NextResponse.json(
