@@ -55,8 +55,6 @@ export function TrainerCoachingLogForm({
   defaultTrainerName = "",
   onSubmitLog,
 }: TrainerCoachingLogFormProps) {
-  const todayStr = new Date().toISOString().split("T")[0];
-
   const [ticketId, setTicketId] = useState<string>(
     availableTickets[0]?.ticketId ?? ""
   );
@@ -64,7 +62,7 @@ export function TrainerCoachingLogForm({
   const [trainerName, setTrainerName] = useState<string>(defaultTrainerName);
   const [coachingStatus, setCoachingStatus] =
     useState<CoachingStatus>("Request Acknowledged");
-  const [coachingDate, setCoachingDate] = useState<string>(todayStr);
+  const [coachingDate, setCoachingDate] = useState<string>("");
   const [nextCoachingSession, setNextCoachingSession] = useState<string>("");
   const [actionPlan, setActionPlan] = useState<string>("");
   const [employeeCommitment, setEmployeeCommitment] = useState<string>("");
@@ -73,6 +71,10 @@ export function TrainerCoachingLogForm({
   const [lastLoggedTicket, setLastLoggedTicket] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
+
+  useEffect(() => {
+    setCoachingDate((prev) => prev || new Date().toISOString().split("T")[0]);
+  }, []);
 
   useEffect(() => {
     if (!ticketId && availableTickets.length > 0) {
@@ -114,7 +116,7 @@ export function TrainerCoachingLogForm({
         ticketId: ticketId.trim(),
         trainerName: trainerName.trim(),
         coachingStatus,
-        coachingDate,
+        coachingDate: coachingDate || new Date().toISOString().split("T")[0],
         actionPlan: actionPlan.trim(),
         employeeCommitment: employeeCommitment.trim(),
         supervisorCommitment: supervisorCommitment.trim(),
