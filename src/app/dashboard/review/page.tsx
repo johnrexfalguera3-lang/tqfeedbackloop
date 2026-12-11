@@ -34,7 +34,7 @@ export default function DashboardReviewPage() {
       .eq("id", user.id)
       .maybeSingle();
 
-    const normalizedRole = profile?.role?.toLowerCase() || "";
+    const normalizedRole = profile?.role?.toLowerCase().trim() || "";
     if (normalizedRole === "qa") {
       router.replace("/dashboard/intake");
       return;

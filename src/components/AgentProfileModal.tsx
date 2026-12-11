@@ -33,6 +33,22 @@ interface AgentCoachingLogItem {
   employee_commitment: string;
   supervisor_commitment: string;
   coaching_notes: string;
+  review_status?: string | null;
+  polish_suggestions?: string | null;
+  follow_up_required?: boolean | null;
+  follow_up_details?: string | null;
+}
+
+interface TicketThreadEntryItem {
+  id: number;
+  ticket_id: string;
+  entry_type: string;
+  occurrence_number: number;
+  actor_name: string;
+  actor_role: string;
+  summary: string;
+  corrective_action_flag: string | null;
+  created_at: string;
 }
 
 interface AgentProfileModalProps {
@@ -61,6 +77,7 @@ export function AgentProfileModal({
 }: AgentProfileModalProps) {
   const supabase = useMemo(() => createClient(), []);
   const [coachingLogs, setCoachingLogs] = useState<AgentCoachingLogItem[]>([]);
+  const [threadEntries, setThreadEntries] = useState<TicketThreadEntryItem[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [targetTicketId, setTargetTicketId] = useState("");
   const [ackNote, setAckNote] = useState("");
@@ -78,26 +95,46 @@ export function AgentProfileModal({
       : allTickets[0]?.agentId) ||
     "";
 
-  const agentOptions = useMemo(() => {
+  const agentDirectory = useMemo(() => {
     const map = new Map<
       string,
-      { agentId: string; agentName: string; account: string }
+      {
+        agentId: string;
+        agentName: string;
+        account: string;
+        ticketCount: number;
+        latestStatus: string;
+        highestFlag: string;
+      }
     >();
+
     for (const ticket of allTickets) {
-      if (
-        ticket.agentId &&
-        (!activeAccount || ticket.account === activeAccount) &&
-        !map.has(ticket.agentId)
-      ) {
+      if (!ticket.agentId) continue;
+      const flag = ticket.correctiveActionFlag || "Coaching";
+      const existing = map.get(ticket.agentId);
+      if (!existing) {
         map.set(ticket.agentId, {
           agentId: ticket.agentId,
           agentName: ticket.agentName,
           account: ticket.account,
+          ticketCount: 1,
+          latestStatus: ticket.ticketStatus,
+          highestFlag: flag,
         });
+      } else {
+        existing.ticketCount += 1;
+        if (flag === "NTE Recommended") {
+          existing.highestFlag = "NTE Recommended";
+        } else if (
+          flag === "Warning Recommended" &&
+          existing.highestFlag !== "NTE Recommended"
+        ) {
+          existing.highestFlag = "Warning Recommended";
+        }
       }
     }
     return Array.from(map.values());
-  }, [allTickets, activeAccount]);
+  }, [allTickets]);
 
   const agentTickets = useMemo(
     () =>
@@ -110,6 +147,21 @@ export function AgentProfileModal({
   );
 
   const activeAgentInfo = agentTickets[0];
+  const acknowledgedCount = agentTickets.filter(
+    (ticket) => ticket.agentAcknowledgedAt
+  ).length;
+  const completedCount = agentTickets.filter(
+    (ticket) =>
+      ticket.ticketStatus === "Closed" || ticket.ticketStatus === "Validated"
+  ).length;
+  const highestFlag = agentTickets.reduce((highest, ticket) => {
+    const flag = ticket.correctiveActionFlag || "Coaching";
+    if (flag === "NTE Recommended") return "NTE Recommended";
+    if (flag === "Warning Recommended" && highest !== "NTE Recommended") {
+      return "Warning Recommended";
+    }
+    return highest;
+  }, "Coaching");
 
   useEffect(() => {
     if (agentTickets.length > 0) {
@@ -125,20 +177,26 @@ export function AgentProfileModal({
   const loadCoachingForAgent = useCallback(async () => {
     if (!isOpen || agentTickets.length === 0) {
       setCoachingLogs([]);
+      setThreadEntries([]);
       return;
     }
 
     setLoadingLogs(true);
     const ticketIds = agentTickets.map((ticket) => ticket.ticketId);
-    const { data, error } = await supabase
-      .from("trainer_coaching_logs")
-      .select("*")
-      .in("ticket_id", ticketIds)
-      .order("created_at", { ascending: false });
-
-    if (!error) {
-      setCoachingLogs((data as AgentCoachingLogItem[]) || []);
-    }
+    const [{ data: logsData }, { data: threadsData }] = await Promise.all([
+      supabase
+        .from("trainer_coaching_logs")
+        .select("*")
+        .in("ticket_id", ticketIds)
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("ticket_thread_entries")
+        .select("*")
+        .in("ticket_id", ticketIds)
+        .order("created_at", { ascending: false }),
+    ]);
+    setCoachingLogs((logsData as AgentCoachingLogItem[]) || []);
+    setThreadEntries((threadsData as TicketThreadEntryItem[]) || []);
     setLoadingLogs(false);
   }, [agentTickets, isOpen, supabase]);
 
@@ -176,7 +234,7 @@ export function AgentProfileModal({
       return;
     }
 
-    const { error: threadError } = await supabase
+    const { data: insertedThread, error: threadError } = await supabase
       .from("ticket_thread_entries")
       .insert({
         ticket_id: targetTicketId,
@@ -189,13 +247,21 @@ export function AgentProfileModal({
           : "Agent acknowledged audit and coaching feedback.",
         corrective_action_flag: targetTicket?.correctiveActionFlag ?? "Coaching",
         created_at: acknowledgedAt,
-      });
+      })
+      .select("*")
+      .single();
 
     if (threadError) {
       setAckFeedback(
         `Acknowledgment saved, but the ticket thread entry failed: ${threadError.message}`
       );
     } else {
+      if (insertedThread) {
+        setThreadEntries((previous) => [
+          insertedThread as TicketThreadEntryItem,
+          ...previous,
+        ]);
+      }
       onAcknowledged?.(
         targetTicketId,
         acknowledgedAt,
@@ -239,35 +305,90 @@ export function AgentProfileModal({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            {agentOptions.length > 0 && (
-              <select
-                aria-label="Switch Agent"
-                value={activeAgentId}
-                onChange={(event) => {
-                  setAckFeedback(null);
-                  onSelectAgentId(event.target.value);
-                }}
-                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800"
-              >
-                {agentOptions.map((option) => (
-                  <option key={option.agentId} value={option.agentId}>
-                    {option.agentName} ({option.agentId}) — {option.account}
-                  </option>
-                ))}
-              </select>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-            >
-              Close
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            Close
+          </button>
         </div>
 
         <div className="max-h-[80vh] space-y-6 overflow-y-auto p-6">
+          <section>
+            <h4 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500">
+              Agents List ({agentDirectory.length})
+            </h4>
+            {agentDirectory.length === 0 ? (
+              <p className="text-xs text-slate-500">No audited agents found yet.</p>
+            ) : (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {agentDirectory.map((agent) => (
+                  <button
+                    key={agent.agentId}
+                    type="button"
+                    onClick={() => {
+                      setAckFeedback(null);
+                      onSelectAgentId(agent.agentId);
+                    }}
+                    className={`w-full rounded-xl border p-3 text-left transition ${
+                      agent.agentId === activeAgentId
+                        ? "border-indigo-500 bg-indigo-50/80"
+                        : "border-slate-200 bg-white hover:border-slate-300"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-900">
+                        {agent.agentName}
+                      </span>
+                      <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                        {agent.ticketCount} {agent.ticketCount === 1 ? "ticket" : "tickets"}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-[11px] text-slate-500">
+                      ID: {agent.agentId} · {agent.account}
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between text-[10px] font-semibold">
+                      <span className="text-slate-600">{agent.latestStatus}</span>
+                      <span
+                        className={
+                          agent.highestFlag === "NTE Recommended"
+                            ? "text-rose-700"
+                            : agent.highestFlag === "Warning Recommended"
+                              ? "text-amber-700"
+                              : "text-indigo-700"
+                        }
+                      >
+                        {agent.highestFlag}
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {activeAgentInfo && (
+            <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-500">Total Tickets</div>
+                <div className="mt-0.5 text-lg font-bold text-slate-900">{agentTickets.length}</div>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-500">Acknowledged</div>
+                <div className="mt-0.5 text-lg font-bold text-indigo-700">{acknowledgedCount} / {agentTickets.length}</div>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-500">Closed / Validated</div>
+                <div className="mt-0.5 text-lg font-bold text-emerald-700">{completedCount} / {agentTickets.length}</div>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-500">Highest Action</div>
+                <div className="mt-1 text-xs font-bold text-amber-800">{highestFlag}</div>
+              </div>
+            </section>
+          )}
+
           <section className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-5">
             <h4 className="text-sm font-bold text-slate-900">
               Agent Acknowledgment (On-Screen Sign-Off)
@@ -331,6 +452,39 @@ export function AgentProfileModal({
                   : "Acknowledge Audit & Coaching"}
               </button>
             </form>
+          </section>
+
+          <section>
+            <h4 className="mb-3 text-sm font-bold text-slate-900">
+              Ticket Thread History ({threadEntries.length})
+            </h4>
+            {loadingLogs ? (
+              <p className="text-xs text-slate-500">Loading thread entries...</p>
+            ) : threadEntries.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                No thread entries logged yet for this agent.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {threadEntries.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-indigo-700">
+                        {entry.ticket_id} · #{entry.occurrence_number} · {entry.entry_type}
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        {entry.actor_name} ({entry.actor_role}) ·{" "}
+                        {new Date(entry.created_at).toLocaleString()}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-slate-700">{entry.summary}</p>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
 
           <section>
@@ -430,6 +584,17 @@ export function AgentProfileModal({
                     <p className="text-slate-500">
                       Notes: {log.coaching_notes}
                     </p>
+                    {log.review_status && (
+                      <p className="text-[11px] font-semibold text-indigo-700">
+                        Review Status: {log.review_status}
+                        {log.polish_suggestions
+                          ? ` · Polish: ${log.polish_suggestions}`
+                          : ""}
+                        {log.follow_up_required
+                          ? ` · Follow-Up: ${log.follow_up_details || "Required"}`
+                          : ""}
+                      </p>
+                    )}
                   </div>
                 ))}
               </div>

@@ -18,7 +18,7 @@ async function DashboardContent() {
     .eq('id', user.id)
     .maybeSingle()
 
-  const role = profile?.role?.toLowerCase()
+  const role = profile?.role?.toLowerCase().trim()
 
   if (role === 'qa') {
     redirect('/dashboard/intake')
@@ -28,7 +28,13 @@ async function DashboardContent() {
     redirect('/dashboard/coaching')
   }
 
-  if (role === 'manager' || role === 'senior_manager') {
+  if (
+    role === 'training_manager' ||
+    role === 'training manager' ||
+    role === 'manager' ||
+    role === 'senior_manager' ||
+    role === 'senior manager'
+  ) {
     redirect('/dashboard/review')
   }
 
