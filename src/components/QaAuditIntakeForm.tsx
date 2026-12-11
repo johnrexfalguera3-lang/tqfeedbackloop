@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ACCOUNTS,
   AccountName,
@@ -12,6 +12,7 @@ import {
   TicketStatus,
   TriggerSource,
 } from "@/types/qaTicket";
+import { normalizeAccountName } from "@/lib/accountScope";
 
 const TRIGGER_SOURCES: TriggerSource[] = [
   "Call Out",
@@ -43,6 +44,7 @@ interface QaAuditIntakeFormProps {
   onSubmitTicket: (
     ticketInput: NewQaAuditTicketInput
   ) => Promise<QaAuditTicket | void>;
+  allowedAccounts?: string[] | null;
 }
 
 const inputClass =
@@ -61,7 +63,10 @@ function priorityCalloutClass(priority: PriorityLevel) {
   return "border-emerald-200 bg-emerald-50/70 text-emerald-950";
 }
 
-export function QaAuditIntakeForm({ onSubmitTicket }: QaAuditIntakeFormProps) {
+export function QaAuditIntakeForm({
+  onSubmitTicket,
+  allowedAccounts,
+}: QaAuditIntakeFormProps) {
   const [account, setAccount] = useState<AccountName>("SPAVI");
   const [agentName, setAgentName] = useState("");
   const [agentId, setAgentId] = useState("");
@@ -79,6 +84,21 @@ export function QaAuditIntakeForm({ onSubmitTicket }: QaAuditIntakeFormProps) {
   const [submitting, setSubmitting] = useState(false);
 
   const selectedRule = PRIORITY_MATRIX[priorityLevel];
+  const selectableAccounts =
+    allowedAccounts === null || allowedAccounts === undefined
+      ? ACCOUNTS
+      : ACCOUNTS.filter((account) =>
+          allowedAccounts.some(
+            (allowed) =>
+              normalizeAccountName(allowed) === normalizeAccountName(account)
+          )
+        );
+
+  useEffect(() => {
+    if (selectableAccounts.length === 1) {
+      setAccount(selectableAccounts[0]);
+    }
+  }, [allowedAccounts]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -162,8 +182,9 @@ export function QaAuditIntakeForm({ onSubmitTicket }: QaAuditIntakeFormProps) {
             onChange={(e) => setAccount(e.target.value as AccountName)}
             className={inputClass}
             required
+            disabled={selectableAccounts.length === 1}
           >
-            {ACCOUNTS.map((acct) => (
+            {selectableAccounts.map((acct) => (
               <option key={acct} value={acct}>
                 {acct}
               </option>

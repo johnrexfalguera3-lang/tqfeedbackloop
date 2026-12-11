@@ -25,6 +25,11 @@ import {
 import { notifyPulseEvent } from "@/lib/notifyLoop";
 import { useActiveOperator } from "@/components/ActiveOperatorProvider";
 import {
+  canAccessAccount,
+  resolveAllowedAccounts,
+} from "@/lib/accountScope";
+import {
+  ACCOUNT_CODE,
   PRIORITY_MATRIX,
   PriorityLevel,
   computePriorityDeadlines,
@@ -36,6 +41,10 @@ type EscalationStage =
   | "Training Supervisor"
   | "Senior Training Manager"
   | "Archived / Abandoned";
+
+const ACCOUNT_CODE_TO_NAME: Record<string, string> = Object.fromEntries(
+  Object.entries(ACCOUNT_CODE).map(([name, code]) => [code, name])
+);
 
 interface QaTicketRow {
   ticket_id: string;
@@ -214,7 +223,17 @@ function computeTatAndEscalation(
 function DashboardCoachingPageContent() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
-  const { activeOperator } = useActiveOperator();
+  const { activeOperator, authEmail } = useActiveOperator();
+  const [userRole, setUserRole] = useState<string | null>(null);
+  const allowedAccounts = useMemo(
+    () =>
+      resolveAllowedAccounts({
+        role: userRole,
+        operatorAccounts: activeOperator?.accounts,
+        email: authEmail,
+      }),
+    [userRole, activeOperator, authEmail]
+  );
   const [scopeMode, setScopeMode] = useState<"mine" | "all">("mine");
   const searchParams = useSearchParams();
   const ticketParam = searchParams.get("ticket");
@@ -227,18 +246,22 @@ function DashboardCoachingPageContent() {
   const [showArchived, setShowArchived] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const visibleLogs = useMemo(() => {
-    if (scopeMode === "all" || !activeOperator) return logs;
+    const accountLogs = logs.filter((log) =>
+      canAccessAccount(log.account, allowedAccounts)
+    );
+    if (scopeMode === "all" || !activeOperator) return accountLogs;
     const operatorName = activeOperator.full_name.trim().toLowerCase();
     const operatorId = activeOperator.id;
-    return logs.filter(
+    return accountLogs.filter(
       (log) =>
         (operatorId != null && log.operatorProfileId === operatorId) ||
         log.loggedByName?.trim().toLowerCase() === operatorName ||
         log.trainerName.trim().toLowerCase() === operatorName
     );
-  }, [activeOperator, logs, scopeMode]);
-  const [profileModalOpen, setProfileModalOpen] = useState(false);
-  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  }, [activeOperator, allowedAccounts, logs, scopeMode]);
+  const [agentProfileOpen, setAgentProfileOpen] = useState(false);
+  const [selectedProfileAgentId, setSelectedProfileAgentId] =
+    useState<string | null>(null);
   const [reopenTarget, setReopenTarget] =
     useState<ReopenableTicket | null>(null);
   const [redoTicketId, setRedoTicketId] = useState<string>("");
@@ -304,6 +327,7 @@ function DashboardCoachingPageContent() {
       .maybeSingle();
 
     const normalizedRole = profile?.role?.toLowerCase().trim();
+    setUserRole(profile?.role || null);
     if (
       normalizedRole === "training_manager" ||
       normalizedRole === "training manager" ||
@@ -325,12 +349,31 @@ function DashboardCoachingPageContent() {
       setRoleLabel(profile.role.toUpperCase());
     }
 
-    const { data: ticketRowsRaw } = await supabase
+    let ticketQuery = supabase
       .from("qa_audit_tickets")
       .select("*")
       .order("created_at", { ascending: false });
 
-    const typedTicketRows = (ticketRowsRaw || []) as QaTicketRow[];
+    if (allowedAccounts?.length === 1) {
+      const accountCode = Object.entries(ACCOUNT_CODE).find(
+        ([accountName]) =>
+          accountName.trim().toLowerCase() ===
+          allowedAccounts[0].trim().toLowerCase()
+      )?.[1];
+      if (accountCode) {
+        ticketQuery = ticketQuery.ilike("account_code", accountCode);
+      }
+    }
+
+    const { data: ticketRowsRaw } = await ticketQuery;
+
+    const typedTicketRows = ((ticketRowsRaw || []) as QaTicketRow[]).filter(
+      (row) =>
+        canAccessAccount(
+          ACCOUNT_CODE_TO_NAME[row.account_code],
+          allowedAccounts
+        )
+    );
 
     if (ticketRowsRaw) {
       setTickets(
@@ -345,7 +388,7 @@ function DashboardCoachingPageContent() {
           );
           return {
             ticketId: row.ticket_id,
-            account: row.account_code,
+            account: ACCOUNT_CODE_TO_NAME[row.account_code] || row.account_code,
             agentName: row.agent_name,
             agentId: row.agent_id,
             priorityLevel: row.priority_level,
@@ -380,7 +423,7 @@ function DashboardCoachingPageContent() {
         typedTicketRows.map((ticket: QaTicketRow) => [
           ticket.ticket_id,
           {
-            account: ticket.account_code,
+            account: ACCOUNT_CODE_TO_NAME[ticket.account_code] || ticket.account_code,
             agentName: ticket.agent_name,
             priorityLevel: ticket.priority_level,
           },
@@ -423,7 +466,7 @@ function DashboardCoachingPageContent() {
     }
 
     setLoading(false);
-  }, [router, supabase]);
+  }, [allowedAccounts, router, supabase]);
 
   useEffect(() => {
     void loadData();
@@ -669,19 +712,24 @@ function DashboardCoachingPageContent() {
       showArchived
         ? tickets
         : tickets.filter((ticket) => ticket.escalationStage !== "Archived / Abandoned");
-    if (scopeMode === "all" || !activeOperator) return accountTickets;
+    const scopedAccountTickets = accountTickets.filter((ticket) =>
+      canAccessAccount(ticket.account, allowedAccounts)
+    );
+    if (scopeMode === "all" || !activeOperator) return scopedAccountTickets;
     const operatorName = activeOperator.full_name.trim().toLowerCase();
     const operatorId = activeOperator.id;
-    return accountTickets.filter(
+    return scopedAccountTickets.filter(
       (ticket) =>
         (operatorId != null && ticket.operatorProfileId === operatorId) ||
         ticket.loggedByName?.trim().toLowerCase() === operatorName
     );
-  }, [activeOperator, scopeMode, showArchived, tickets]);
+  }, [activeOperator, allowedAccounts, scopeMode, showArchived, tickets]);
 
   const profileTickets = useMemo<AgentTicketSummary[]>(
     () =>
-      tickets.map((ticket) => ({
+      tickets
+        .filter((ticket) => canAccessAccount(ticket.account, allowedAccounts))
+        .map((ticket) => ({
         ticketId: ticket.ticketId,
         account: ticket.account,
         agentName: ticket.agentName,
@@ -699,7 +747,7 @@ function DashboardCoachingPageContent() {
         agentAcknowledgedBy: ticket.agentAcknowledgedBy,
         agentAcknowledgmentNote: ticket.agentAcknowledgmentNote,
       })),
-    [tickets]
+    [allowedAccounts, tickets]
   );
 
   useEffect(() => {
@@ -713,6 +761,20 @@ function DashboardCoachingPageContent() {
       window.removeEventListener("pulse:open-notifications", onOpenNotifications);
     };
   }, [tickets]);
+
+  useEffect(() => {
+    const onOpenAgentProfiles = (event: Event) => {
+      const customEvent = event as CustomEvent<{ agentId?: string }>;
+      if (customEvent.detail?.agentId) {
+        setSelectedProfileAgentId(customEvent.detail.agentId);
+      }
+      setAgentProfileOpen(true);
+    };
+    window.addEventListener("pulse:open-agent-profiles", onOpenAgentProfiles);
+    return () => {
+      window.removeEventListener("pulse:open-agent-profiles", onOpenAgentProfiles);
+    };
+  }, []);
 
   const handleAcknowledged = (
     ticketId: string,
@@ -863,8 +925,8 @@ function DashboardCoachingPageContent() {
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedAgentId(t.agentId);
-                              setProfileModalOpen(true);
+                              setSelectedProfileAgentId(t.agentId);
+                              setAgentProfileOpen(true);
                             }}
                             className="font-medium text-indigo-700 hover:underline text-left"
                           >
@@ -1184,10 +1246,10 @@ function DashboardCoachingPageContent() {
         </section>
       </main>
       <AgentProfileModal
-        isOpen={profileModalOpen}
-        onClose={() => setProfileModalOpen(false)}
-        selectedAgentId={selectedAgentId}
-        onSelectAgentId={setSelectedAgentId}
+        isOpen={agentProfileOpen}
+        onClose={() => setAgentProfileOpen(false)}
+        selectedAgentId={selectedProfileAgentId}
+        onSelectAgentId={setSelectedProfileAgentId}
         allTickets={profileTickets}
         recordedByRole="Trainer"
         onAcknowledged={handleAcknowledged}

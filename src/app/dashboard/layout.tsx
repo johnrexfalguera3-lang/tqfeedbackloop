@@ -5,16 +5,21 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { PulseSidePanel } from "@/components/PulseSidePanel";
 import { RoleNotificationsFeed } from "@/components/RoleNotificationsFeed";
-import { DirectoryProfilesModal } from "@/components/DirectoryProfilesModal";
 import {
   ActiveOperatorProvider,
   useActiveOperator,
 } from "@/components/ActiveOperatorProvider";
+import { ACCOUNT_CODE } from "@/types/qaTicket";
+import {
+  canAccessAccount,
+  resolveAllowedAccounts,
+} from "@/lib/accountScope";
 
 type DashboardRole = "qa" | "trainer" | "management";
 
 interface NotificationReadRow {
   id: number;
+  ticket_id: string;
   is_read: boolean | null;
   read_by_user_ids?: string[] | null;
   read_by_actor_keys?: string[] | null;
@@ -23,24 +28,26 @@ interface NotificationReadRow {
 function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
-  const { actorKey } = useActiveOperator();
+  const { actorKey, activeOperator, authEmail } = useActiveOperator();
   const [role, setRole] = useState<DashboardRole | null>(null);
+  const [userRole, setUserRole] = useState<string | null>(null);
+  const allowedAccounts = useMemo(
+    () =>
+      resolveAllowedAccounts({
+        role: userRole,
+        operatorAccounts: activeOperator?.accounts,
+        email: authEmail,
+      }),
+    [userRole, activeOperator, authEmail]
+  );
   const [roleLabel, setRoleLabel] = useState("Dashboard");
   const [unreadCount, setUnreadCount] = useState(0);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [profilesOpen, setProfilesOpen] = useState(false);
 
   useEffect(() => {
     const handleOpenNotifications = () => setNotificationsOpen(true);
     window.addEventListener("pulse:open-notifications", handleOpenNotifications);
     return () => window.removeEventListener("pulse:open-notifications", handleOpenNotifications);
-  }, []);
-
-  useEffect(() => {
-    const handleOpenProfiles = () => setProfilesOpen(true);
-    window.addEventListener("pulse:open-agent-profiles", handleOpenProfiles);
-    return () =>
-      window.removeEventListener("pulse:open-agent-profiles", handleOpenProfiles);
   }, []);
 
   useEffect(() => {
@@ -69,6 +76,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
         .maybeSingle();
 
       const rawRole = String(profile?.role || "").toLowerCase().trim();
+      setUserRole(profile?.role || null);
       const dashboardRole: DashboardRole =
         rawRole === "qa"
           ? "qa"
@@ -82,12 +90,38 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
 
       const { data: notifications } = await supabase
         .from("qa_notifications")
-        .select("id, is_read, read_by_user_ids, read_by_actor_keys")
+        .select("id, ticket_id, is_read, read_by_user_ids, read_by_actor_keys")
         .in("target_role", [dashboardRole, "all"]);
 
       if (!active) return;
-      const typedNotifications = (notifications || []) as NotificationReadRow[];
-      const count = typedNotifications.filter((item: NotificationReadRow) => {
+      const typedNotifications = (notifications || []) as Array<
+        NotificationReadRow & { ticket_id: string }
+      >;
+      const ticketIds = typedNotifications
+        .map((item) => item.ticket_id)
+        .filter(Boolean);
+      const { data: ticketRows } = ticketIds.length
+        ? await supabase
+            .from("qa_audit_tickets")
+            .select("ticket_id, account_code")
+            .in("ticket_id", ticketIds)
+        : { data: [] };
+      const codeToName = Object.fromEntries(
+        Object.entries(ACCOUNT_CODE).map(([name, code]) => [code, name])
+      );
+      const allowedTicketIds = new Set(
+        ((ticketRows || []) as Array<{ ticket_id: string; account_code: string }>)
+          .filter((row) =>
+            canAccessAccount(codeToName[row.account_code], allowedAccounts)
+          )
+          .map((row) => row.ticket_id)
+      );
+      const scopedNotifications = typedNotifications.filter((item) =>
+        allowedAccounts === null
+          ? true
+          : allowedTicketIds.has(item.ticket_id)
+      );
+      const count = scopedNotifications.filter((item: NotificationReadRow) => {
         const readers = Array.isArray(item.read_by_user_ids) ? item.read_by_user_ids : [];
         const actorReaders = Array.isArray(item.read_by_actor_keys)
           ? item.read_by_actor_keys
@@ -111,7 +145,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
       active = false;
       void supabase.removeChannel(channel);
     };
-  }, [actorKey, router, supabase]);
+  }, [actorKey, allowedAccounts, router, supabase]);
 
   const handleSignOut = async () => {
     window.sessionStorage.removeItem("pulse_active_operator_v1");
@@ -172,10 +206,6 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       )}
-      <DirectoryProfilesModal
-        isOpen={profilesOpen}
-        onClose={() => setProfilesOpen(false)}
-      />
     </div>
   );
 }

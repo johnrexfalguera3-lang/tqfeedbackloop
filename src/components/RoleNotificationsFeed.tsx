@@ -4,6 +4,11 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useActiveOperator } from "./ActiveOperatorProvider";
+import { ACCOUNT_CODE } from "@/types/qaTicket";
+import {
+  canAccessAccount,
+  resolveAllowedAccounts,
+} from "@/lib/accountScope";
 
 export interface LoopNotification {
   id: number;
@@ -88,7 +93,17 @@ export function RoleNotificationsFeed({
   const currentPathname = usePathname();
   const [items, setItems] = useState<LoopNotification[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
-  const { actorKey } = useActiveOperator();
+  const [userRole, setUserRole] = useState<string | null>(null);
+  const { actorKey, activeOperator, authEmail } = useActiveOperator();
+  const allowedAccounts = useMemo(
+    () =>
+      resolveAllowedAccounts({
+        role: userRole,
+        operatorAccounts: activeOperator?.accounts,
+        email: authEmail,
+      }),
+    [userRole, activeOperator, authEmail]
+  );
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -98,6 +113,14 @@ export function RoleNotificationsFeed({
       const { data } = await supabase.auth.getUser();
       if (active) {
         setCurrentUserId(data?.user?.id ?? null);
+        if (data?.user) {
+          const { data: profile } = await supabase
+            .from("profiles")
+            .select("role")
+            .eq("id", data.user.id)
+            .maybeSingle();
+          if (active) setUserRole(profile?.role || null);
+        }
       }
     }
 
@@ -130,10 +153,32 @@ export function RoleNotificationsFeed({
       .limit(25);
 
     if (!error && data) {
-      setItems(data as LoopNotification[]);
+      const notificationRows = data as LoopNotification[];
+      const ticketIds = notificationRows.map((item) => item.ticket_id).filter(Boolean);
+      const { data: ticketRows } = ticketIds.length
+        ? await supabase
+            .from("qa_audit_tickets")
+            .select("ticket_id, account_code")
+            .in("ticket_id", ticketIds)
+        : { data: [] };
+      const codeToName = Object.fromEntries(
+        Object.entries(ACCOUNT_CODE).map(([name, code]) => [code, name])
+      );
+      const allowedTicketIds = new Set(
+        ((ticketRows || []) as Array<{ ticket_id: string; account_code: string }>)
+          .filter((row) =>
+            canAccessAccount(codeToName[row.account_code], allowedAccounts)
+          )
+          .map((row) => row.ticket_id)
+      );
+      setItems(
+        allowedAccounts === null
+          ? notificationRows
+          : notificationRows.filter((item) => allowedTicketIds.has(item.ticket_id))
+      );
     }
     setLoading(false);
-  }, [supabase, viewerRole]);
+  }, [allowedAccounts, supabase, viewerRole]);
 
   useEffect(() => {
     void loadNotifications();
