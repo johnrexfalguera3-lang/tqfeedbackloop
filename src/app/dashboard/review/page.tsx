@@ -7,6 +7,79 @@ import {
   CoachingLogForReview,
   ManagerReviewPanel,
 } from "@/components/ManagerReviewPanel";
+import {
+  CoachingExportRow,
+  TrainerSlaRow,
+  exportCoachingLogsToExcel,
+  exportCoachingLogsToPdf,
+  exportTrainerSlaToExcel,
+  exportTrainerSlaToPdf,
+} from "@/lib/exportLogs";
+
+interface TicketSlaSource {
+  ticket_id: string;
+  account_code?: string | null;
+  account?: string | null;
+  agent_name: string;
+  priority_level: string;
+  ticket_status: string;
+  ack_due_at: string | null;
+  intervention_due_at: string | null;
+  acknowledged_at?: string | null;
+  agent_acknowledged_at?: string | null;
+  escalation_stage: string | null;
+}
+
+function computeAckSla(
+  ackDueAt: string | null,
+  acknowledgedAt: string | null,
+  nowMs: number
+): "Met" | "Overdue" | "Pending" {
+  if (acknowledgedAt) {
+    if (!ackDueAt) return "Met";
+    return new Date(acknowledgedAt).getTime() <= new Date(ackDueAt).getTime()
+      ? "Met"
+      : "Overdue";
+  }
+  if (ackDueAt && nowMs > new Date(ackDueAt).getTime()) {
+    return "Overdue";
+  }
+  return "Pending";
+}
+
+function computeInterventionSla(
+  interventionDueAt: string | null,
+  coachingDate: string | null,
+  ticketStatus: string,
+  nowMs: number
+): "Met" | "Overdue" | "In Progress" {
+  if (coachingDate) {
+    if (!interventionDueAt) return "Met";
+    const coachedEndOfDay = new Date(`${coachingDate}T23:59:59`).getTime();
+    return coachedEndOfDay <= new Date(interventionDueAt).getTime()
+      ? "Met"
+      : "Overdue";
+  }
+  if (
+    ticketStatus !== "Closed" &&
+    ticketStatus !== "Validated" &&
+    interventionDueAt &&
+    nowMs > new Date(interventionDueAt).getTime()
+  ) {
+    return "Overdue";
+  }
+  return "In Progress";
+}
+
+function slaBadgeClass(status: string) {
+  if (status === "Met") {
+    return "bg-emerald-50 text-emerald-700 border-emerald-200";
+  }
+  if (status === "Overdue") {
+    return "bg-rose-50 text-rose-700 border-rose-200";
+  }
+  return "bg-amber-50 text-amber-800 border-amber-200";
+}
 
 export default function DashboardReviewPage() {
   const router = useRouter();
@@ -15,7 +88,13 @@ export default function DashboardReviewPage() {
   const [displayName, setDisplayName] = useState("Manager");
   const [roleLabel, setRoleLabel] = useState("MANAGER");
   const [logs, setLogs] = useState<CoachingLogForReview[]>([]);
+  const [tickets, setTickets] = useState<TicketSlaSource[]>([]);
+  const [nowMs, setNowMs] = useState(0);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    setNowMs(Date.now());
+  }, []);
 
   const loadReviewData = useCallback(async () => {
     setLoading(true);
@@ -34,7 +113,7 @@ export default function DashboardReviewPage() {
       .eq("id", user.id)
       .maybeSingle();
 
-    const normalizedRole = profile?.role?.toLowerCase().trim() || "";
+    const normalizedRole = (profile?.role || "").toLowerCase().trim();
     if (normalizedRole === "qa") {
       router.replace("/dashboard/intake");
       return;
@@ -49,13 +128,19 @@ export default function DashboardReviewPage() {
     );
     setRoleLabel((profile?.role || "manager").toUpperCase());
 
-    const { data } = await supabase
-      .from("trainer_coaching_logs")
-      .select("*")
-      .order("created_at", { ascending: false });
+    const [{ data: logsData }, { data: ticketsData }] = await Promise.all([
+      supabase
+        .from("trainer_coaching_logs")
+        .select("*")
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("qa_audit_tickets")
+        .select("*")
+        .order("created_at", { ascending: false }),
+    ]);
 
     setLogs(
-      ((data || []) as CoachingLogForReview[]).map((log) => ({
+      ((logsData || []) as CoachingLogForReview[]).map((log) => ({
         ...log,
         review_status:
           log.review_status ||
@@ -67,11 +152,13 @@ export default function DashboardReviewPage() {
         follow_up_details: log.follow_up_details || null,
       }))
     );
+    setTickets((ticketsData as TicketSlaSource[]) || []);
+    setNowMs(Date.now());
     setLoading(false);
   }, [router, supabase]);
 
   useEffect(() => {
-    loadReviewData();
+    void loadReviewData();
   }, [loadReviewData]);
 
   const handleSignOut = async () => {
@@ -85,14 +172,87 @@ export default function DashboardReviewPage() {
     );
   };
 
+  const coachingExportRows: CoachingExportRow[] = useMemo(
+    () =>
+      logs.map((log) => ({
+        id: log.id,
+        ticketId: log.ticket_id,
+        trainerName: log.trainer_name,
+        coachingStatus: log.coaching_status,
+        coachingDate: log.coaching_date,
+        nextCoachingSession: log.next_coaching_session || undefined,
+        actionPlan: log.action_plan,
+        employeeCommitment: log.employee_commitment,
+        supervisorCommitment: log.supervisor_commitment,
+        coachingNotes: log.coaching_notes,
+        reviewStatus: log.review_status,
+        polishSuggestions: log.polish_suggestions || undefined,
+        followUpRequired: log.follow_up_required,
+        followUpDetails: log.follow_up_details || undefined,
+      })),
+    [logs]
+  );
+
+  const trainerSlaRows: TrainerSlaRow[] = useMemo(() => {
+    const logByTicket = new Map<string, CoachingLogForReview>();
+    for (const log of logs) {
+      if (!logByTicket.has(log.ticket_id)) {
+        logByTicket.set(log.ticket_id, log);
+      }
+    }
+
+    return tickets.map((ticket) => {
+      const matchedLog = logByTicket.get(ticket.ticket_id);
+      const coachingDate = matchedLog?.coaching_date || null;
+      const acknowledgedAt =
+        ticket.acknowledged_at || ticket.agent_acknowledged_at || null;
+      const ackSlaStatus = computeAckSla(
+        ticket.ack_due_at,
+        acknowledgedAt,
+        nowMs
+      );
+      const interventionSlaStatus = computeInterventionSla(
+        ticket.intervention_due_at,
+        coachingDate,
+        ticket.ticket_status,
+        nowMs
+      );
+
+      return {
+        ticketId: ticket.ticket_id,
+        account: ticket.account_code || ticket.account || "Unknown",
+        agentName: ticket.agent_name,
+        priorityLevel: ticket.priority_level,
+        trainerName: matchedLog?.trainer_name || "Unassigned / Pending",
+        ticketStatus: ticket.ticket_status,
+        ackDueAt: ticket.ack_due_at,
+        acknowledgedAt,
+        ackSlaStatus,
+        interventionDueAt: ticket.intervention_due_at,
+        coachingDate,
+        interventionSlaStatus,
+        escalationStage: ticket.escalation_stage || "Assigned Trainer",
+      };
+    });
+  }, [tickets, logs, nowMs]);
+
+  const metBothCount = trainerSlaRows.filter(
+    (row) =>
+      row.ackSlaStatus === "Met" &&
+      row.interventionSlaStatus === "Met"
+  ).length;
+  const overdueCount = trainerSlaRows.filter(
+    (row) =>
+      row.ackSlaStatus === "Overdue" ||
+      row.interventionSlaStatus === "Overdue"
+  ).length;
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="bg-white border-b border-slate-200 px-6 py-4">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4">
+      <header className="border-b border-slate-200 bg-white px-6 py-4">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900">
-              Pulse
-            </h1>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900">Pulse</h1>
             <p className="text-xs font-semibold uppercase tracking-widest text-indigo-600">
               TQ Feedback Loop
             </p>
@@ -100,14 +260,14 @@ export default function DashboardReviewPage() {
           <button
             type="button"
             onClick={handleSignOut}
-            className="rounded-lg border border-slate-300 px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+            className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
           >
             Sign out
           </button>
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl space-y-6 px-6 py-8">
+      <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
         <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
@@ -117,8 +277,8 @@ export default function DashboardReviewPage() {
               Welcome, {displayName}
             </h2>
             <p className="mt-1 text-sm text-slate-500">
-              Review trainer coaching logs, provide polish suggestions, assign
-              required follow-ups, and approve or return submissions.
+              Review trainer coaching logs, monitor trainer turnaround time
+              against QA SLAs, and export logs or SLA reports.
             </p>
           </div>
           <div className="flex items-center gap-2 self-start sm:self-center">
@@ -129,15 +289,129 @@ export default function DashboardReviewPage() {
           </div>
         </section>
 
+        <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
+            <div>
+              <h3 className="text-lg font-bold text-slate-900">
+                Trainer SLA Compliance Report ({trainerSlaRows.length})
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Tracks trainer acknowledgment and coaching intervention
+                turnaround times against QA priority TAT deadlines.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => exportTrainerSlaToExcel(trainerSlaRows)}
+                disabled={trainerSlaRows.length === 0}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+              >
+                Export SLA Excel / Sheets
+              </button>
+              <button
+                type="button"
+                onClick={() => exportTrainerSlaToPdf(trainerSlaRows)}
+                disabled={trainerSlaRows.length === 0}
+                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+              >
+                Export SLA PDF
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+              <div className="text-[11px] font-bold uppercase text-slate-500">Tracked QA Tickets</div>
+              <div className="mt-0.5 text-xl font-bold text-slate-900">{trainerSlaRows.length}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+              <div className="text-[11px] font-bold uppercase text-slate-500">Both TATs Met</div>
+              <div className="mt-0.5 text-xl font-bold text-emerald-700">{metBothCount}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+              <div className="text-[11px] font-bold uppercase text-slate-500">Overdue / TAT Breached</div>
+              <div className="mt-0.5 text-xl font-bold text-rose-700">{overdueCount}</div>
+            </div>
+          </div>
+
+          {loading ? (
+            <p className="text-sm text-slate-500">Loading Trainer SLA report...</p>
+          ) : trainerSlaRows.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 py-8 text-center text-sm text-slate-500">
+              No QA tickets available for SLA tracking yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                    <th className="px-3 py-2.5">Ticket ID</th>
+                    <th className="px-3 py-2.5">Account / Agent</th>
+                    <th className="px-3 py-2.5">Priority</th>
+                    <th className="px-3 py-2.5">Trainer</th>
+                    <th className="px-3 py-2.5">Ack SLA</th>
+                    <th className="px-3 py-2.5">Intervention SLA</th>
+                    <th className="px-3 py-2.5">Escalation Stage</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {trainerSlaRows.map((row) => (
+                    <tr key={row.ticketId} className="hover:bg-slate-50/70">
+                      <td className="px-3 py-2.5 font-mono font-bold text-indigo-700">{row.ticketId}</td>
+                      <td className="px-3 py-2.5 text-slate-800">
+                        <strong>{row.account}</strong> · {row.agentName}
+                      </td>
+                      <td className="px-3 py-2.5 font-semibold text-slate-700">{row.priorityLevel}</td>
+                      <td className="px-3 py-2.5 text-slate-700">{row.trainerName}</td>
+                      <td className="px-3 py-2.5">
+                        <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${slaBadgeClass(row.ackSlaStatus)}`}>
+                          {row.ackSlaStatus}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${slaBadgeClass(row.interventionSlaStatus)}`}>
+                          {row.interventionSlaStatus}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-600">{row.escalationStage}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-          <div className="mb-6 border-b border-slate-100 pb-4">
-            <h3 className="text-lg font-bold text-slate-900">
-              Coaching Log Reviews ({logs.length})
-            </h3>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Approve, decline, or request updates on coaching logs with polish
-              notes and required follow-ups.
-            </p>
+          <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
+            <div>
+              <h3 className="text-lg font-bold text-slate-900">
+                Coaching Log Reviews ({logs.length})
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Approve, decline, or request updates on coaching logs with polish
+                notes and required follow-ups.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => exportCoachingLogsToExcel(coachingExportRows)}
+                disabled={coachingExportRows.length === 0}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+              >
+                Export Excel / Sheets
+              </button>
+              <button
+                type="button"
+                onClick={() => exportCoachingLogsToPdf(coachingExportRows)}
+                disabled={coachingExportRows.length === 0}
+                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+              >
+                Export PDF
+              </button>
+            </div>
           </div>
 
           {loading ? (

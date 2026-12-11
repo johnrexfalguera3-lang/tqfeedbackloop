@@ -299,3 +299,86 @@ export function exportCoachingLogsToPdf(logs: CoachingExportRow[]) {
     rows
   );
 }
+
+export interface TrainerSlaRow {
+  ticketId: string;
+  account: string;
+  agentName: string;
+  priorityLevel: string;
+  trainerName: string;
+  ticketStatus: string;
+  ackDueAt?: string | null;
+  acknowledgedAt?: string | null;
+  ackSlaStatus: "Met" | "Overdue" | "Pending";
+  interventionDueAt?: string | null;
+  coachingDate?: string | null;
+  interventionSlaStatus: "Met" | "Overdue" | "In Progress";
+  escalationStage: string;
+}
+
+export function exportTrainerSlaToExcel(rowsData: TrainerSlaRow[]) {
+  const dateStamp = new Date().toISOString().split("T")[0];
+  const headers = [
+    "Ticket ID",
+    "Account",
+    "Agent Name",
+    "Priority Level",
+    "Trainer Name",
+    "Ticket Status",
+    "Ack Due At",
+    "Acknowledged At",
+    "Ack SLA Status",
+    "Intervention Due At",
+    "Coaching Date",
+    "Intervention SLA Status",
+    "Escalation Stage",
+  ];
+
+  const rows = rowsData.map((r) => [
+    r.ticketId,
+    r.account,
+    r.agentName,
+    r.priorityLevel,
+    r.trainerName,
+    r.ticketStatus,
+    r.ackDueAt || "N/A",
+    r.acknowledgedAt || "Pending",
+    r.ackSlaStatus,
+    r.interventionDueAt || "N/A",
+    r.coachingDate || "N/A",
+    r.interventionSlaStatus,
+    r.escalationStage,
+  ]);
+
+  downloadCsv(`pulse-trainer-sla-report-${dateStamp}.csv`, headers, rows);
+}
+
+export function exportTrainerSlaToPdf(rowsData: TrainerSlaRow[]) {
+  const dateStamp = new Date().toISOString().split("T")[0];
+  const headers = [
+    "Ticket ID",
+    "Account / Agent",
+    "Priority",
+    "Trainer",
+    "Ack SLA",
+    "Intervention SLA",
+    "Escalation Stage",
+  ];
+
+  const rows = rowsData.map((r) => [
+    r.ticketId,
+    `${r.account} · ${r.agentName}`,
+    r.priorityLevel,
+    r.trainerName,
+    r.ackSlaStatus,
+    r.interventionSlaStatus,
+    r.escalationStage,
+  ]);
+
+  openPrintablePdf(
+    "Trainer TAT / SLA Compliance Report",
+    `Exported ${dateStamp} · Total Tracked Items: ${rowsData.length}`,
+    headers,
+    rows
+  );
+}
