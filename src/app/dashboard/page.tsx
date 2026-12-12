@@ -5,7 +5,11 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useActiveOperator } from "@/components/ActiveOperatorProvider";
 import { PulseSidePanel, QaManagerSection } from "@/components/PulseSidePanel";
-import { QaAuditRecordItem, QaManagerWorkspace } from "@/components/QaManagerWorkspace";
+import {
+  QaAuditRecordItem,
+  QaCoachingLogItem,
+  QaManagerWorkspace,
+} from "@/components/QaManagerWorkspace";
 import { AgentProfileModal, AgentTicketSummary } from "@/components/AgentProfileModal";
 
 function formatRoleLabel(rawRole?: string | null): string {
@@ -28,6 +32,7 @@ export default function DashboardPage() {
   const [role, setRole] = useState<string>("");
   const [activeSection, setActiveSection] = useState<QaManagerSection>("audits");
   const [audits, setAudits] = useState<QaAuditRecordItem[]>([]);
+  const [coachingLogs, setCoachingLogs] = useState<QaCoachingLogItem[]>([]);
   const [agentProfileOpen, setAgentProfileOpen] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -75,10 +80,18 @@ export default function DashboardPage() {
         return;
       }
 
-      const { data: ticketRows } = await supabase
-        .from("qa_audit_tickets")
-        .select("*")
-        .order("created_at", { ascending: false });
+      const [ticketResult, coachingResult] = await Promise.all([
+        supabase
+          .from("qa_audit_tickets")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("trainer_coaching_logs")
+          .select("*")
+          .order("created_at", { ascending: false }),
+      ]);
+
+      const ticketRows = ticketResult.data || [];
 
       const mapped: QaAuditRecordItem[] = (ticketRows || []).map(
         (row: Record<string, unknown>, index: number) => {
@@ -110,6 +123,36 @@ export default function DashboardPage() {
       );
 
       setAudits(mapped);
+
+      const mappedLogs: QaCoachingLogItem[] = (
+        coachingResult.error ? [] : coachingResult.data || []
+      ).map((row: Record<string, unknown>, index: number) => ({
+        id: String(row.id || `log-${index}`),
+        ticket_id: row.ticket_id ? String(row.ticket_id) : undefined,
+        account: row.account_name
+          ? String(row.account_name)
+          : row.account_code
+            ? String(row.account_code)
+            : undefined,
+        agent_name: row.agent_name ? String(row.agent_name) : undefined,
+        trainer_name: row.trainer_name
+          ? String(row.trainer_name)
+          : row.logged_by_name
+            ? String(row.logged_by_name)
+            : undefined,
+        qa_name: row.qa_name ? String(row.qa_name) : undefined,
+        qa_email: row.qa_email ? String(row.qa_email) : undefined,
+        coaching_status: row.coaching_status
+          ? String(row.coaching_status)
+          : undefined,
+        summary: row.summary
+          ? String(row.summary)
+          : row.coaching_notes
+            ? String(row.coaching_notes)
+            : undefined,
+        created_at: row.created_at ? String(row.created_at) : undefined,
+      }));
+      setCoachingLogs(mappedLogs);
     } finally {
       setLoading(false);
     }
@@ -220,6 +263,7 @@ export default function DashboardPage() {
             activeSection={activeSection}
             displayName={displayName}
             audits={audits}
+            coachingLogs={coachingLogs}
             onCreateAuditReview={handleCreateAuditReview}
           />
         ) : (
