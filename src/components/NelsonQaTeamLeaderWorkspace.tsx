@@ -16,6 +16,10 @@ import {
   matchesQaSpecialist,
 } from "@/lib/philcareWorkflow";
 import { exportQaTicketsToExcel, exportQaTicketsToPdf } from "@/lib/exportLogs";
+import {
+  UniversalNotificationBell,
+  type UniversalActivityNotification,
+} from "@/components/UniversalNotificationBell";
 
 type PendingReasonCode = "LEAVE" | "ABSENT" | "UNAVAILABLE" | "PENDING_ACK";
 
@@ -83,6 +87,20 @@ interface AccountNotificationItem {
   detail: string;
   createdAt: string;
   isRead: boolean;
+}
+
+interface CoachingActivityRow {
+  id: string;
+  ticket_id?: string;
+  account?: string;
+  account_code?: string;
+  trainer_name?: string;
+  actor_name?: string;
+  coaching_status?: string;
+  summary?: string;
+  qa_notes?: string;
+  created_at?: string;
+  coaching_date?: string;
 }
 
 const PRIORITY_GUIDE: Record<
@@ -156,7 +174,6 @@ export function NelsonQaTeamLeaderWorkspace() {
     useState<QaSpecialistRosterItem | null>(null);
 
   const [intakeModalOpen, setIntakeModalOpen] = useState<boolean>(false);
-  const [notifPopoverOpen, setNotifPopoverOpen] = useState<boolean>(false);
   const [agentProfileModalOpen, setAgentProfileModalOpen] =
     useState<boolean>(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
@@ -164,6 +181,9 @@ export function NelsonQaTeamLeaderWorkspace() {
   const [tickets, setTickets] = useState<QaSavedTicketRow[]>([]);
   const [interventionLogs, setInterventionLogs] = useState<
     InterventionLogEntry[]
+  >([]);
+  const [coachingActivity, setCoachingActivity] = useState<
+    CoachingActivityRow[]
   >([]);
   const [notifications, setNotifications] = useState<AccountNotificationItem[]>(
     []
@@ -246,6 +266,14 @@ export function NelsonQaTeamLeaderWorkspace() {
       if (Array.isArray(intRows)) {
         setInterventionLogs(intRows as InterventionLogEntry[]);
       }
+
+      const { data: coachingRows } = await supabase
+        .from("trainer_coaching_logs")
+        .select("*")
+        .order("created_at", { ascending: false });
+      if (Array.isArray(coachingRows)) {
+        setCoachingActivity(coachingRows as CoachingActivityRow[]);
+      }
     } catch {
       // Keep current state if offline or table empty
     }
@@ -258,7 +286,6 @@ export function NelsonQaTeamLeaderWorkspace() {
   // Single listener for side-panel triggers
   useEffect(() => {
     const onOpenIntake = () => setIntakeModalOpen(true);
-    const onOpenNotifications = () => setNotifPopoverOpen((prev) => !prev);
     const onOpenAgentProfiles = (event: Event) => {
       const custom = event as CustomEvent<{ agentId?: string }>;
       setSelectedAgentId(custom.detail?.agentId ?? tickets[0]?.agentId ?? null);
@@ -266,12 +293,10 @@ export function NelsonQaTeamLeaderWorkspace() {
     };
 
     window.addEventListener("pulse:open-qa-intake", onOpenIntake);
-    window.addEventListener("pulse:open-notifications", onOpenNotifications);
     window.addEventListener("pulse:open-agent-profiles", onOpenAgentProfiles);
 
     return () => {
       window.removeEventListener("pulse:open-qa-intake", onOpenIntake);
-      window.removeEventListener("pulse:open-notifications", onOpenNotifications);
       window.removeEventListener("pulse:open-agent-profiles", onOpenAgentProfiles);
     };
   }, [tickets]);
@@ -366,20 +391,6 @@ export function NelsonQaTeamLeaderWorkspace() {
     [tickets]
   );
 
-  const handleOpenNotificationTicket = (item: AccountNotificationItem) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n))
-    );
-    setNotifPopoverOpen(false);
-    router.push(`/dashboard/intake?ticket=${encodeURIComponent(item.ticketId)}`);
-  };
-
-  const handleToggleNotificationRead = (id: string) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, isRead: !n.isRead } : n))
-    );
-  };
-
   const handleCyclePendingReason = (ticketId: string) => {
     setTickets((prev) =>
       prev.map((t) => {
@@ -468,6 +479,69 @@ export function NelsonQaTeamLeaderWorkspace() {
 
   const guide = PRIORITY_GUIDE[priorityLevel] ?? PRIORITY_GUIDE.Medium;
 
+  const universalActivities = useMemo<UniversalActivityNotification[]>(() => {
+    const items: UniversalActivityNotification[] = tickets.map((ticket) => ({
+      id: `audit-${ticket.ticketId}`,
+      ticketId: ticket.ticketId,
+      account: ticket.account,
+      actorName: ticket.loggedByName || operatorName,
+      actorRole: "QA",
+      category: "Audit Created",
+      title: `${ticket.ticketId} - ${ticket.agentName}`,
+      detail: `${ticket.issueCategory} · ${ticket.priorityLevel} priority · ${ticket.ticketStatus}`,
+      createdAt: ticket.createdAt,
+      targetPath: "/dashboard/intake",
+    }));
+
+    coachingActivity.forEach((row, index) => {
+      const ticketId = row.ticket_id?.trim();
+      if (!ticketId) return;
+      items.push({
+        id: `coaching-${row.id || index}-${ticketId}`,
+        ticketId,
+        account: row.account || row.account_code || "Philcare",
+        actorName:
+          row.trainer_name || row.actor_name || "Trainer",
+        actorRole: "Trainer",
+        category: "Coaching Update",
+        title: `${ticketId} - Coaching update`,
+        detail:
+          row.summary ||
+          row.qa_notes ||
+          row.coaching_status ||
+          "Coaching activity recorded.",
+        createdAt:
+          row.created_at ||
+          row.coaching_date ||
+          new Date().toISOString(),
+        targetPath: "/dashboard/coaching",
+      });
+    });
+
+    interventionLogs.forEach((row) => {
+      const isReopen = row.entry_type === "REOPENED";
+      items.push({
+        id: `intervention-${row.id}-${row.ticket_id}`,
+        ticketId: row.ticket_id,
+        account: row.account || "Philcare",
+        actorName: row.actor_name || operatorName,
+        actorRole: row.actor_role,
+        category: isReopen ? "Reopen" : "Intervention",
+        title: `${row.ticket_id} - ${
+          isReopen ? "Ticket reopened" : "Intervention activity"
+        }`,
+        detail: row.notes || row.entry_type,
+        createdAt: row.created_at,
+        targetPath: "/dashboard/intake",
+      });
+    });
+
+    return items.sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }, [coachingActivity, interventionLogs, operatorName, tickets]);
+
   return (
     <div className="space-y-6">
       {/* Top Session Header with Bell Icon directly below Reset Test Records */}
@@ -498,87 +572,7 @@ export function NelsonQaTeamLeaderWorkspace() {
               Reset Test Records
             </button>
 
-            <button
-              type="button"
-              onClick={() => setNotifPopoverOpen((prev) => !prev)}
-              aria-label="PhilCare Audit Notifications"
-              title="PhilCare Audit Notifications"
-              className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 shadow-xs transition hover:bg-slate-50"
-            >
-              <BellIcon className="h-4 w-4" />
-              {unreadCount > 0 && (
-                <span className="absolute -top-1.5 -right-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-indigo-600 px-1 text-[10px] font-bold text-white">
-                  {unreadCount}
-                </span>
-              )}
-            </button>
-
-            {/* Compact Scrollable Notification Popover directly under Bell Icon */}
-            {notifPopoverOpen && (
-              <div
-                role="dialog"
-                aria-label="PhilCare Audit Notifications"
-                className="absolute top-21 right-0 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-slate-200 bg-white p-4 shadow-xl sm:w-96"
-              >
-                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-                  <div>
-                    <div className="text-xs font-bold text-slate-900">
-                      Notifications ({unreadCount} unread)
-                    </div>
-                    <div className="text-[11px] text-slate-500">
-                      PhilCare audits — click ticket to open &amp; mark read
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setNotifPopoverOpen(false)}
-                    aria-label="Close notifications"
-                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100"
-                  >
-                    ✕
-                  </button>
-                </div>
-
-                <div className="mt-2.5 max-h-72 space-y-2 overflow-y-auto pr-0.5">
-                  {notifications.length === 0 ? (
-                    <p className="py-4 text-center text-xs text-slate-500">
-                      No audit notifications for Philcare.
-                    </p>
-                  ) : (
-                    notifications.map((n) => (
-                      <div
-                        key={n.id}
-                        className={`rounded-xl border p-3 text-xs ${
-                          n.isRead
-                            ? "border-slate-200 bg-slate-50/70 text-slate-600"
-                            : "border-indigo-200 bg-indigo-50/50 text-slate-900"
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenNotificationTicket(n)}
-                            className="text-left font-bold text-indigo-700 hover:underline"
-                          >
-                            {n.title}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleNotificationRead(n.id)}
-                            className="shrink-0 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
-                          >
-                            {n.isRead ? "Mark Unread" : "Mark Read"}
-                          </button>
-                        </div>
-                        <p className="mt-1 text-[11px] text-slate-600">
-                          {n.detail}
-                        </p>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
+            <UniversalNotificationBell activities={universalActivities} />
           </div>
         </div>
 
