@@ -198,3 +198,51 @@ export function QaRosterDrillDown({
     </section>
   );
 }
+
+export interface CoordinatingCountersBarProps {
+  totalTickets?: number;
+  openCount?: number;
+  inProgressCount?: number;
+  closedCount?: number;
+  reopenedCount?: number;
+  interventionCount?: number;
+  followUpCount?: number;
+}
+
+export function CoordinatingCountersBar({
+  totalTickets = 0,
+  openCount = 0,
+  inProgressCount = 0,
+  closedCount = 0,
+  reopenedCount = 0,
+  interventionCount = 0,
+  followUpCount = 0,
+}: CoordinatingCountersBarProps) {
+  const stats = [
+    { label: "Total Tickets", value: totalTickets },
+    { label: "Open", value: openCount },
+    { label: "In Progress", value: inProgressCount },
+    { label: "Closed", value: closedCount },
+    { label: "Reopen #", value: reopenedCount },
+    { label: "Intervention #", value: interventionCount },
+    { label: "Follow-Up #", value: followUpCount },
+  ];
+
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+      {stats.map((item) => (
+        <div
+          key={item.label}
+          className="rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/50 px-3 py-2"
+        >
+          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            {item.label}
+          </div>
+          <div className="mt-0.5 text-lg font-bold text-slate-900 dark:text-white">
+            {item.value}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
