@@ -76,7 +76,13 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   }, [loadRoleAndUnread, pathname]);
 
   useEffect(() => {
-    const onOpenNotifications = () => setNotificationsOpen(true);
+    const onOpenNotifications = () => {
+      if (
+        rawRole.trim().toLowerCase() !== "qa_team_leader"
+      ) {
+        setNotificationsOpen(true);
+      }
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setNotificationsOpen(false);
@@ -89,7 +95,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
       window.removeEventListener("pulse:open-notifications", onOpenNotifications);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [rawRole]);
 
   const handleSignOut = async () => {
     await supabase.auth.signOut();
@@ -127,7 +133,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
 
       <main className="flex-1 min-w-0 overflow-y-auto">{children}</main>
 
-      {notificationsOpen && (
+      {notificationsOpen && normalizedRole !== "qa_team_leader" && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
           onClick={() => setNotificationsOpen(false)}
