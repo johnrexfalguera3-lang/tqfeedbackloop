@@ -113,7 +113,7 @@ export default function DashboardPage() {
             finding_category: String(
               row.issue_category || row.finding_category || "Process Error"
             ),
-            ticket_status: String(row.ticket_status || "Open / Pending Validation"),
+            ticket_status: String(row.ticket_status || "Open"),
             trainer_response: row.trainer_notes ? String(row.trainer_notes) : undefined,
             qa_notes: row.qa_notes ? String(row.qa_notes) : undefined,
             created_at: String(row.created_at || new Date().toISOString()),
@@ -190,6 +190,7 @@ export default function DashboardPage() {
     findingCategory: string;
     ticketStatus: string;
     qaNotes: string;
+    reportedToSeniorManager: boolean;
   }) => {
     const generatedId =
       input.ticketId ||
@@ -208,20 +209,25 @@ export default function DashboardPage() {
       qa_notes: input.qaNotes,
       created_at: new Date().toISOString(),
       is_manager_review: true,
+      reported_to_senior_manager: input.reportedToSeniorManager,
+      senior_manager_name: input.reportedToSeniorManager
+        ? "Jose Lorenzo Eusebio"
+        : undefined,
     };
 
-    await supabase.from("qa_audit_tickets").insert({
-      ticket_id: generatedId,
-      account_name: input.account,
-      agent_name: input.agentName,
-      priority_level: input.priorityLevel,
-      issue_category: input.findingCategory,
-      ticket_status: input.ticketStatus,
-      qa_notes: input.qaNotes,
-      logged_by_name: displayName,
-    });
-
-    setAudits((prev) => [newItem, ...prev]);
+    if (input.reportedToSeniorManager) {
+      await supabase.from("qa_audit_tickets").insert({
+        ticket_id: generatedId,
+        account_name: input.account,
+        agent_name: input.agentName,
+        priority_level: input.priorityLevel,
+        issue_category: input.findingCategory,
+        ticket_status: input.ticketStatus,
+        qa_notes: input.qaNotes,
+        logged_by_name: displayName,
+      });
+      setAudits((prev) => [newItem, ...prev]);
+    }
   };
 
   const profileTickets: AgentTicketSummary[] = useMemo(() => {
