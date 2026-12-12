@@ -90,7 +90,7 @@ interface AccountNotificationItem {
 }
 
 interface CoachingActivityRow {
-  id: string;
+  id?: string | number;
   ticket_id?: string;
   account?: string;
   account_code?: string;
@@ -415,7 +415,7 @@ export function NelsonQaTeamLeaderWorkspace() {
     const newId = `PHC-${new Date().getFullYear()}-${seq}`;
 
     const row: QaSavedTicketRow = {
-      id: `${Date.now()}`,
+      id: newId,
       ticketId: newId,
       account,
       agentName: agentName.trim(),
@@ -457,7 +457,7 @@ export function NelsonQaTeamLeaderWorkspace() {
     setTickets((prev) => [row, ...prev]);
     setNotifications((prev) => [
       {
-        id: `notif-${Date.now()}`,
+        id: `notif-${row.ticketId}`,
         ticketId: row.ticketId,
         account: row.account,
         title: `${row.ticketId} · ${row.account} (${row.agentName})`,
@@ -481,7 +481,7 @@ export function NelsonQaTeamLeaderWorkspace() {
 
   const universalActivities = useMemo<UniversalActivityNotification[]>(() => {
     const items: UniversalActivityNotification[] = tickets.map((ticket) => ({
-      id: `audit-${ticket.ticketId}`,
+      id: `ticket-${ticket.ticketId}-${ticket.ticketStatus}`,
       ticketId: ticket.ticketId,
       account: ticket.account,
       actorName: ticket.loggedByName || operatorName,
@@ -493,11 +493,14 @@ export function NelsonQaTeamLeaderWorkspace() {
       targetPath: "/dashboard/intake",
     }));
 
-    coachingActivity.forEach((row, index) => {
+    coachingActivity.forEach((row) => {
       const ticketId = row.ticket_id?.trim();
       if (!ticketId) return;
+      const recordKey =
+        row.id ||
+        `${row.created_at || row.coaching_date || "activity"}-${row.coaching_status || "update"}`;
       items.push({
-        id: `coaching-${row.id || index}-${ticketId}`,
+        id: `coaching-${recordKey}-${ticketId}`,
         ticketId,
         account: row.account || row.account_code || "Philcare",
         actorName:

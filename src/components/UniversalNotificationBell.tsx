@@ -1,10 +1,13 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
+import { useActiveOperator } from "@/components/ActiveOperatorProvider";
 
 export interface UniversalActivityNotification {
   id: string;
+  dbId?: number | string;
   ticketId: string;
   account: string;
   actorName: string;
@@ -20,10 +23,11 @@ export interface UniversalActivityNotification {
   detail: string;
   createdAt: string;
   targetPath?: string;
+  source?: "notification" | "ticket";
 }
 
 interface UniversalNotificationBellProps {
-  activities: UniversalActivityNotification[];
+  activities?: UniversalActivityNotification[];
   defaultPath?: string;
 }
 
@@ -46,25 +50,156 @@ function BellIcon({ className = "h-4 w-4" }: { className?: string }) {
 }
 
 export function UniversalNotificationBell({
-  activities,
+  activities = [],
   defaultPath = "/dashboard/intake",
 }: UniversalNotificationBellProps) {
   const router = useRouter();
+  const supabase = useMemo(() => createClient(), []);
+  const { activeOperator, authEmail, authUserId, actorKey } =
+    useActiveOperator();
   const [open, setOpen] = useState(false);
-  const [readIds, setReadIds] = useState<Record<string, boolean>>({});
+
+  const userKey = useMemo(() => {
+    const raw =
+      activeOperator?.email ||
+      authEmail ||
+      activeOperator?.full_name ||
+      "default_user";
+    return raw.trim().toLowerCase().replace(/\s+/g, "_");
+  }, [activeOperator?.email, activeOperator?.full_name, authEmail]);
+
+  const storageKey = useMemo(
+    () => `pulse_read_notifications::${userKey}`,
+    [userKey]
+  );
+
+  const readPersistedIds = useCallback((): Set<string> => {
+    if (typeof window === "undefined") return new Set<string>();
+    try {
+      const parsed = JSON.parse(
+        window.localStorage.getItem(storageKey) || "[]"
+      );
+      return Array.isArray(parsed)
+        ? new Set(parsed.map((value) => String(value)))
+        : new Set<string>();
+    } catch {
+      return new Set<string>();
+    }
+  }, [storageKey]);
+
+  const writePersistedIds = useCallback(
+    (ids: Set<string>) => {
+      if (typeof window === "undefined") return;
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(Array.from(ids)));
+      } catch {
+        // Local read state is best-effort when storage is unavailable.
+      }
+    },
+    [storageKey]
+  );
+
+  const [readIds, setReadIds] = useState<Set<string>>(() =>
+    readPersistedIds()
+  );
+
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => {
+      setReadIds(readPersistedIds());
+    }, 0);
+    return () => window.clearTimeout(timeoutId);
+  }, [readPersistedIds]);
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === storageKey) setReadIds(readPersistedIds());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [readPersistedIds, storageKey]);
+
+  const syncDatabaseReadState = useCallback(
+    async (
+      item: UniversalActivityNotification,
+      isRead: boolean
+    ): Promise<void> => {
+      if (item.source !== "notification" || item.dbId == null) return;
+
+      try {
+        const { data: row } = await supabase
+          .from("qa_notifications")
+          .select("read_by_user_ids, read_by_actor_keys")
+          .eq("id", item.dbId)
+          .maybeSingle();
+
+        const existingUserReaders = Array.isArray(row?.read_by_user_ids)
+          ? row.read_by_user_ids.map((value: unknown) => String(value))
+          : [];
+        const existingActorReaders = Array.isArray(row?.read_by_actor_keys)
+          ? row.read_by_actor_keys.map((value: unknown) => String(value))
+          : [];
+        const nextUserReaders =
+          isRead && authUserId
+            ? Array.from(new Set([...existingUserReaders, authUserId]))
+            : existingUserReaders;
+        const nextActorReaders =
+          isRead && actorKey
+            ? Array.from(new Set([...existingActorReaders, actorKey]))
+            : existingActorReaders;
+
+        await supabase
+          .from("qa_notifications")
+          .update({
+            is_read: isRead,
+            read_by_user_ids: nextUserReaders,
+            read_by_actor_keys: nextActorReaders,
+          })
+          .eq("id", item.dbId);
+      } catch {
+        // Local persistence remains the source of truth for this notification bell.
+      }
+    },
+    [actorKey, authUserId, supabase]
+  );
+
+  const setItemReadState = useCallback(
+    async (item: UniversalActivityNotification, isRead: boolean) => {
+      const next = new Set(readPersistedIds());
+      if (isRead) next.add(item.id);
+      else next.delete(item.id);
+
+      writePersistedIds(next);
+      setReadIds(new Set(next));
+      await syncDatabaseReadState(item, isRead);
+    },
+    [readPersistedIds, syncDatabaseReadState, writePersistedIds]
+  );
+
+  const handleMarkAllRead = useCallback(async () => {
+    const next = new Set(readPersistedIds());
+    activities.forEach((item) => next.add(item.id));
+    writePersistedIds(next);
+    setReadIds(new Set(next));
+    await Promise.all(
+      activities.map((item) => syncDatabaseReadState(item, true))
+    );
+  }, [activities, readPersistedIds, syncDatabaseReadState, writePersistedIds]);
 
   const unreadCount = useMemo(
-    () => activities.filter((item) => !readIds[item.id]).length,
+    () => activities.filter((item) => !readIds.has(item.id)).length,
     [activities, readIds]
   );
 
-  const handleToggleRead = (id: string, event: React.MouseEvent) => {
+  const handleToggleRead = (
+    item: UniversalActivityNotification,
+    event: React.MouseEvent
+  ) => {
     event.stopPropagation();
-    setReadIds((previous) => ({ ...previous, [id]: !previous[id] }));
+    void setItemReadState(item, !readIds.has(item.id));
   };
 
   const handleOpenItem = (item: UniversalActivityNotification) => {
-    setReadIds((previous) => ({ ...previous, [item.id]: true }));
+    void setItemReadState(item, true);
     setOpen(false);
     const basePath = item.targetPath || defaultPath;
     const separator = basePath.includes("?") ? "&" : "?";
@@ -84,7 +219,10 @@ export function UniversalNotificationBell({
       >
         <BellIcon className="h-4 w-4" />
         {unreadCount > 0 && (
-          <span className="absolute -top-1.5 -right-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-indigo-600 px-1 text-[10px] font-bold text-white">
+          <span
+            data-testid="notification-unread-dot"
+            className="absolute -top-1.5 -right-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-indigo-600 px-1 text-[10px] font-bold text-white"
+          >
             {unreadCount}
           </span>
         )}
@@ -105,14 +243,25 @@ export function UniversalNotificationBell({
                 All user activities, requests &amp; ticket updates
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              aria-label="Close notifications popover"
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100"
-            >
-              x
-            </button>
+            <div className="flex items-center gap-1.5">
+              {unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleMarkAllRead()}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  Mark all read
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                aria-label="Close notifications popover"
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100"
+              >
+                x
+              </button>
+            </div>
           </div>
 
           <div className="mt-2.5 max-h-72 space-y-2 overflow-y-auto pr-0.5">
@@ -122,7 +271,7 @@ export function UniversalNotificationBell({
               </p>
             ) : (
               activities.map((item) => {
-                const isRead = Boolean(readIds[item.id]);
+                const isRead = readIds.has(item.id);
                 return (
                   <div
                     key={item.id}
@@ -136,28 +285,38 @@ export function UniversalNotificationBell({
                       <button
                         type="button"
                         onClick={() => handleOpenItem(item)}
-                        className="text-left font-bold text-indigo-700 hover:underline"
+                        className="flex-1 text-left"
                       >
-                        {item.title}
+                        <div className="flex items-center gap-1.5">
+                          {!isRead && (
+                            <span
+                              aria-label="Unread notification"
+                              className="inline-block h-2 w-2 shrink-0 rounded-full bg-indigo-600"
+                            />
+                          )}
+                          <span className="font-bold text-indigo-700 hover:underline">
+                            {item.title}
+                          </span>
+                        </div>
+                        <div className="mt-1 text-[10px] font-semibold text-slate-500">
+                          {item.category} · {item.actorName}
+                          {item.actorRole ? ` (${item.actorRole})` : ""} ·{" "}
+                          {item.account}
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-600">
+                          {item.detail}
+                        </p>
                       </button>
                       <button
                         type="button"
                         onClick={(event) =>
-                          handleToggleRead(item.id, event)
+                          handleToggleRead(item, event)
                         }
                         className="shrink-0 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
                       >
                         {isRead ? "Mark Unread" : "Mark Read"}
                       </button>
                     </div>
-                    <div className="mt-1 text-[10px] font-semibold text-slate-500">
-                      {item.category} · {item.actorName}
-                      {item.actorRole ? ` (${item.actorRole})` : ""} ·{" "}
-                      {item.account}
-                    </div>
-                    <p className="mt-1 text-[11px] text-slate-600">
-                      {item.detail}
-                    </p>
                   </div>
                 );
               })
