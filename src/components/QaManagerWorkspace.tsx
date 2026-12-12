@@ -3,6 +3,10 @@
 import React, { useMemo, useState } from "react";
 import { QA_TEAM_LEADER_ROSTERS, QaTeamLeaderGroup } from "@/components/QaRosterDrillDown";
 import { QaManagerSection } from "@/components/PulseSidePanel";
+import {
+  QaAccountsCoverageCard,
+  type QaAssignedMember,
+} from "@/components/QaAccountsCoverageCard";
 
 export const ALL_QA_ACCOUNTS = [
   "AMC",
@@ -33,10 +37,24 @@ export interface QaAuditRecordItem {
   is_manager_review?: boolean;
 }
 
+export interface QaCoachingLogItem {
+  id: string;
+  ticket_id?: string;
+  account?: string;
+  agent_name?: string;
+  trainer_name?: string;
+  qa_name?: string;
+  qa_email?: string;
+  coaching_status?: string;
+  summary?: string;
+  created_at?: string;
+}
+
 interface QaManagerWorkspaceProps {
   activeSection: QaManagerSection;
   displayName: string;
   audits: QaAuditRecordItem[];
+  coachingLogs?: QaCoachingLogItem[];
   onCreateAuditReview: (input: {
     ticketId: string;
     account: string;
@@ -52,10 +70,12 @@ export function QaManagerWorkspace({
   activeSection,
   displayName,
   audits,
+  coachingLogs = [],
   onCreateAuditReview,
 }: QaManagerWorkspaceProps) {
   const [auditSubTab, setAuditSubTab] = useState<"conduct" | "all_logs">("all_logs");
   const [selectedQaProfileName, setSelectedQaProfileName] = useState<string | null>(null);
+  const [selectedQaAccount, setSelectedQaAccount] = useState<string | null>(null);
   const [expandedLeaderEmails, setExpandedLeaderEmails] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
     for (const group of QA_TEAM_LEADER_ROSTERS) {
@@ -95,8 +115,44 @@ export function QaManagerWorkspace({
   const selectedQaAudits = useMemo(() => {
     if (!selectedQaProfileName) return [];
     const target = selectedQaProfileName.trim().toLowerCase();
-    return sortedAudits.filter((item) => item.qa_name.trim().toLowerCase() === target);
-  }, [sortedAudits, selectedQaProfileName]);
+    return sortedAudits.filter((item) => {
+      const nameMatches = item.qa_name.trim().toLowerCase() === target;
+      const accountMatches =
+        !selectedQaAccount ||
+        item.account.toLowerCase().includes(selectedQaAccount.toLowerCase()) ||
+        selectedQaAccount.toLowerCase().includes(item.account.toLowerCase());
+      return nameMatches && accountMatches;
+    });
+  }, [sortedAudits, selectedQaProfileName, selectedQaAccount]);
+
+  const selectedQaLogs = useMemo(() => {
+    if (!selectedQaProfileName) return [];
+    const target = selectedQaProfileName.trim().toLowerCase();
+    return coachingLogs.filter((item) => {
+      const nameMatches =
+        item.qa_name?.trim().toLowerCase() === target ||
+        item.trainer_name?.trim().toLowerCase() === target;
+      const accountMatches =
+        !selectedQaAccount ||
+        item.account?.toLowerCase().includes(selectedQaAccount.toLowerCase()) ||
+        selectedQaAccount.toLowerCase().includes(item.account?.toLowerCase() || "");
+      return nameMatches && accountMatches;
+    });
+  }, [coachingLogs, selectedQaProfileName, selectedQaAccount]);
+
+  const handleSelectQaMember = (
+    member: QaAssignedMember,
+    accountName: string
+  ) => {
+    setAuditSubTab("all_logs");
+    setSelectedQaProfileName(member.name);
+    setSelectedQaAccount(accountName);
+    window.requestAnimationFrame(() => {
+      document
+        .getElementById("qa-manager-audits")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  };
 
   const slaMetrics = useMemo(() => {
     const filtered =
@@ -231,20 +287,20 @@ export function QaManagerWorkspace({
             Use the side panel to switch between Audits, QA Team Leaders &amp; Specialists, and the QA SLA Compliance Report.
           </p>
         </div>
-        <span className="inline-flex items-center rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/60 px-3 py-1 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
-          QA Manager
-        </span>
       </section>
+
+      <QaAccountsCoverageCard onSelectQaMember={handleSelectQaMember} />
 
       {/* SECTION 1: AUDITS (Conduct Audit Review + See All Audits & Logs + QA Profile Drill-Down) */}
       {activeSection === "audits" && (
-        <div className="space-y-6">
+        <div id="qa-manager-audits" className="space-y-6 scroll-mt-6">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => {
                 setAuditSubTab("conduct");
                 setSelectedQaProfileName(null);
+                setSelectedQaAccount(null);
               }}
               className={`rounded-xl px-4 py-2 text-xs font-semibold border transition ${
                 auditSubTab === "conduct" && !selectedQaProfileName
@@ -259,6 +315,7 @@ export function QaManagerWorkspace({
               onClick={() => {
                 setAuditSubTab("all_logs");
                 setSelectedQaProfileName(null);
+                setSelectedQaAccount(null);
               }}
               className={`rounded-xl px-4 py-2 text-xs font-semibold border transition ${
                 auditSubTab === "all_logs" && !selectedQaProfileName
@@ -286,7 +343,10 @@ export function QaManagerWorkspace({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setSelectedQaProfileName(null)}
+                  onClick={() => {
+                    setSelectedQaProfileName(null);
+                    setSelectedQaAccount(null);
+                  }}
                   className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
                 >
                   ← Back to All Audits &amp; Logs
@@ -295,7 +355,9 @@ export function QaManagerWorkspace({
 
               <div className="space-y-3">
                 {selectedQaAudits.length === 0 ? (
-                  <p className="text-sm text-slate-500">No audits found for {selectedQaProfileName}.</p>
+                  <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-5 text-sm font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-300">
+                    No audits available yet for {selectedQaProfileName}.
+                  </p>
                 ) : (
                   selectedQaAudits.map((item) => (
                     <div
@@ -326,6 +388,35 @@ export function QaManagerWorkspace({
                       </div>
                     </div>
                   ))
+                )}
+              </div>
+              <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Logs ({selectedQaLogs.length})
+                </h3>
+                {selectedQaLogs.length === 0 ? (
+                  <p className="mt-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-5 text-xs font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-300">
+                    No logs available yet for {selectedQaProfileName}.
+                  </p>
+                ) : (
+                  <div className="mt-3 space-y-2">
+                    {selectedQaLogs.map((log) => (
+                      <div key={log.id} className="rounded-xl border border-slate-200 p-3.5 text-xs dark:border-slate-800">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono font-semibold text-indigo-700 dark:text-indigo-400">
+                            {log.ticket_id || log.id}
+                          </span>
+                          <span className="text-slate-500 dark:text-slate-400">
+                            {log.account || "Account"} · {log.coaching_status || "Updated"}
+                          </span>
+                        </div>
+                        <div className="mt-1 font-medium text-slate-900 dark:text-white">
+                          Agent: {log.agent_name || "Unassigned"} · Trainer: {log.trainer_name || "Trainer"}
+                        </div>
+                        {log.summary && <p className="mt-1 text-slate-600 dark:text-slate-300">{log.summary}</p>}
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
             </section>
@@ -481,7 +572,11 @@ export function QaManagerWorkspace({
                 ) : (
                   <div className="divide-y divide-slate-100 dark:divide-slate-800">
                     {myManagerAudits.map((item) => (
-                      <div key={item.id} className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div
+                        key={item.id}
+                        id={`ticket-row-${item.ticket_id}`}
+                        className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs scroll-mt-6"
+                      >
                         <div>
                           <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
                             {item.ticket_id}
@@ -524,7 +619,11 @@ export function QaManagerWorkspace({
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {sortedAudits.map((item, idx) => (
-                      <tr key={item.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition">
+                      <tr
+                        key={item.id}
+                        id={`ticket-row-${item.ticket_id}`}
+                        className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition scroll-mt-6"
+                      >
                         <td className="px-3 py-3 font-mono whitespace-nowrap">
                           <span className="text-slate-400 mr-1.5">#{idx + 1}</span>
                           <span className="font-bold text-indigo-600 dark:text-indigo-400">
@@ -569,7 +668,7 @@ export function QaManagerWorkspace({
 
       {/* SECTION 2: QA TEAM LEADERS & SPECIALISTS (All 8 Accounts + Yakap + View/Hide Roster) */}
       {activeSection === "rosters" && (
-        <div className="space-y-6">
+        <div id="qa-manager-roster" className="space-y-6 scroll-mt-6">
           <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
             <div>
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
@@ -666,7 +765,7 @@ export function QaManagerWorkspace({
 
       {/* SECTION 3: QA SLA COMPLIANCE REPORT & EXPORT */}
       {activeSection === "sla_report" && (
-        <div className="space-y-6">
+        <div id="qa-manager-sla" className="space-y-6 scroll-mt-6">
           <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
               <div>
