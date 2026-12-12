@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { QA_TEAM_LEADER_ROSTERS, QaTeamLeaderGroup } from "@/components/QaRosterDrillDown";
 import { QaManagerSection } from "@/components/PulseSidePanel";
 import {
@@ -35,6 +35,9 @@ export interface QaAuditRecordItem {
   qa_notes?: string;
   created_at: string;
   is_manager_review?: boolean;
+  reported_to_senior_manager?: boolean;
+  senior_manager_name?: string;
+  reported_at?: string | null;
 }
 
 export interface QaCoachingLogItem {
@@ -63,6 +66,7 @@ interface QaManagerWorkspaceProps {
     findingCategory: string;
     ticketStatus: string;
     qaNotes: string;
+    reportedToSeniorManager: boolean;
   }) => Promise<void> | void;
 }
 
@@ -90,10 +94,48 @@ export function QaManagerWorkspace({
   const [agentName, setAgentName] = useState("");
   const [priorityLevel, setPriorityLevel] = useState<"Low" | "Medium" | "High">("Medium");
   const [findingCategory, setFindingCategory] = useState("Process Error");
-  const [ticketStatus, setTicketStatus] = useState("Open / Pending Validation");
+  const [ticketStatus, setTicketStatus] = useState<
+    "Open" | "Reported to Senior Training Manager"
+  >("Open");
   const [qaNotes, setQaNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitMessage, setSubmitMessage] = useState<string | null>(null);
+  const [privateManagerLogs, setPrivateManagerLogs] = useState<
+    QaAuditRecordItem[]
+  >([]);
+  const [selectedManagerLogId, setSelectedManagerLogId] = useState<string | null>(
+    null
+  );
+  const [editingLogNotes, setEditingLogNotes] = useState("");
+
+  const privateLogsStorageKey = useMemo(
+    () =>
+      `pulse-qa-manager-private-logs:${displayName.trim().toLowerCase()}`,
+    [displayName]
+  );
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(privateLogsStorageKey);
+      if (!saved) return;
+      const parsed = JSON.parse(saved) as QaAuditRecordItem[];
+      if (Array.isArray(parsed)) setPrivateManagerLogs(parsed);
+    } catch {
+      // Private local logs should remain usable if storage is unavailable.
+    }
+  }, [privateLogsStorageKey]);
+
+  const persistPrivateManagerLogs = (nextLogs: QaAuditRecordItem[]) => {
+    setPrivateManagerLogs(nextLogs);
+    try {
+      window.localStorage.setItem(
+        privateLogsStorageKey,
+        JSON.stringify(nextLogs)
+      );
+    } catch {
+      // Keep the in-memory log even when browser storage is unavailable.
+    }
+  };
 
   // SLA Report filters
   const [priorityFilter, setPriorityFilter] = useState<"ALL" | "Low" | "Medium" | "High">("ALL");
@@ -106,11 +148,19 @@ export function QaManagerWorkspace({
 
   const myManagerAudits = useMemo(() => {
     const target = displayName.trim().toLowerCase();
-    return sortedAudits.filter(
+    const remoteManagerAudits = sortedAudits.filter(
       (item) =>
         item.is_manager_review || item.qa_name.trim().toLowerCase() === target
     );
-  }, [sortedAudits, displayName]);
+    const privateIds = new Set(privateManagerLogs.map((item) => item.id));
+    return [
+      ...privateManagerLogs,
+      ...remoteManagerAudits.filter((item) => !privateIds.has(item.id)),
+    ].sort(
+      (a, b) =>
+        new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+  }, [sortedAudits, displayName, privateManagerLogs]);
 
   const selectedQaAudits = useMemo(() => {
     if (!selectedQaProfileName) return [];
@@ -172,7 +222,7 @@ export function QaManagerWorkspace({
     };
 
     for (const item of filtered) {
-      const st = item.ticket_status || "Open / Pending Validation";
+      const st = item.ticket_status || "Open";
       statusCounts[st] = (statusCounts[st] || 0) + 1;
 
       const cat = item.finding_category || "Process Error";
@@ -210,21 +260,94 @@ export function QaManagerWorkspace({
     setSubmitting(true);
     setSubmitMessage(null);
     try {
+      const generatedTicketId =
+        ticketId.trim() ||
+        `MGR-${new Date().getFullYear()}-${String(privateManagerLogs.length + 1).padStart(4, "0")}`;
+      const reportedToSeniorManager =
+        ticketStatus === "Reported to Senior Training Manager";
+      const createdAt = new Date().toISOString();
+      const privateLog: QaAuditRecordItem = {
+        id: `local-${Date.now()}`,
+        ticket_id: generatedTicketId,
+        account,
+        agent_name: agentName.trim(),
+        qa_name: displayName,
+        qa_role: "QA Manager",
+        priority_level: priorityLevel,
+        finding_category: findingCategory,
+        ticket_status: reportedToSeniorManager
+          ? "Reported to Senior Training Manager"
+          : "Open",
+        qa_notes: qaNotes.trim(),
+        created_at: createdAt,
+        is_manager_review: true,
+        reported_to_senior_manager: reportedToSeniorManager,
+        senior_manager_name: reportedToSeniorManager
+          ? "Jose Lorenzo Eusebio"
+          : undefined,
+        reported_at: reportedToSeniorManager ? createdAt : null,
+      };
       await onCreateAuditReview({
-        ticketId: ticketId.trim(),
+        ticketId: generatedTicketId,
         account,
         agentName: agentName.trim(),
         priorityLevel,
         findingCategory,
-        ticketStatus,
+        ticketStatus: privateLog.ticket_status,
         qaNotes: qaNotes.trim(),
+        reportedToSeniorManager,
       });
+      persistPrivateManagerLogs([privateLog, ...privateManagerLogs]);
+      setSelectedManagerLogId(privateLog.id);
+      setEditingLogNotes(privateLog.qa_notes || "");
       setTicketId("");
       setAgentName("");
       setQaNotes("");
-      setSubmitMessage("Audit review saved and added to your logs.");
+      setTicketStatus("Open");
+      setSubmitMessage(
+        reportedToSeniorManager
+          ? "Audit review saved and reported to Jose Lorenzo Eusebio (Senior Training Manager)."
+          : "Audit review saved privately."
+      );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const updateManagerLog = (
+    itemId: string,
+    changes: Partial<QaAuditRecordItem>
+  ) => {
+    const nextLogs = privateManagerLogs.map((item) =>
+      item.id === itemId ? { ...item, ...changes } : item
+    );
+    persistPrivateManagerLogs(nextLogs);
+  };
+
+  const toggleManagerLogReport = async (item: QaAuditRecordItem) => {
+    const nextReported = !item.reported_to_senior_manager;
+    const reportedAt = nextReported ? new Date().toISOString() : null;
+    updateManagerLog(item.id, {
+      reported_to_senior_manager: nextReported,
+      senior_manager_name: nextReported
+        ? "Jose Lorenzo Eusebio"
+        : undefined,
+      reported_at: reportedAt,
+      ticket_status: nextReported
+        ? "Reported to Senior Training Manager"
+        : "Open",
+    });
+    if (nextReported) {
+      await onCreateAuditReview({
+        ticketId: item.ticket_id,
+        account: item.account,
+        agentName: item.agent_name,
+        priorityLevel: item.priority_level,
+        findingCategory: item.finding_category,
+        ticketStatus: "Reported to Senior Training Manager",
+        qaNotes: item.qa_notes || "",
+        reportedToSeniorManager: true,
+      });
     }
   };
 
@@ -518,12 +641,19 @@ export function QaManagerWorkspace({
                     </label>
                     <select
                       value={ticketStatus}
-                      onChange={(e) => setTicketStatus(e.target.value)}
+                      onChange={(e) =>
+                        setTicketStatus(
+                          e.target.value as
+                            | "Open"
+                            | "Reported to Senior Training Manager"
+                        )
+                      }
                       className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
                     >
-                      <option value="Open / Pending Validation">Open / Pending Validation</option>
-                      <option value="Ticket In Progress">Ticket In Progress</option>
-                      <option value="Closed / Validated">Closed / Validated</option>
+                      <option value="Open">Open</option>
+                      <option value="Reported to Senior Training Manager">
+                        Reported to Senior Training Manager
+                      </option>
                     </select>
                   </div>
 
@@ -570,25 +700,89 @@ export function QaManagerWorkspace({
                 {myManagerAudits.length === 0 ? (
                   <p className="text-xs text-slate-500">No audit reviews logged by {displayName} yet.</p>
                 ) : (
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {myManagerAudits.map((item) => (
-                      <div
-                        key={item.id}
-                        id={`ticket-row-${item.ticket_id}`}
-                        className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs scroll-mt-6"
-                      >
-                        <div>
-                          <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
-                            {item.ticket_id}
-                          </span>{" "}
-                          · <span className="font-semibold">{item.account}</span> · Agent:{" "}
-                          <span className="font-medium">{item.agent_name}</span> · {item.finding_category}
+                  <div className="space-y-2">
+                    {myManagerAudits.map((item) => {
+                      const isPrivateLog = item.id.startsWith("local-");
+                      const isSelected = selectedManagerLogId === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          id={`ticket-row-${item.ticket_id}`}
+                          className={`rounded-xl border p-3 text-xs scroll-mt-6 ${
+                            isSelected
+                              ? "border-indigo-400 bg-indigo-50/40 dark:border-indigo-500 dark:bg-indigo-950/30"
+                              : "border-slate-200 dark:border-slate-800"
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedManagerLogId(isSelected ? null : item.id);
+                                setEditingLogNotes(item.qa_notes || "");
+                              }}
+                              className="text-left font-semibold text-indigo-700 hover:underline dark:text-indigo-400"
+                            >
+                              {item.ticket_id} · {item.account} · Agent: {item.agent_name} · {item.finding_category}
+                            </button>
+                            <div className="flex items-center gap-2">
+                              <span className="rounded-md bg-slate-100 px-2 py-0.5 font-semibold dark:bg-slate-800">
+                                {item.ticket_status}
+                              </span>
+                              {isPrivateLog && (
+                                <button
+                                  type="button"
+                                  onClick={() => void toggleManagerLogReport(item)}
+                                  className="rounded-lg border border-slate-200 px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                                >
+                                  {item.reported_to_senior_manager
+                                    ? "Unmark Senior Manager Report"
+                                    : "Report to Senior Training Manager"}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {isSelected && (
+                            <div className="mt-3 border-t border-slate-100 pt-3 dark:border-slate-800">
+                              <p className="mb-2 text-slate-600 dark:text-slate-300">
+                                <strong>Access Scope:</strong>{" "}
+                                {item.reported_to_senior_manager
+                                  ? "Reported to Jose Lorenzo Eusebio (Senior Training Manager)"
+                                  : `Stored privately for ${displayName}`}
+                              </p>
+                              {isPrivateLog ? (
+                                <>
+                                  <textarea
+                                    rows={3}
+                                    value={editingLogNotes}
+                                    onChange={(event) =>
+                                      setEditingLogNotes(event.target.value)
+                                    }
+                                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      updateManagerLog(item.id, {
+                                        qa_notes: editingLogNotes.trim(),
+                                      });
+                                      setSubmitMessage("Private log updated.");
+                                    }}
+                                    className="mt-2 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
+                                  >
+                                    Save Changes
+                                  </button>
+                                </>
+                              ) : (
+                                <p className="text-slate-600 dark:text-slate-300">
+                                  {item.qa_notes || "No notes recorded."}
+                                </p>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 font-semibold">
-                          {item.ticket_status}
-                        </span>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>
