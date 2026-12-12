@@ -2,6 +2,14 @@
 
 import React, { useMemo, useState } from "react";
 
+export interface QaRosterTicketSummary {
+  ticketId?: string;
+  agentName?: string;
+  loggedByName?: string;
+  ticketStatus?: string;
+  occurrenceNumber?: number;
+}
+
 export interface QaRosterSpecialist {
   name: string;
   account: string;
@@ -96,6 +104,7 @@ export const QA_TEAM_LEADER_ROSTERS: QaTeamLeaderGroup[] = [
 interface QaRosterDrillDownProps {
   viewerRole: string;
   viewerEmail?: string | null;
+  tickets?: QaRosterTicketSummary[];
   selectedSpecialistName?: string | null;
   onSelectSpecialist?: (
     specialistName: string | null,
@@ -107,6 +116,7 @@ interface QaRosterDrillDownProps {
 export function QaRosterDrillDown({
   viewerRole,
   viewerEmail,
+  tickets = [],
   selectedSpecialistName = null,
   onSelectSpecialist,
   onSelectTeamLeader,
@@ -126,6 +136,56 @@ export function QaRosterDrillDown({
   const [selectedLeaderEmail, setSelectedLeaderEmail] = useState<string>(
     visibleGroups[0]?.leaderEmail ?? ""
   );
+  const [hoveredSpecialistName, setHoveredSpecialistName] =
+    useState<string | null>(null);
+
+  const getSpecialistMetrics = (specialistName: string) => {
+    const lower = specialistName.trim().toLowerCase();
+    const matched = tickets.filter((ticket) => {
+      const loggedBy = (ticket.loggedByName || "").trim().toLowerCase();
+      const agent = (ticket.agentName || "").trim().toLowerCase();
+      return loggedBy === lower || agent === lower;
+    });
+
+    let open = 0;
+    let pending = 0;
+    let validated = 0;
+    let closed = 0;
+    let followUp = 0;
+
+    for (const ticket of matched) {
+      const status = (ticket.ticketStatus || "").trim().toLowerCase();
+      if (status === "validated") validated += 1;
+      else if (status === "closed") closed += 1;
+      else if (
+        status.includes("pending") ||
+        status.includes("awaiting") ||
+        status.includes("progress") ||
+        status.includes("acknowledged")
+      ) {
+        pending += 1;
+      } else {
+        open += 1;
+      }
+
+      if (
+        status === "reopened" ||
+        status.includes("follow") ||
+        Number(ticket.occurrenceNumber ?? 1) > 1
+      ) {
+        followUp += 1;
+      }
+    }
+
+    return {
+      total: matched.length,
+      open,
+      pending,
+      validated,
+      closed,
+      followUp,
+    };
+  };
 
   const activeGroup = useMemo(() => {
     if (!isQaManager) return visibleGroups[0] ?? null;
@@ -196,36 +256,113 @@ export function QaRosterDrillDown({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {activeGroup.specialists.map((spec) => {
           const isSelected = selectedSpecialistName === spec.name;
+          const isHovered = hoveredSpecialistName === spec.name;
+          const metrics = getSpecialistMetrics(spec.name);
           return (
-            <button
+            <div
               key={`${activeGroup.leaderEmail}-${spec.name}`}
-              type="button"
-              onClick={() =>
-                onSelectSpecialist?.(isSelected ? null : spec.name, activeGroup)
+              className="relative"
+              onMouseEnter={() => setHoveredSpecialistName(spec.name)}
+              onMouseLeave={() =>
+                setHoveredSpecialistName((previous) =>
+                  previous === spec.name ? null : previous
+                )
               }
-              className={`rounded-xl border p-3.5 text-left transition ${
-                isSelected
-                  ? "border-indigo-600 bg-indigo-50/80 ring-1 ring-indigo-600"
-                  : "border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950/40 hover:border-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-              }`}
+              onFocus={() => setHoveredSpecialistName(spec.name)}
+              onBlur={() =>
+                setHoveredSpecialistName((previous) =>
+                  previous === spec.name ? null : previous
+                )
+              }
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-slate-900 dark:text-white">
-                  {spec.name}
-                </span>
-                <span className="rounded-md bg-white dark:bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                  QA Specialist
-                </span>
-              </div>
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {spec.account}
-                {spec.subScope ? ` · ${spec.subScope}` : ""}
-              </div>
-            </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onSelectSpecialist?.(
+                    isSelected ? null : spec.name,
+                    activeGroup
+                  )
+                }
+                className={`w-full rounded-xl border p-3.5 text-left transition ${
+                  isSelected
+                    ? "border-indigo-600 bg-indigo-50/80 ring-1 ring-indigo-600"
+                    : "border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950/40 hover:border-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-slate-900 dark:text-white">
+                    {spec.name}
+                  </span>
+                  <span className="rounded-md bg-white dark:bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                    QA Specialist
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span>
+                    {spec.account}
+                    {spec.subScope ? ` · ${spec.subScope}` : ""}
+                  </span>
+                  <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                    {metrics.total} {metrics.total === 1 ? "ticket" : "tickets"}
+                  </span>
+                </div>
+              </button>
+
+              {isHovered && (
+                <div
+                  role="tooltip"
+                  className="pointer-events-none absolute top-full left-0 z-30 mt-2 w-72 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2 dark:border-slate-800">
+                    <div>
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">
+                        {spec.name}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        QA Specialist · {spec.account}
+                        {spec.subScope ? ` (${spec.subScope})` : ""}
+                      </div>
+                    </div>
+                    <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                      {metrics.total} Total
+                    </span>
+                  </div>
+
+                  <div className="mt-2.5 grid grid-cols-3 gap-1.5 text-center">
+                    <Metric label="Open" value={metrics.open} className="bg-amber-50/80 text-amber-900" />
+                    <Metric label="Pending" value={metrics.pending} className="bg-indigo-50/80 text-indigo-900" />
+                    <Metric label="Validated" value={metrics.validated} className="bg-sky-50/80 text-sky-900" />
+                    <Metric label="Closed" value={metrics.closed} className="bg-emerald-50/80 text-emerald-900" />
+                    <Metric label="Follow-Up / Reopen" value={metrics.followUp} className="col-span-2 bg-rose-50/80 text-rose-900" />
+                  </div>
+
+                  <div className="mt-2 text-[10px] text-slate-400">
+                    Click card to filter logs · Click again to clear
+                  </div>
+                </div>
+              )}
+            </div>
           );
         })}
       </div>
     </section>
+  );
+}
+
+function Metric({
+  label,
+  value,
+  className,
+}: {
+  label: string;
+  value: number;
+  className: string;
+}) {
+  return (
+    <div className={`rounded-lg px-2 py-1.5 ${className}`}>
+      <div className="text-[10px] font-medium">{label}</div>
+      <div className="text-xs font-bold">{value}</div>
+    </div>
   );
 }
 

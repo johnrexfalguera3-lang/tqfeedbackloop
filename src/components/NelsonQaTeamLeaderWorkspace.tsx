@@ -613,6 +613,7 @@ export function NelsonQaTeamLeaderWorkspace() {
       <QaRosterDrillDown
         viewerRole="qa_team_leader"
         viewerEmail={operatorEmail}
+        tickets={tickets}
         selectedSpecialistName={selectedSpecialist?.name ?? null}
         onSelectSpecialist={(specialistName) =>
           setSelectedSpecialist(
