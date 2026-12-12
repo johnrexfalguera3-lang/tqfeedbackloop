@@ -110,10 +110,12 @@ export function PulseSidePanel({
   const handleOpenNotifications = () => {
     if (onOpenNotifications) {
       onOpenNotifications();
-      return;
     }
-    setNotifModalOpen(true);
-    void fetchNotifications();
+    window.dispatchEvent(new Event("pulse:open-notifications"));
+    if (!onOpenNotifications) {
+      setNotifModalOpen(true);
+      void fetchNotifications();
+    }
   };
 
   const handleOpenProfiles = () => {
