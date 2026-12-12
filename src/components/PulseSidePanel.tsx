@@ -34,6 +34,8 @@ export interface PulseSidePanelProps {
   // Compatibility aliases from earlier dashboard versions.
   activeSection?: "audits" | "roster" | "sla";
   onSelectSection?: (section: "audits" | "roster" | "sla") => void;
+  isQaTeamLeader?: boolean;
+  onOpenQaIntake?: () => void;
 }
 
 export function PulseSidePanel({
@@ -48,6 +50,8 @@ export function PulseSidePanel({
   children,
   activeSection,
   onSelectSection,
+  isQaTeamLeader = false,
+  onOpenQaIntake,
 }: PulseSidePanelProps) {
   const router = useRouter();
   const pathname = usePathname();
@@ -312,6 +316,22 @@ export function PulseSidePanel({
             >
               <span>Agent Profiles</span>
             </button>
+
+            {isQaTeamLeader && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenQaIntake) {
+                    onOpenQaIntake();
+                  } else {
+                    window.dispatchEvent(new Event("pulse:open-qa-intake"));
+                  }
+                }}
+                className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+              >
+                <span>QA Audit Intake</span>
+              </button>
+            )}
           </div>
 
           {isQaManager && (

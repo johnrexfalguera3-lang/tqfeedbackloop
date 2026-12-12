@@ -110,6 +110,10 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
       <PulseSidePanel
         activeRoleLabel={formatLayoutRoleLabel(rawRole)}
         unreadCount={unreadCount}
+        isQaTeamLeader={normalizedRole === "qa_team_leader"}
+        onOpenQaIntake={() =>
+          window.dispatchEvent(new Event("pulse:open-qa-intake"))
+        }
         onOpenNotifications={() => setNotificationsOpen(true)}
         onOpenAgentProfiles={() =>
           window.dispatchEvent(new CustomEvent("pulse:open-agent-profiles"))

@@ -49,6 +49,7 @@ import {
   computeCoordinatingCounts,
   matchesQaSpecialist,
 } from "@/lib/philcareWorkflow";
+import { NelsonQaTeamLeaderWorkspace } from "@/components/NelsonQaTeamLeaderWorkspace";
 
 const CODE_TO_ACCOUNT: Record<string, AccountName> = {
   SPAVI: "SPAVI",
@@ -936,6 +937,16 @@ function DashboardIntakePageContent() {
       window.removeEventListener("pulse:open-notifications", onOpenNotifications);
     };
   }, [tickets]);
+
+  if (rawUserRole === "qa_team_leader") {
+    return (
+      <div className="min-h-screen bg-slate-50 px-6 py-8 text-slate-900 dark:bg-slate-950">
+        <main className="mx-auto max-w-5xl">
+          <NelsonQaTeamLeaderWorkspace />
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
