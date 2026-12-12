@@ -183,6 +183,7 @@ interface QaSavedTicketRow {
   callReference: string;
   qaNotes: string;
   loggedByName: string;
+  loggedByRole?: string;
   createdAt: string;
   occurrenceNumber: number;
   correctiveActionFlag: string;
@@ -229,6 +230,29 @@ const PRIORITY_GUIDE: Record<
 function getTatSummary(priority: string): { ack: string; intervention: string } {
   const g = PRIORITY_GUIDE[priority] ?? PRIORITY_GUIDE.Medium;
   return { ack: g.ackTat, intervention: g.interventionTat };
+}
+
+function resolveAccountTrainer(
+  accountName: string,
+  rawTrainer?: unknown
+): { name: string; email: string } {
+  const accLower = String(accountName || "Philcare").trim().toLowerCase();
+  const defaultTrainerName =
+    accLower === "philcare"
+      ? "PhilCare Trainer"
+      : `${String(accountName || "Account").trim()} Trainer`;
+  const defaultTrainerEmail =
+    accLower === "philcare" ? "trainer_philcare@gicf.ph" : "";
+
+  if (typeof rawTrainer === "string" && rawTrainer.trim()) {
+    const trimmed = rawTrainer.trim();
+    if (trimmed.includes("@")) {
+      return { name: defaultTrainerName, email: trimmed };
+    }
+    return { name: trimmed, email: defaultTrainerEmail };
+  }
+
+  return { name: defaultTrainerName, email: defaultTrainerEmail };
 }
 
 function inferReasonCodeFromTicket(params: {
@@ -302,9 +326,34 @@ export function NelsonQaTeamLeaderWorkspace() {
     authEmail ||
     "Nelson.Juanerio@gicf.ph"
   ).trim();
+  const operatorRole =
+    String(
+      (activeOperator as { role?: string; job_role?: string } | null)?.role ||
+        (activeOperator as { role?: string; job_role?: string } | null)
+          ?.job_role ||
+        "QA Team Leader"
+    ).trim() || "QA Team Leader";
+
+  const activeAccount = useMemo(() => {
+    const raw =
+      (activeOperator as { account?: string; account_name?: string } | null)
+        ?.account ||
+      (activeOperator as { account?: string; account_name?: string } | null)
+        ?.account_name ||
+      "Philcare";
+    return String(raw).trim() || "Philcare";
+  }, [activeOperator]);
+
+  const activeAccountNormalized = useMemo(
+    () => activeAccount.toLowerCase(),
+    [activeAccount]
+  );
 
   const [scopeMode, setScopeMode] = useState<"mine" | "all">("all");
   const [selectedSpecialist, setSelectedSpecialist] = useState<string | null>(
+    null
+  );
+  const [highlightedTicketId, setHighlightedTicketId] = useState<string | null>(
     null
   );
 
@@ -349,6 +398,9 @@ export function NelsonQaTeamLeaderWorkspace() {
   const [threadHistoryByTicket, setThreadHistoryByTicket] = useState<
     Record<string, TicketThreadHistoryItem[]>
   >({});
+  const [accountDbNotifications, setAccountDbNotifications] = useState<
+    UniversalActivityNotification[]
+  >([]);
   const [trainerStatusMap, setTrainerStatusMap] = useState<
     Record<string, "VACATION_LEAVE" | "UNAVAILABLE">
   >({});
@@ -366,7 +418,11 @@ export function NelsonQaTeamLeaderWorkspace() {
   const [callReference, setCallReference] = useState<string>("");
   const [qaNotes, setQaNotes] = useState<string>("");
 
-  const sendNotificationToTrainer = useCallback(
+  useEffect(() => {
+    setAccount(activeAccount);
+  }, [activeAccount]);
+
+  const sendAccountNotification = useCallback(
     async (params: {
       ticket: QaSavedTicketRow;
       eventType: string;
@@ -374,27 +430,44 @@ export function NelsonQaTeamLeaderWorkspace() {
       detail: string;
       actionStatus: string;
       targetPath: string;
+      targetRole?: string;
     }) => {
-      const { ticket, eventType, title, detail, actionStatus, targetPath } =
-        params;
+      const {
+        ticket,
+        eventType,
+        title,
+        detail,
+        actionStatus,
+        targetPath,
+        targetRole = "account_team",
+      } = params;
       const nowIso = new Date().toISOString();
+      const ticketAccount = String(ticket.account || activeAccount).trim();
+      const trainerInfo = resolveAccountTrainer(
+        ticketAccount,
+        ticket.assignedTrainer
+      );
+
+      const cleanTitle = String(title ?? "");
+      const cleanDetail = String(detail ?? "");
+      const cleanStatus = String(actionStatus ?? "");
+      const cleanPath = String(targetPath ?? "/dashboard/intake");
 
       try {
         await supabase.from("qa_notifications").insert({
-          ticket_id: ticket.ticketId,
-          account: ticket.account,
-          target_role: "trainer",
-          recipient_name:
-            ticket.assignedTrainer ||
-            ticket.agentAcknowledgedBy ||
-            "PhilCare Trainer",
-          actor_name: operatorName,
-          actor_role: "QA Team Leader",
-          event_type: eventType,
-          title,
-          message: `${detail} [Action: ${actionStatus}]`,
-          status_label: actionStatus,
-          target_path: targetPath,
+          ticket_id: String(ticket.ticketId),
+          account: ticketAccount,
+          target_account: ticketAccount,
+          target_role: String(targetRole),
+          recipient_name: trainerInfo.name,
+          recipient_email: trainerInfo.email || null,
+          actor_name: String(operatorName),
+          actor_role: String(operatorRole),
+          event_type: String(eventType),
+          title: cleanTitle,
+          message: cleanDetail ? `${cleanDetail} [${cleanStatus}]` : cleanStatus,
+          status_label: cleanStatus,
+          target_path: cleanPath,
           is_read: false,
           created_at: nowIso,
         });
@@ -407,28 +480,27 @@ export function NelsonQaTeamLeaderWorkspace() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            eventType,
-            ticketId: ticket.ticketId,
-            account: ticket.account,
-            agentName: ticket.agentName,
-            actorName: operatorName,
-            actorRole: "QA Team Leader",
-            recipientRole: "trainer",
-            recipientName:
-              ticket.assignedTrainer ||
-              ticket.agentAcknowledgedBy ||
-              "PhilCare Trainer",
-            statusLabel: actionStatus,
-            summary: title,
-            details: detail,
-            actionUrl: targetPath,
+            eventType: String(eventType),
+            ticketId: String(ticket.ticketId),
+            account: ticketAccount,
+            targetAccount: ticketAccount,
+            agentName: String(ticket.agentName || ""),
+            actorName: String(operatorName),
+            actorRole: String(operatorRole),
+            recipientRole: String(targetRole),
+            recipientName: trainerInfo.name,
+            recipientEmail: trainerInfo.email || undefined,
+            statusLabel: cleanStatus,
+            summary: cleanTitle,
+            details: cleanDetail,
+            actionUrl: cleanPath,
           }),
         });
       } catch {
         // Non-blocking notification hook
       }
     },
-    [supabase, operatorName]
+    [supabase, operatorName, operatorRole, activeAccount]
   );
 
   const loadData = useCallback(async () => {
@@ -503,24 +575,24 @@ export function NelsonQaTeamLeaderWorkspace() {
           .filter(
             (r) =>
               !r.account ||
-              String(r.account).trim().toLowerCase() === "philcare"
+              String(r.account).trim().toLowerCase() === activeAccountNormalized
           )
           .map((r, idx) => {
             const occ = Number(r.occurrence_number ?? r.reopened_count ?? 1);
             const tStatus = String(r.ticket_status ?? "Open");
             const tAgentName = String(r.agent_name ?? "Agent");
+            const tAccount = String(r.account ?? activeAccount);
             const tCreatedAt = String(r.created_at ?? new Date().toISOString());
             const ackAt = r.agent_acknowledged_at ?? null;
-            const assignedTrainer =
-              r.assigned_trainer ||
-              r.trainer_name ||
-              r.agent_acknowledged_by ||
-              null;
+            const resolvedTrainer = resolveAccountTrainer(
+              tAccount,
+              r.assigned_trainer || r.trainer_name || r.trainer_email
+            );
 
             return {
               id: String(r.id ?? idx),
               ticketId: String(r.ticket_id ?? `PHC-2026-000${idx + 1}`),
-              account: String(r.account ?? "Philcare"),
+              account: tAccount,
               agentName: tAgentName,
               agentId: String(r.agent_id ?? "—"),
               agentTenure: String(r.agent_tenure ?? "Regular"),
@@ -531,12 +603,13 @@ export function NelsonQaTeamLeaderWorkspace() {
               callReference: String(r.call_reference ?? "N/A"),
               qaNotes: String(r.qa_notes ?? ""),
               loggedByName: String(r.logged_by_name ?? operatorName),
+              loggedByRole: String(r.logged_by_role ?? "QA"),
               createdAt: tCreatedAt,
               occurrenceNumber: occ,
               correctiveActionFlag: String(
                 r.corrective_action_flag ?? suggestProgressiveAction(occ)
               ),
-              assignedTrainer,
+              assignedTrainer: resolvedTrainer.name,
               trainerCoachingLogged:
                 Boolean(r.coaching_logged_at) ||
                 Boolean(r.trainer_coaching_log_id) ||
@@ -552,9 +625,9 @@ export function NelsonQaTeamLeaderWorkspace() {
                 agentAcknowledgedAt: ackAt,
                 trainerStatusMap: nextTrainerMap,
                 trainerCandidates: [
-                  assignedTrainer,
+                  resolvedTrainer.name,
+                  resolvedTrainer.email,
                   r.trainer_email,
-                  r.agent_acknowledged_by,
                 ],
               }),
             };
@@ -567,7 +640,65 @@ export function NelsonQaTeamLeaderWorkspace() {
         .from("qa_intervention_logs")
         .select("*");
       if (Array.isArray(intRows)) {
-        setInterventionLogs(intRows as InterventionLogEntry[]);
+        const filteredLogs = (intRows as InterventionLogEntry[]).filter(
+          (l) =>
+            !l.account ||
+            String(l.account).trim().toLowerCase() === activeAccountNormalized
+        );
+        setInterventionLogs(filteredLogs);
+      }
+
+      try {
+        const { data: notifRows } = await supabase
+          .from("qa_notifications")
+          .select("*")
+          .order("created_at", { ascending: false });
+        if (Array.isArray(notifRows)) {
+          const mappedNotifs: UniversalActivityNotification[] = notifRows
+            .filter((n) => {
+              const nAcc = String(n.target_account || n.account || "")
+                .trim()
+                .toLowerCase();
+              return !nAcc || nAcc === activeAccountNormalized;
+            })
+            .map((n, idx): UniversalActivityNotification => {
+              const ev = String(n.event_type || "").toLowerCase();
+              const category: UniversalActivityNotification["category"] =
+                ev.includes("reopen")
+                  ? "Reopen"
+                  : ev.includes("coaching") || ev.includes("ack")
+                  ? "Coaching Update"
+                  : ev.includes("intervention")
+                  ? "Intervention"
+                  : "Audit Created";
+
+              return {
+                id: `db-notif-${String(n.id ?? idx)}`,
+                dbId: n.id,
+                ticketId: String(n.ticket_id ?? ""),
+                account: String(n.account || n.target_account || activeAccount),
+                actorName: String(n.actor_name || operatorName),
+                actorRole: String(n.actor_role || "Account Member"),
+                category,
+                title: String(
+                  n.title || `${String(n.ticket_id ?? "")} · Activity Update`
+                ),
+                detail: String(n.message || ""),
+                createdAt: String(n.created_at || new Date().toISOString()),
+                targetPath: String(
+                  n.target_path ||
+                    `/dashboard/intake?ticket=${encodeURIComponent(
+                      String(n.ticket_id ?? "")
+                    )}`
+                ),
+                source: "notification",
+              };
+            })
+            .filter((item) => Boolean(item.ticketId));
+          setAccountDbNotifications(mappedNotifs);
+        }
+      } catch {
+        // Optional table fallback
       }
 
       try {
@@ -599,11 +730,67 @@ export function NelsonQaTeamLeaderWorkspace() {
     } catch {
       // Keep current state if offline or table empty
     }
-  }, [supabase, operatorName]);
+  }, [supabase, operatorName, activeAccount, activeAccountNormalized]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  const openWorkflowForTicket = useCallback(
+    (matched: QaSavedTicketRow, focusRaw: string) => {
+      const focus = focusRaw.toLowerCase();
+      setHighlightedTicketId(matched.ticketId);
+      const rowEl = document.getElementById(`qa-row-${matched.ticketId}`);
+      rowEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+
+      if (focus === "validate_coaching") {
+        setValidateTarget(matched);
+        setPostValidationAction(
+          matched.priorityLevel === "High"
+            ? "REQUIRE_INTERVENTION"
+            : "CLOSE_TICKET"
+        );
+        setValidationComments("");
+      } else if (focus === "reopen") {
+        const nextOcc = Math.max(2, (matched.occurrenceNumber ?? 1) + 1);
+        setReopenTarget(matched);
+        setReopenNotes("");
+        setReopenActionFlag(suggestProgressiveAction(nextOcc));
+      } else if (focus === "intervention") {
+        setInterventionTarget(matched);
+        setRootCause("Knowledge Gap");
+        setWorkflowDecision(
+          matched.priorityLevel === "Low"
+            ? "4B_ENDORSE_OPERATIONS"
+            : "4A_TRAINING_REQUIRED"
+        );
+        setInterventionNotes("");
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || tickets.length === 0) return;
+
+    const applyUrlFocus = () => {
+      const params = new URLSearchParams(window.location.search);
+      const targetTid = params.get("ticket");
+      const focus = params.get("focus") || "";
+      if (!targetTid) return;
+
+      const matched = tickets.find(
+        (t) => t.ticketId.toLowerCase() === targetTid.toLowerCase()
+      );
+      if (!matched) return;
+
+      openWorkflowForTicket(matched, focus);
+    };
+
+    applyUrlFocus();
+    window.addEventListener("popstate", applyUrlFocus);
+    return () => window.removeEventListener("popstate", applyUrlFocus);
+  }, [tickets, openWorkflowForTicket]);
 
   useEffect(() => {
     const onOpenIntake = () => setIntakeModalOpen(true);
@@ -623,7 +810,13 @@ export function NelsonQaTeamLeaderWorkspace() {
   }, [tickets]);
 
   const universalActivities = useMemo<UniversalActivityNotification[]>(() => {
-    const ticketActivities: UniversalActivityNotification[] = tickets.map(
+    const accountTickets = tickets.filter(
+      (t) =>
+        (t.account || activeAccount).trim().toLowerCase() ===
+        activeAccountNormalized
+    );
+
+    const ticketActivities: UniversalActivityNotification[] = accountTickets.map(
       (t) => {
         const isReopen =
           t.ticketStatus === "Reopened" || t.occurrenceNumber > 1;
@@ -659,7 +852,7 @@ export function NelsonQaTeamLeaderWorkspace() {
           ticketId: t.ticketId,
           account: t.account,
           actorName: t.loggedByName || operatorName,
-          actorRole: "QA",
+          actorRole: t.loggedByRole || "QA",
           category,
           title: `${t.ticketId} · ${t.account} (${t.agentName})`,
           detail: `${stageLabel} — ${t.issueCategory} (${t.priorityLevel}) · Status: ${t.ticketStatus} · Occurrence #${t.occurrenceNumber}`,
@@ -672,7 +865,13 @@ export function NelsonQaTeamLeaderWorkspace() {
       }
     );
 
-    const logActivities: UniversalActivityNotification[] = interventionLogs.map(
+    const accountLogs = interventionLogs.filter(
+      (log) =>
+        !log.account ||
+        String(log.account).trim().toLowerCase() === activeAccountNormalized
+    );
+
+    const logActivities: UniversalActivityNotification[] = accountLogs.map(
       (log, i) => {
         const isCompletedOrValidated =
           log.entry_type === "INTERVENTION_COMPLETED" ||
@@ -684,7 +883,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         return {
           id: `int-log-${log.ticket_id}-${log.entry_type ?? "entry"}-${i}`,
           ticketId: log.ticket_id,
-          account: log.account || "Philcare",
+          account: log.account || activeAccount,
           actorName: log.actor_name || operatorName,
           actorRole: log.actor_role || "QA",
           category: isCompletedOrValidated
@@ -696,7 +895,7 @@ export function NelsonQaTeamLeaderWorkspace() {
               : "Training Intervention"
           }`,
           detail:
-            log.notes ||
+            String(log.notes ?? "") ||
             `Activity logged on ${log.ticket_id} by ${
               log.actor_name || operatorName
             }`,
@@ -708,11 +907,53 @@ export function NelsonQaTeamLeaderWorkspace() {
       }
     );
 
-    return [...logActivities, ...ticketActivities].sort(
+    return [
+      ...accountDbNotifications,
+      ...logActivities,
+      ...ticketActivities,
+    ].sort(
       (a, b) =>
         new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-  }, [tickets, interventionLogs, operatorName, coachingLoggedTicketIds]);
+  }, [
+    tickets,
+    interventionLogs,
+    accountDbNotifications,
+    operatorName,
+    coachingLoggedTicketIds,
+    activeAccount,
+    activeAccountNormalized,
+  ]);
+
+  const handleNotificationSelect = useCallback(
+    (item: UniversalActivityNotification) => {
+      setHighlightedTicketId(item.ticketId);
+      const matched = tickets.find(
+        (t) => t.ticketId.toLowerCase() === item.ticketId.toLowerCase()
+      );
+      const targetUrl =
+        item.targetPath ||
+        `/dashboard/intake?ticket=${encodeURIComponent(item.ticketId)}`;
+
+      if (typeof window !== "undefined") {
+        const parsed = new URL(targetUrl, window.location.origin);
+        const focus = parsed.searchParams.get("focus") || "";
+
+        if (matched && parsed.pathname === window.location.pathname) {
+          window.history.replaceState(
+            null,
+            "",
+            `${parsed.pathname}?${parsed.searchParams.toString()}`
+          );
+          openWorkflowForTicket(matched, focus);
+          return;
+        }
+      }
+
+      router.push(targetUrl);
+    },
+    [tickets, router, openWorkflowForTicket]
+  );
 
   const visibleTickets = useMemo(() => {
     let list = tickets;
@@ -821,12 +1062,13 @@ export function NelsonQaTeamLeaderWorkspace() {
     setValidateSubmitting(true);
 
     const nowIso = new Date().toISOString();
-    const trainerLabel =
-      validateTarget.assignedTrainer ||
-      validateTarget.agentAcknowledgedBy ||
-      "Assigned Trainer";
+    const trainerInfo = resolveAccountTrainer(
+      validateTarget.account,
+      validateTarget.assignedTrainer
+    );
+    const trainerLabel = trainerInfo.name;
     const cleanedComment =
-      validationComments.trim() ||
+      String(validationComments ?? "").trim() ||
       `Coaching log validated by ${operatorName} following acknowledgement by ${trainerLabel}.`;
 
     const nextTicketStatus =
@@ -865,7 +1107,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         entry_type: `Coaching Validated (${actionSummaryLabel})`,
         occurrence_number: validateTarget.occurrenceNumber,
         actor_name: operatorName,
-        actor_role: "QA Team Leader",
+        actor_role: operatorRole,
         summary: `${cleanedComment} [Trainer: ${trainerLabel}]`,
         created_at: nowIso,
       });
@@ -879,6 +1121,7 @@ export function NelsonQaTeamLeaderWorkspace() {
           ? {
               ...t,
               ticketStatus: nextTicketStatus,
+              assignedTrainer: trainerLabel,
               coachingValidatedAt: nowIso,
               coachingValidationStatus: actionSummaryLabel,
               reasonCode:
@@ -900,7 +1143,7 @@ export function NelsonQaTeamLeaderWorkspace() {
           entryType: `Coaching Validated (${actionSummaryLabel})`,
           occurrenceNumber: validateTarget.occurrenceNumber,
           actorName: operatorName,
-          actorRole: "QA Team Leader",
+          actorRole: operatorRole,
           notes: `${cleanedComment} — Notified ${trainerLabel}`,
           createdAt: nowIso,
         },
@@ -915,8 +1158,8 @@ export function NelsonQaTeamLeaderWorkspace() {
         : "validation_update"
     }`;
 
-    await sendNotificationToTrainer({
-      ticket: validateTarget,
+    await sendAccountNotification({
+      ticket: { ...validateTarget, assignedTrainer: trainerLabel },
       eventType:
         postValidationAction === "CLOSE_TICKET"
           ? "coaching_validated_closed"
@@ -927,6 +1170,7 @@ export function NelsonQaTeamLeaderWorkspace() {
       detail: `${cleanedComment} (Trainer: ${trainerLabel})`,
       actionStatus: actionSummaryLabel,
       targetPath,
+      targetRole: "trainer",
     });
 
     setFeedback(
@@ -950,7 +1194,7 @@ export function NelsonQaTeamLeaderWorkspace() {
 
     const nextOccurrence = Math.max(2, (reopenTarget.occurrenceNumber ?? 1) + 1);
     const cleanedReason =
-      reopenNotes.trim() ||
+      String(reopenNotes ?? "").trim() ||
       `Follow-up audit #${nextOccurrence} for repeat ${reopenTarget.issueCategory} infraction.`;
     const nowIso = new Date().toISOString();
 
@@ -979,7 +1223,7 @@ export function NelsonQaTeamLeaderWorkspace() {
           entry_type: `Follow-Up Audit (#${nextOccurrence})`,
           occurrence_number: nextOccurrence,
           actor_name: operatorName,
-          actor_role: "QA Team Leader",
+          actor_role: operatorRole,
           summary: `${cleanedReason} [Action: ${reopenActionFlag}]`,
           corrective_action_flag: reopenActionFlag,
           created_at: nowIso,
@@ -1015,12 +1259,29 @@ export function NelsonQaTeamLeaderWorkspace() {
           entryType: `Follow-Up Audit (#${nextOccurrence})`,
           occurrenceNumber: nextOccurrence,
           actorName: operatorName,
-          actorRole: "QA Team Leader",
+          actorRole: operatorRole,
           notes: `${cleanedReason} (${reopenActionFlag})`,
           createdAt: nowIso,
         },
       ],
     }));
+
+    await sendAccountNotification({
+      ticket: {
+        ...reopenTarget,
+        ticketStatus: "Reopened",
+        occurrenceNumber: nextOccurrence,
+        correctiveActionFlag: reopenActionFlag,
+      },
+      eventType: "ticket_reopened",
+      title: `${reopenTarget.ticketId} · Reopened (Occurrence #${nextOccurrence})`,
+      detail: `${cleanedReason} · Action: ${reopenActionFlag}`,
+      actionStatus: reopenActionFlag,
+      targetPath: `/dashboard/intake?ticket=${encodeURIComponent(
+        reopenTarget.ticketId
+      )}&focus=reopen`,
+      targetRole: "account_team",
+    });
 
     setFeedback(
       `Reopened ${reopenTarget.ticketId} as Occurrence #${nextOccurrence} (${reopenActionFlag}) for follow-up audit.`
@@ -1049,7 +1310,7 @@ export function NelsonQaTeamLeaderWorkspace() {
     const guide =
       PRIORITY_GUIDE[interventionTarget.priorityLevel] ?? PRIORITY_GUIDE.Medium;
     const summaryText =
-      interventionNotes.trim() ||
+      String(interventionNotes ?? "").trim() ||
       (isTrainingRequired
         ? `Step 4A (Training Required): ${rootCause} on ${interventionTarget.issueCategory} (${interventionTarget.priorityLevel} Priority — Ack TAT: ${guide.ackTat}, Intervention TAT: ${guide.interventionTat}).`
         : `Step 4B (Endorse to Operations): ${rootCause} on ${interventionTarget.issueCategory} — routed for coaching & operational monitoring.`);
@@ -1067,7 +1328,7 @@ export function NelsonQaTeamLeaderWorkspace() {
       sequence_number: interventionLogs.length + 1,
       assigned_role: isTrainingRequired ? "trainer" : null,
       actor_name: operatorName,
-      actor_role: "QA Team Leader",
+      actor_role: operatorRole,
       notes: summaryText,
       created_at: nowIso,
     } as InterventionLogEntry;
@@ -1078,7 +1339,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         account: interventionTarget.account,
         entry_type: entryType,
         actor_name: operatorName,
-        actor_role: "QA Team Leader",
+        actor_role: operatorRole,
         notes: summaryText,
         created_at: nowIso,
       });
@@ -1111,6 +1372,26 @@ export function NelsonQaTeamLeaderWorkspace() {
       );
     }
 
+    await sendAccountNotification({
+      ticket: interventionTarget,
+      eventType: isTrainingRequired
+        ? "intervention_assigned"
+        : "endorsed_operations",
+      title: `${interventionTarget.ticketId} · ${
+        isTrainingRequired
+          ? "Training Intervention Required (Step 4A)"
+          : "Endorsed to Operations (Step 4B)"
+      }`,
+      detail: summaryText,
+      actionStatus: isTrainingRequired
+        ? "Intervention Needed"
+        : "Endorsed to Operations",
+      targetPath: `/dashboard/intake?ticket=${encodeURIComponent(
+        interventionTarget.ticketId
+      )}&focus=intervention`,
+      targetRole: isTrainingRequired ? "trainer" : "account_team",
+    });
+
     setFeedback(
       isTrainingRequired
         ? `Logged Training Intervention (Step 4A) for ${interventionTarget.ticketId} (${interventionTarget.priorityLevel} Priority · TAT: ${guide.interventionTat}).`
@@ -1129,6 +1410,7 @@ export function NelsonQaTeamLeaderWorkspace() {
     const nowIso = new Date().toISOString();
     const seq = String(tickets.length + 1).padStart(4, "0");
     const newId = `PHC-${new Date().getFullYear()}-${seq}`;
+    const resolvedTrainer = resolveAccountTrainer(account);
 
     const row: QaSavedTicketRow = {
       id: `${Date.now()}`,
@@ -1144,15 +1426,17 @@ export function NelsonQaTeamLeaderWorkspace() {
       callReference: callReference.trim() || "N/A",
       qaNotes: qaNotes.trim(),
       loggedByName: operatorName,
+      loggedByRole: operatorRole,
       createdAt: nowIso,
       occurrenceNumber: 1,
       correctiveActionFlag: "Coaching",
+      assignedTrainer: resolvedTrainer.name,
       reasonCode: inferReasonCodeFromTicket({
         ticketStatus,
         createdAt: nowIso,
         agentAcknowledgedAt: null,
         trainerStatusMap,
-        trainerCandidates: [],
+        trainerCandidates: [resolvedTrainer.name, resolvedTrainer.email],
       }),
     };
 
@@ -1170,11 +1454,24 @@ export function NelsonQaTeamLeaderWorkspace() {
         call_reference: row.callReference,
         qa_notes: row.qaNotes,
         logged_by_name: operatorName,
+        logged_by_role: operatorRole,
         created_at: nowIso,
       });
     } catch {
       // Keep local state if insert fails
     }
+
+    await sendAccountNotification({
+      ticket: row,
+      eventType: "ticket_created",
+      title: `${row.ticketId} · New Audit Ticket (${row.agentName})`,
+      detail: `${row.issueCategory} (${row.priorityLevel}) · Status: ${row.ticketStatus}`,
+      actionStatus: row.ticketStatus,
+      targetPath: `/dashboard/intake?ticket=${encodeURIComponent(
+        row.ticketId
+      )}&focus=acknowledge`,
+      targetRole: "account_team",
+    });
 
     setTickets((prev) => [row, ...prev]);
     setAgentName("");
@@ -1203,7 +1500,7 @@ export function NelsonQaTeamLeaderWorkspace() {
               Welcome, {operatorName}
             </h1>
             <p className="mt-1 text-sm text-slate-500">
-              PhilCare QA audit intake and specialist oversight ({operatorEmail})
+              {activeAccount} QA audit intake and specialist oversight ({operatorEmail})
             </p>
           </div>
 
@@ -1212,6 +1509,7 @@ export function NelsonQaTeamLeaderWorkspace() {
               type="button"
               onClick={() => {
                 setSelectedSpecialist(null);
+                setHighlightedTicketId(null);
                 setScopeMode("all");
                 void loadData();
               }}
@@ -1223,6 +1521,7 @@ export function NelsonQaTeamLeaderWorkspace() {
             <UniversalNotificationBell
               activities={universalActivities}
               defaultPath="/dashboard/intake"
+              onSelectActivity={handleNotificationSelect}
             />
           </div>
         </div>
@@ -1325,7 +1624,7 @@ export function NelsonQaTeamLeaderWorkspace() {
               Saved Tickets ({visibleTickets.length})
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Most recent QA audit submissions for PhilCare
+              Most recent QA audit submissions for {activeAccount}
             </p>
           </div>
 
@@ -1408,8 +1707,8 @@ export function NelsonQaTeamLeaderWorkspace() {
               {visibleTickets.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-6 text-center text-slate-500">
-                    No PhilCare tickets found. Open QA Audit Intake from the side
-                    panel to create one.
+                    No {activeAccount} tickets found. Open QA Audit Intake from the
+                    side panel to create one.
                   </td>
                 </tr>
               ) : (
@@ -1417,9 +1716,16 @@ export function NelsonQaTeamLeaderWorkspace() {
                   const tat = getTatSummary(t.priorityLevel);
                   const reasonMeta = REASON_ICON_META[t.reasonCode];
                   const isReadyToValidate = canValidateCoachingLog(t);
+                  const isHighlighted = highlightedTicketId === t.ticketId;
 
                   return (
-                    <tr key={t.id || t.ticketId} className="align-top">
+                    <tr
+                      id={`qa-row-${t.ticketId}`}
+                      key={t.id || t.ticketId}
+                      className={`align-top transition ${
+                        isHighlighted ? "bg-indigo-50/70" : ""
+                      }`}
+                    >
                       <td className="py-3 pr-3">
                         <button
                           type="button"
@@ -1560,9 +1866,12 @@ export function NelsonQaTeamLeaderWorkspace() {
                   Agent: <strong>{validateTarget.agentName}</strong> · Assigned
                   Trainer:{" "}
                   <strong>
-                    {validateTarget.assignedTrainer ||
-                      validateTarget.agentAcknowledgedBy ||
-                      "PhilCare Trainer"}
+                    {
+                      resolveAccountTrainer(
+                        validateTarget.account,
+                        validateTarget.assignedTrainer
+                      ).name
+                    }
                   </strong>
                 </p>
               </div>

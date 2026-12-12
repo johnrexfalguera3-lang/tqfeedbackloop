@@ -29,6 +29,7 @@ export interface UniversalActivityNotification {
 interface UniversalNotificationBellProps {
   activities?: UniversalActivityNotification[];
   defaultPath?: string;
+  onSelectActivity?: (item: UniversalActivityNotification) => void;
 }
 
 function BellIcon({ className = "h-4 w-4" }: { className?: string }) {
@@ -52,6 +53,7 @@ function BellIcon({ className = "h-4 w-4" }: { className?: string }) {
 export function UniversalNotificationBell({
   activities = [],
   defaultPath = "/dashboard/intake",
+  onSelectActivity,
 }: UniversalNotificationBellProps) {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
@@ -198,9 +200,13 @@ export function UniversalNotificationBell({
     void setItemReadState(item, !readIds.has(item.id));
   };
 
-  const handleOpenItem = (item: UniversalActivityNotification) => {
-    void setItemReadState(item, true);
+  const handleOpenItem = async (item: UniversalActivityNotification) => {
+    await setItemReadState(item, true);
     setOpen(false);
+    if (onSelectActivity) {
+      onSelectActivity(item);
+      return;
+    }
     const basePath = item.targetPath || defaultPath;
     const separator = basePath.includes("?") ? "&" : "?";
     router.push(
