@@ -1,159 +1,124 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { ActiveOperatorProvider, useActiveOperator } from "@/components/ActiveOperatorProvider";
 import { PulseSidePanel } from "@/components/PulseSidePanel";
-import { RoleNotificationsFeed } from "@/components/RoleNotificationsFeed";
-import {
-  ActiveOperatorProvider,
-  useActiveOperator,
-} from "@/components/ActiveOperatorProvider";
+import { LoopNotification, RoleNotificationsFeed } from "@/components/RoleNotificationsFeed";
 
-type DashboardRole = "qa" | "trainer" | "management";
+function formatLayoutRoleLabel(rawRole?: string | null): string {
+  const normalized = (rawRole || "").trim().toLowerCase();
+  if (normalized === "qa_manager") return "QA Manager";
+  if (normalized === "qa_team_leader") return "QA Team Leader";
+  if (normalized === "qa_specialist") return "QA Specialist";
+  if (normalized === "senior_manager") return "Senior Manager";
+  if (normalized === "trainer") return "Trainer";
+  if (normalized === "qa") return "QA";
+  return rawRole || "User";
+}
 
-interface NotificationReadRow {
-  id: number;
-  is_read: boolean | null;
-  read_by_user_ids?: string[] | null;
-  read_by_actor_keys?: string[] | null;
+function resolveViewerRole(rawRole?: string | null): "qa" | "trainer" | "management" {
+  const normalized = (rawRole || "").trim().toLowerCase();
+  if (normalized === "trainer") return "trainer";
+  if (
+    normalized === "qa" ||
+    normalized === "qa_specialist" ||
+    normalized === "qa_team_leader"
+  ) {
+    return "qa";
+  }
+  return "management";
 }
 
 function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const supabase = useMemo(() => createClient(), []);
-  const { actorKey } = useActiveOperator();
-  const [role, setRole] = useState<DashboardRole | null>(null);
-  const [roleLabel, setRoleLabel] = useState("Dashboard");
-  const [unreadCount, setUnreadCount] = useState(0);
+  const { activeOperator } = useActiveOperator();
+
+  const [rawRole, setRawRole] = useState<string>("");
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  const loadRoleAndUnread = useCallback(async () => {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) return;
+
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("role")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    const resolvedRole = activeOperator?.role || profile?.role || "";
+    setRawRole(resolvedRole);
+
+    const { data: notifRows } = await supabase
+      .from("qa_notifications")
+      .select("id, is_read")
+      .order("created_at", { ascending: false })
+      .limit(50);
+
+    if (notifRows) {
+      const unread = notifRows.filter((n: { is_read?: boolean }) => !n.is_read).length;
+      setUnreadCount(unread);
+    }
+  }, [activeOperator?.role, supabase]);
 
   useEffect(() => {
-    const handleOpenNotifications = () => setNotificationsOpen(true);
-    window.addEventListener("pulse:open-notifications", handleOpenNotifications);
-    return () =>
-      window.removeEventListener("pulse:open-notifications", handleOpenNotifications);
+    loadRoleAndUnread();
+  }, [loadRoleAndUnread, pathname]);
+
+  useEffect(() => {
+    const onOpenNotifications = () => setNotificationsOpen(true);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setNotificationsOpen(false);
+      }
+    };
+
+    window.addEventListener("pulse:open-notifications", onOpenNotifications);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pulse:open-notifications", onOpenNotifications);
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, []);
 
-  useEffect(() => {
-    if (!notificationsOpen) return;
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setNotificationsOpen(false);
-    };
-    window.addEventListener("keydown", handleEscape);
-    return () => window.removeEventListener("keydown", handleEscape);
-  }, [notificationsOpen]);
-
-  useEffect(() => {
-    let active = true;
-
-    const loadProfileAndUnread = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) {
-        router.replace("/login");
-        return;
-      }
-
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("full_name, role")
-        .eq("id", user.id)
-        .maybeSingle();
-
-      const rawRole = String(profile?.role || "").toLowerCase().trim();
-      const isQaRole =
-        rawRole === "qa" ||
-        rawRole === "qa_team_leader" ||
-        rawRole === "qa_specialist";
-      const dashboardRole: DashboardRole =
-        isQaRole
-          ? "qa"
-          : rawRole === "trainer"
-            ? "trainer"
-            : "management";
-
-      if (!active) return;
-      setRole(dashboardRole);
-      setRoleLabel(
-        rawRole === "qa_team_leader"
-          ? "QA Team Leader"
-          : rawRole === "qa_specialist"
-            ? "QA Specialist"
-            : rawRole === "qa_manager"
-              ? "QA Manager"
-              : rawRole === "qa"
-                ? "QA"
-                : rawRole === "trainer"
-                  ? "Trainer"
-                  : rawRole === "senior_manager" || rawRole === "senior manager"
-                    ? "Senior Manager"
-                    : "Management"
-      );
-
-      const { data: notifications } = await supabase
-        .from("qa_notifications")
-        .select("id, is_read, read_by_user_ids, read_by_actor_keys")
-        .in("target_role", [dashboardRole, "all"]);
-
-      if (!active) return;
-      const typedNotifications = (notifications || []) as NotificationReadRow[];
-      const count = typedNotifications.filter((item: NotificationReadRow) => {
-        const readers = Array.isArray(item.read_by_user_ids)
-          ? item.read_by_user_ids
-          : [];
-        const actorReaders = Array.isArray(item.read_by_actor_keys)
-          ? item.read_by_actor_keys
-          : [];
-        const readByActor = actorKey ? actorReaders.includes(actorKey) : false;
-        return (
-          !Boolean(item.is_read) &&
-          !readers.includes(user.id) &&
-          !readByActor
-        );
-      }).length;
-      setUnreadCount(count);
-    };
-
-    void loadProfileAndUnread();
-
-    const channel = supabase
-      .channel("pulse-dashboard-notifications")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "qa_notifications" },
-        () => void loadProfileAndUnread()
-      )
-      .subscribe();
-
-    return () => {
-      active = false;
-      void supabase.removeChannel(channel);
-    };
-  }, [actorKey, router, supabase]);
-
   const handleSignOut = async () => {
-    window.sessionStorage.removeItem("pulse_active_operator_v1");
     await supabase.auth.signOut();
     router.replace("/login");
   };
 
+  // On /dashboard for qa_manager, DashboardPage renders its own full shell with PulseSidePanel
+  const normalizedRole = (rawRole || "").trim().toLowerCase();
+  const isRootQaManagerView = pathname === "/dashboard" && normalizedRole === "qa_manager";
+
+  if (isRootQaManagerView) {
+    return <>{children}</>;
+  }
+
+  const viewerRole = resolveViewerRole(rawRole);
+
   return (
     <div className="h-screen flex overflow-hidden bg-slate-50 dark:bg-slate-950">
       <PulseSidePanel
-        activeRoleLabel={roleLabel}
+        activeRoleLabel={formatLayoutRoleLabel(rawRole)}
         unreadCount={unreadCount}
-        onOpenNotifications={() =>
-          window.dispatchEvent(new CustomEvent("pulse:open-notifications"))
-        }
+        onOpenNotifications={() => setNotificationsOpen(true)}
         onOpenAgentProfiles={() =>
           window.dispatchEvent(new CustomEvent("pulse:open-agent-profiles"))
         }
         onSignOut={handleSignOut}
       />
+
       <main className="flex-1 min-w-0 overflow-y-auto">{children}</main>
-      {notificationsOpen && role && (
+
+      {notificationsOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
           onClick={() => setNotificationsOpen(false)}
@@ -175,15 +140,15 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
               </button>
             </div>
             <RoleNotificationsFeed
-              viewerRole={role}
+              viewerRole={viewerRole}
               title={
-                role === "trainer"
+                viewerRole === "trainer"
                   ? "Trainer Notifications"
-                  : role === "management"
-                    ? "Management Notifications"
-                    : "QA Notifications"
+                  : viewerRole === "management"
+                  ? "Management Notifications"
+                  : "QA Notifications"
               }
-              onSelectTicket={(ticketId, status, focusAction) => {
+              onSelectTicket={(ticketId: string, status: string, focusAction?: string) => {
                 setNotificationsOpen(false);
                 window.dispatchEvent(
                   new CustomEvent("pulse:select-ticket", {

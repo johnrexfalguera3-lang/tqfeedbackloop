@@ -1,9 +1,12 @@
-import { Suspense } from "react";
-import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
-import { QaManagerDashboardView } from "@/components/QaManagerDashboardView";
+"use client";
 
-export const dynamic = "force-dynamic";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
+import { useActiveOperator } from "@/components/ActiveOperatorProvider";
+import { PulseSidePanel, QaManagerSection } from "@/components/PulseSidePanel";
+import { QaAuditRecordItem, QaManagerWorkspace } from "@/components/QaManagerWorkspace";
+import { AgentProfileModal, AgentTicketSummary } from "@/components/AgentProfileModal";
 
 function formatRoleLabel(rawRole?: string | null): string {
   const normalized = (rawRole || "").trim().toLowerCase();
@@ -16,82 +19,232 @@ function formatRoleLabel(rawRole?: string | null): string {
   return rawRole || "Unassigned";
 }
 
-async function DashboardContent() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+export default function DashboardPage() {
+  const router = useRouter();
+  const supabase = useMemo(() => createClient(), []);
+  const { activeOperator, authEmail } = useActiveOperator();
 
-  if (!user) {
-    redirect("/login");
-  }
+  const [displayName, setDisplayName] = useState("Rhenjie Tabinas");
+  const [role, setRole] = useState<string>("");
+  const [activeSection, setActiveSection] = useState<QaManagerSection>("audits");
+  const [audits, setAudits] = useState<QaAuditRecordItem[]>([]);
+  const [agentProfileOpen, setAgentProfileOpen] = useState(false);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("full_name, email, role")
-    .eq("id", user.id)
-    .maybeSingle();
+  const loadSessionAndAudits = useCallback(async () => {
+    setLoading(true);
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
 
-  const normalizedRole = (profile?.role || "").trim().toLowerCase();
+      if (!user) {
+        router.replace("/login");
+        return;
+      }
 
-  if (
-    normalizedRole === "qa" ||
-    normalizedRole === "qa_team_leader" ||
-    normalizedRole === "qa_specialist"
-  ) {
-    redirect("/dashboard/intake");
-  }
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("full_name, email, role")
+        .eq("id", user.id)
+        .maybeSingle();
 
-  if (normalizedRole === "trainer") {
-    redirect("/dashboard/coaching");
-  }
+      const resolvedRole = (
+        activeOperator?.role ||
+        profile?.role ||
+        ""
+      )
+        .trim()
+        .toLowerCase();
 
-  const displayName = profile?.full_name || user.email || "User";
-  const email = profile?.email || user.email || "";
-  const roleLabel = formatRoleLabel(profile?.role);
+      setRole(resolvedRole);
+      setDisplayName(
+        activeOperator?.full_name || profile?.full_name || user.email || "User"
+      );
 
-  if (normalizedRole === "qa_manager") {
+      if (
+        resolvedRole === "qa" ||
+        resolvedRole === "qa_team_leader" ||
+        resolvedRole === "qa_specialist"
+      ) {
+        router.replace("/dashboard/intake");
+        return;
+      }
+
+      if (resolvedRole === "trainer") {
+        router.replace("/dashboard/coaching");
+        return;
+      }
+
+      const { data: ticketRows } = await supabase
+        .from("qa_audit_tickets")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      const mapped: QaAuditRecordItem[] = (ticketRows || []).map((row: Record<string, unknown>, index: number) => {
+        const prioRaw = String(row.priority_level || "Medium");
+        const priorityLevel: "Low" | "Medium" | "High" =
+          prioRaw === "High" || prioRaw === "Low" ? prioRaw : "Medium";
+
+        return {
+          id: String(row.id || row.ticket_id || `audit-${index}`),
+          ticket_id: String(row.ticket_id || `AUD-${index + 1}`),
+          account: String(row.account_name || row.account_code || "PhilCare"),
+          agent_name: String(row.agent_name || "Unassigned Agent"),
+          agent_id: row.agent_id ? String(row.agent_id) : undefined,
+          qa_name: String(
+            row.logged_by_name || row.qa_name || row.created_by_name || "QA Specialist"
+          ),
+          qa_role: row.qa_role ? String(row.qa_role) : "QA",
+          priority_level: priorityLevel,
+          finding_category: String(row.issue_category || row.finding_category || "Process Error"),
+          ticket_status: String(row.ticket_status || "Open / Pending Validation"),
+          trainer_response: row.trainer_notes ? String(row.trainer_notes) : undefined,
+          qa_notes: row.qa_notes ? String(row.qa_notes) : undefined,
+          created_at: String(row.created_at || new Date().toISOString()),
+          is_manager_review: Boolean(row.is_manager_review),
+        };
+      });
+
+      setAudits(mapped);
+    } finally {
+      setLoading(false);
+    }
+  }, [activeOperator, authEmail, router, supabase]);
+
+  useEffect(() => {
+    loadSessionAndAudits();
+  }, [loadSessionAndAudits]);
+
+  useEffect(() => {
+    const onOpenAgentProfiles = (event: Event) => {
+      const customEvent = event as CustomEvent<{ agentId?: string }>;
+      if (customEvent.detail?.agentId) {
+        setSelectedAgentId(customEvent.detail.agentId);
+      }
+      setAgentProfileOpen(true);
+    };
+
+    window.addEventListener("pulse:open-agent-profiles", onOpenAgentProfiles);
+    return () => {
+      window.removeEventListener("pulse:open-agent-profiles", onOpenAgentProfiles);
+    };
+  }, []);
+
+  const handleSignOut = async () => {
+    await supabase.auth.signOut();
+    router.replace("/login");
+  };
+
+  const handleCreateAuditReview = async (input: {
+    ticketId: string;
+    account: string;
+    agentName: string;
+    priorityLevel: "Low" | "Medium" | "High";
+    findingCategory: string;
+    ticketStatus: string;
+    qaNotes: string;
+  }) => {
+    const generatedId =
+      input.ticketId ||
+      `QAR-${new Date().getFullYear()}-${String(audits.length + 1).padStart(4, "0")}`;
+
+    const newItem: QaAuditRecordItem = {
+      id: `local-${Date.now()}`,
+      ticket_id: generatedId,
+      account: input.account,
+      agent_name: input.agentName,
+      qa_name: displayName,
+      qa_role: "QA Manager",
+      priority_level: input.priorityLevel,
+      finding_category: input.findingCategory,
+      ticket_status: input.ticketStatus,
+      qa_notes: input.qaNotes,
+      created_at: new Date().toISOString(),
+      is_manager_review: true,
+    };
+
+    await supabase.from("qa_audit_tickets").insert({
+      ticket_id: generatedId,
+      account_name: input.account,
+      agent_name: input.agentName,
+      priority_level: input.priorityLevel,
+      issue_category: input.findingCategory,
+      ticket_status: input.ticketStatus,
+      qa_notes: input.qaNotes,
+      logged_by_name: displayName,
+    });
+
+    setAudits((prev) => [newItem, ...prev]);
+  };
+
+  const profileTickets: AgentTicketSummary[] = useMemo(() => {
+    return audits.map((item) => ({
+      ticketId: item.ticket_id,
+      account: item.account,
+      agentName: item.agent_name,
+      agentId: item.agent_id || item.agent_name,
+      priorityLevel: item.priority_level,
+      issueCategory: item.finding_category,
+      ticketStatus: item.ticket_status,
+      createdAt: item.created_at,
+      qaNotes: item.qa_notes || "",
+    }));
+  }, [audits]);
+
+  if (loading && !role) {
     return (
-      <QaManagerDashboardView
-        displayName={displayName}
-        email={email}
-        roleLabel={roleLabel}
-      />
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 p-6 text-sm text-slate-500">
+        Loading Pulse dashboard...
+      </div>
     );
   }
 
   return (
-    <main className="min-h-screen bg-slate-50">
-      <div className="max-w-4xl mx-auto p-6">
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Active Session
-          </p>
-          <h2 className="mt-1 text-xl font-semibold text-slate-900">
-            Welcome, {displayName}
-          </h2>
-          <p className="mt-1 text-sm text-slate-600">
-            Role:{" "}
-            <span className="inline-flex items-center rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700">
-              {roleLabel}
-            </span>
-          </p>
-        </div>
-      </div>
-    </main>
-  );
-}
+    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950">
+      <PulseSidePanel
+        activeRoleLabel={formatRoleLabel(role)}
+        isQaManager={role === "qa_manager"}
+        activeManagerSection={activeSection}
+        onSelectManagerSection={(sec) => setActiveSection(sec)}
+        onOpenAgentProfiles={() => setAgentProfileOpen(true)}
+        onSignOut={handleSignOut}
+      />
 
-export default function DashboardPage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen bg-slate-50 p-6 text-sm text-slate-500">
-          Loading Pulse dashboard...
-        </div>
-      }
-    >
-      <DashboardContent />
-    </Suspense>
+      <main className="flex-1 min-w-0">
+        {role === "qa_manager" ? (
+          <QaManagerWorkspace
+            activeSection={activeSection}
+            displayName={displayName}
+            audits={audits}
+            onCreateAuditReview={handleCreateAuditReview}
+          />
+        ) : (
+          <div className="p-6 max-w-4xl mx-auto">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Active Session
+              </p>
+              <h2 className="mt-1 text-xl font-semibold text-slate-900 dark:text-white">
+                Welcome, {displayName}
+              </h2>
+              <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                Role: {formatRoleLabel(role)}
+              </p>
+            </div>
+          </div>
+        )}
+      </main>
+
+      <AgentProfileModal
+        isOpen={agentProfileOpen}
+        onClose={() => setAgentProfileOpen(false)}
+        selectedAgentId={selectedAgentId}
+        onSelectAgentId={(agentId) => setSelectedAgentId(agentId)}
+        allTickets={profileTickets}
+        recordedByRole="QA"
+      />
+    </div>
   );
 }
