@@ -1,117 +1,157 @@
 import { NextRequest, NextResponse } from "next/server";
 
-interface PulseNotifyBody {
-  eventType?: string;
-  ticketId?: string;
-  account?: string;
-  agentName?: string;
-  agentId?: string;
-  priorityLevel?: string;
-  actorName?: string;
-  actorRole?: string;
-  headline?: string;
-  summary?: string;
-  details?: Record<string, string | number | boolean | null | undefined>;
-  targetPath?: string;
-  focusAction?: string;
-  actionButtonLabel?: string;
-  recipients?: {
-    to?: string[];
-    cc?: string[];
-  };
-}
-
-function cleanText(value: unknown, fallback = ""): string {
-  if (value === null || value === undefined) return fallback;
-  return String(value).replace(/\r?\n+/g, " ").trim() || fallback;
-}
-
-function buildActionUrl(req: NextRequest, body: PulseNotifyBody): string {
-  const origin =
-    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
-    req.nextUrl.origin ||
-    "http://localhost:3000";
-  const basePath = cleanText(body.targetPath, "/dashboard/coaching");
-  const url = new URL(basePath, origin);
-
-  const ticketId = cleanText(body.ticketId);
-  const focusAction = cleanText(body.focusAction);
-
-  if (ticketId) {
-    url.searchParams.set("ticket", ticketId);
+function toText(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
   }
-  if (focusAction) {
-    url.searchParams.set("focus", focusAction);
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return "";
   }
-  return url.toString();
 }
 
 export async function POST(req: NextRequest) {
-  let body: PulseNotifyBody = {};
+  let body: Record<string, unknown> = {};
   try {
-    const raw = await req.json();
-    if (raw && typeof raw === "object") {
-      body = raw as PulseNotifyBody;
-    }
+    body = (await req.json()) as Record<string, unknown>;
   } catch {
     return NextResponse.json(
-      {
-        ok: false,
-        teamsSent: false,
-        teamsError: "Invalid JSON payload sent to /api/pulse-notify",
-      },
+      { ok: false, error: "Invalid JSON payload" },
       { status: 400 }
     );
   }
 
   const webhookUrl = process.env.TEAMS_TQ_FEEDBACK_WEBHOOK_URL?.trim();
-  const actionUrl = buildActionUrl(req, body);
-  const actionLabel = cleanText(body.actionButtonLabel, "Open in Pulse");
-  const ticketId = cleanText(body.ticketId);
-  const eventType = cleanText(body.eventType, "Pulse Update");
-  const headline = cleanText(
-    body.headline,
-    `${eventType}${ticketId ? ` (${ticketId})` : ""}`
-  );
-  const summary = cleanText(
-    body.summary,
-    "Activity logged in Pulse TQ Feedback Loop."
-  );
 
-  const rawFacts: Array<{ title: string; value: string } | null> = [
-    ticketId ? { title: "Ticket ID", value: ticketId } : null,
-    cleanText(body.account)
-      ? { title: "Account", value: cleanText(body.account) }
-      : null,
-    cleanText(body.agentName)
-      ? {
-          title: "Agent",
-          value: cleanText(body.agentId)
-            ? `${cleanText(body.agentName)} (${cleanText(body.agentId)})`
-            : cleanText(body.agentName),
-        }
-      : null,
-    cleanText(body.priorityLevel)
-      ? { title: "Priority", value: cleanText(body.priorityLevel) }
-      : null,
-    cleanText(body.actorName)
-      ? {
-          title: "Actor",
-          value: cleanText(body.actorRole)
-            ? `${cleanText(body.actorName)} (${cleanText(body.actorRole)})`
-            : cleanText(body.actorName),
-        }
-      : null,
-    ...Object.entries(body.details || {}).map(([key, val]) => {
-      const k = cleanText(key);
-      const v = cleanText(val);
-      return k && v ? { title: k, value: v } : null;
-    }),
+  const ticketId = toText(body.ticketId);
+  const account = toText(body.account) || "Philcare";
+  const agentName = toText(body.agentName);
+  const agentId = toText(body.agentId);
+  const actorName = toText(body.actorName);
+  const actorRole = toText(body.actorRole);
+  const eventType = toText(body.eventType);
+  const statusLabel = toText(body.statusLabel);
+  const actionUrl = toText(body.actionUrl) || "http://localhost:3000/dashboard/intake";
+
+  // Extract remark safely as a single string — NEVER Object.entries() on a string
+  const rawDetails = body.details;
+  const rawComments = body.comments;
+  const extraFacts: Array<{ title: string; value: string }> = [];
+  const remarkParts: string[] = [];
+
+  if (typeof rawDetails === "string" && rawDetails.trim()) {
+    remarkParts.push(rawDetails.trim());
+  } else if (
+    typeof rawDetails === "object" &&
+    rawDetails !== null &&
+    !Array.isArray(rawDetails)
+  ) {
+    for (const [k, v] of Object.entries(rawDetails as Record<string, unknown>)) {
+      const cleanVal = toText(v);
+      if (cleanVal) {
+        extraFacts.push({ title: toText(k), value: cleanVal });
+      }
+    }
+  }
+
+  if (typeof rawComments === "string" && rawComments.trim()) {
+    remarkParts.push(rawComments.trim());
+  } else if (
+    typeof rawComments === "object" &&
+    rawComments !== null &&
+    !Array.isArray(rawComments)
+  ) {
+    for (const [k, v] of Object.entries(rawComments as Record<string, unknown>)) {
+      const cleanVal = toText(v);
+      if (cleanVal) {
+        extraFacts.push({ title: toText(k), value: cleanVal });
+      }
+    }
+  }
+
+  const summaryText = toText(body.summary);
+  const remarkMessage =
+    remarkParts.join(" — ") ||
+    summaryText ||
+    "Coaching log validated.";
+
+  const headline =
+    toText(body.headline) ||
+    `${eventType || "coaching_validated_closed"}${ticketId ? ` (${ticketId})` : ""}`;
+
+  const facts: Array<{ title: string; value: string }> = [
+    ...(ticketId ? [{ title: "Ticket ID", value: ticketId }] : []),
+    { title: "Account", value: account },
+    ...(agentName
+      ? [
+          {
+            title: "Agent",
+            value: agentId ? `${agentName} (${agentId})` : agentName,
+          },
+        ]
+      : []),
+    ...(actorName
+      ? [
+          {
+            title: "Actor",
+            value: actorRole ? `${actorName} (${actorRole})` : actorName,
+          },
+        ]
+      : []),
+    ...(statusLabel ? [{ title: "Status", value: statusLabel }] : []),
+    ...extraFacts,
   ];
 
-  const factItems = rawFacts.filter(
-    (item): item is { title: string; value: string } => item !== null
-  );
+  const cardBody: Array<Record<string, unknown>> = [
+    {
+      type: "TextBlock",
+      text: headline,
+      weight: "Bolder",
+      size: "Medium",
+      wrap: true,
+    },
+    ...(summaryText && summaryText !== remarkMessage
+      ? [
+          {
+            type: "TextBlock",
+            text: summaryText,
+            wrap: true,
+            spacing: "Small",
+          },
+        ]
+      : []),
+    ...(facts.length > 0
+      ? [
+          {
+            type: "FactSet",
+            facts,
+            spacing: "Medium",
+          },
+        ]
+      : []),
+    {
+      type: "Container",
+      style: "emphasis",
+      spacing: "Medium",
+      items: [
+        {
+          type: "TextBlock",
+          text: "QA Remark",
+          weight: "Bolder",
+          size: "Small",
+        },
+        {
+          type: "TextBlock",
+          text: remarkMessage,
+          wrap: true,
+          spacing: "ExtraSmall",
+        },
+      ],
+    },
+  ];
 
   const adaptiveCardPayload = {
     type: "message",
@@ -122,34 +162,11 @@ export async function POST(req: NextRequest) {
           $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
           type: "AdaptiveCard",
           version: "1.4",
-          body: [
-            {
-              type: "TextBlock",
-              text: headline,
-              weight: "Bolder",
-              size: "Medium",
-              wrap: true,
-            },
-            {
-              type: "TextBlock",
-              text: summary,
-              wrap: true,
-              spacing: "Small",
-            },
-            ...(factItems.length > 0
-              ? [
-                  {
-                    type: "FactSet",
-                    facts: factItems,
-                    spacing: "Medium",
-                  },
-                ]
-              : []),
-          ],
+          body: cardBody,
           actions: [
             {
               type: "Action.OpenUrl",
-              title: actionLabel,
+              title: "Open in Pulse",
               url: actionUrl,
             },
           ],
@@ -163,48 +180,44 @@ export async function POST(req: NextRequest) {
       ok: true,
       skipped: true,
       teamsSent: false,
-      teamsError: "TEAMS_TQ_FEEDBACK_WEBHOOK_URL is not configured",
+      remarkMessage,
       actionUrl,
-      recipients: body.recipients ?? null,
     });
   }
 
   try {
-    const response = await fetch(webhookUrl, {
+    const res = await fetch(webhookUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(adaptiveCardPayload),
     });
 
-    const responseBody = await response.text().catch(() => "");
-
-    if (!response.ok) {
-      return NextResponse.json({
-        ok: true,
-        skipped: false,
-        teamsSent: false,
-        teamsError: `Webhook returned ${response.status}: ${responseBody || response.statusText}`,
-        actionUrl,
-      });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      return NextResponse.json(
+        {
+          ok: false,
+          teamsSent: false,
+          error: `Teams webhook error (${res.status}): ${errText || res.statusText}`,
+        },
+        { status: 502 }
+      );
     }
 
     return NextResponse.json({
       ok: true,
-      skipped: false,
       teamsSent: true,
-      teamsError: null,
+      remarkMessage,
       actionUrl,
     });
-  } catch (error) {
-    return NextResponse.json({
-      ok: true,
-      skipped: false,
-      teamsSent: false,
-      teamsError:
-        error instanceof Error
-          ? error.message
-          : "Network error calling Teams webhook",
-      actionUrl,
-    });
+  } catch (err) {
+    return NextResponse.json(
+      {
+        ok: false,
+        teamsSent: false,
+        error: err instanceof Error ? err.message : "Failed to post to Teams webhook",
+      },
+      { status: 502 }
+    );
   }
 }
