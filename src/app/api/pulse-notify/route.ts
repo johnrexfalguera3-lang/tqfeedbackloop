@@ -1,16 +1,43 @@
 import { NextRequest, NextResponse } from "next/server";
 
-function toText(value: unknown): string {
-  if (value === undefined || value === null) return "";
-  if (typeof value === "string") return value.trim();
-  if (typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
+function toStr(val: unknown): string {
+  if (val === undefined || val === null) return "";
+  if (typeof val === "string") return val.trim();
+  if (typeof val === "number" || typeof val === "boolean") return String(val);
   try {
-    return JSON.stringify(value);
+    return JSON.stringify(val);
   } catch {
     return "";
   }
+}
+
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null && !Array.isArray(val);
+}
+
+function resolveTargetUrl(req: NextRequest, body: Record<string, unknown>): string {
+  const explicitUrl = toStr(body.actionUrl);
+  if (explicitUrl) return explicitUrl;
+
+  const origin =
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+    req.nextUrl.origin ||
+    "https://tqfeedbackloop-f7iu.vercel.app";
+
+  const targetPath = toStr(body.targetPath) || "/dashboard/intake";
+  const url = new URL(targetPath, origin);
+
+  const ticketId = toStr(body.ticketId);
+  const focusAction = toStr(body.focusAction);
+
+  if (ticketId && !url.searchParams.has("ticket")) {
+    url.searchParams.set("ticket", ticketId);
+  }
+  if (focusAction && !url.searchParams.has("focus")) {
+    url.searchParams.set("focus", focusAction);
+  }
+
+  return url.toString();
 }
 
 export async function POST(req: NextRequest) {
@@ -26,61 +53,39 @@ export async function POST(req: NextRequest) {
 
   const webhookUrl = process.env.TEAMS_TQ_FEEDBACK_WEBHOOK_URL?.trim();
 
-  const ticketId = toText(body.ticketId);
-  const account = toText(body.account) || "Philcare";
-  const agentName = toText(body.agentName);
-  const agentId = toText(body.agentId);
-  const actorName = toText(body.actorName);
-  const actorRole = toText(body.actorRole);
-  const eventType = toText(body.eventType);
-  const statusLabel = toText(body.statusLabel);
-  const actionUrl = toText(body.actionUrl) || "http://localhost:3000/dashboard/intake";
+  const ticketId = toStr(body.ticketId);
+  const account = toStr(body.account) || "Philcare";
+  const agentName = toStr(body.agentName);
+  const agentId = toStr(body.agentId);
+  const actorName = toStr(body.actorName);
+  const actorRole = toStr(body.actorRole);
+  const eventType = toStr(body.eventType);
+  const statusLabel = toStr(body.statusLabel);
+  const actionUrl = resolveTargetUrl(req, body);
 
-  // Extract remark safely as a single string — NEVER Object.entries() on a string
-  const rawDetails = body.details;
-  const rawComments = body.comments;
   const extraFacts: Array<{ title: string; value: string }> = [];
-  const remarkParts: string[] = [];
+  const remarkChunks: string[] = [];
 
-  if (typeof rawDetails === "string" && rawDetails.trim()) {
-    remarkParts.push(rawDetails.trim());
-  } else if (
-    typeof rawDetails === "object" &&
-    rawDetails !== null &&
-    !Array.isArray(rawDetails)
-  ) {
-    for (const [k, v] of Object.entries(rawDetails as Record<string, unknown>)) {
-      const cleanVal = toText(v);
-      if (cleanVal) {
-        extraFacts.push({ title: toText(k), value: cleanVal });
+  for (const field of [body.details, body.comments, body.notes]) {
+    if (typeof field === "string" && field.trim()) {
+      remarkChunks.push(field.trim());
+    } else if (isPlainObject(field)) {
+      for (const [k, v] of Object.entries(field)) {
+        const cleanV = toStr(v);
+        if (cleanV) {
+          extraFacts.push({ title: toStr(k), value: cleanV });
+        }
       }
     }
   }
 
-  if (typeof rawComments === "string" && rawComments.trim()) {
-    remarkParts.push(rawComments.trim());
-  } else if (
-    typeof rawComments === "object" &&
-    rawComments !== null &&
-    !Array.isArray(rawComments)
-  ) {
-    for (const [k, v] of Object.entries(rawComments as Record<string, unknown>)) {
-      const cleanVal = toText(v);
-      if (cleanVal) {
-        extraFacts.push({ title: toText(k), value: cleanVal });
-      }
-    }
-  }
-
-  const summaryText = toText(body.summary);
-  const remarkMessage =
-    remarkParts.join(" — ") ||
-    summaryText ||
-    "Coaching log validated.";
+  const summaryText = toStr(body.summary);
+  const messageText =
+    remarkChunks.join(" — ") || summaryText || "Activity logged in Pulse.";
 
   const headline =
-    toText(body.headline) ||
-    `${eventType || "coaching_validated_closed"}${ticketId ? ` (${ticketId})` : ""}`;
+    toStr(body.headline) ||
+    `${eventType || "Pulse Update"}${ticketId ? ` (${ticketId})` : ""}`;
 
   const facts: Array<{ title: string; value: string }> = [
     ...(ticketId ? [{ title: "Ticket ID", value: ticketId }] : []),
@@ -105,54 +110,6 @@ export async function POST(req: NextRequest) {
     ...extraFacts,
   ];
 
-  const cardBody: Array<Record<string, unknown>> = [
-    {
-      type: "TextBlock",
-      text: headline,
-      weight: "Bolder",
-      size: "Medium",
-      wrap: true,
-    },
-    ...(summaryText && summaryText !== remarkMessage
-      ? [
-          {
-            type: "TextBlock",
-            text: summaryText,
-            wrap: true,
-            spacing: "Small",
-          },
-        ]
-      : []),
-    ...(facts.length > 0
-      ? [
-          {
-            type: "FactSet",
-            facts,
-            spacing: "Medium",
-          },
-        ]
-      : []),
-    {
-      type: "Container",
-      style: "emphasis",
-      spacing: "Medium",
-      items: [
-        {
-          type: "TextBlock",
-          text: "QA Remark",
-          weight: "Bolder",
-          size: "Small",
-        },
-        {
-          type: "TextBlock",
-          text: remarkMessage,
-          wrap: true,
-          spacing: "ExtraSmall",
-        },
-      ],
-    },
-  ];
-
   const adaptiveCardPayload = {
     type: "message",
     attachments: [
@@ -162,11 +119,43 @@ export async function POST(req: NextRequest) {
           $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
           type: "AdaptiveCard",
           version: "1.4",
-          body: cardBody,
+          body: [
+            {
+              type: "TextBlock",
+              text: headline,
+              weight: "Bolder",
+              size: "Medium",
+              wrap: true,
+            },
+            {
+              type: "FactSet",
+              facts,
+              spacing: "Medium",
+            },
+            {
+              type: "Container",
+              style: "emphasis",
+              spacing: "Medium",
+              items: [
+                {
+                  type: "TextBlock",
+                  text: "Remarks / Details",
+                  weight: "Bolder",
+                  size: "Small",
+                },
+                {
+                  type: "TextBlock",
+                  text: messageText,
+                  wrap: true,
+                  spacing: "ExtraSmall",
+                },
+              ],
+            },
+          ],
           actions: [
             {
               type: "Action.OpenUrl",
-              title: "Open in Pulse",
+              title: toStr(body.actionButtonLabel) || "Open in Pulse",
               url: actionUrl,
             },
           ],
@@ -180,7 +169,6 @@ export async function POST(req: NextRequest) {
       ok: true,
       skipped: true,
       teamsSent: false,
-      remarkMessage,
       actionUrl,
     });
   }
@@ -207,7 +195,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       teamsSent: true,
-      remarkMessage,
       actionUrl,
     });
   } catch (err) {
