@@ -120,6 +120,24 @@ function getTatSummary(priority: string): { ack: string; intervention: string } 
   return { ack: g.ackTat, intervention: g.interventionTat };
 }
 
+function BellIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+      <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+    </svg>
+  );
+}
+
 export function NelsonQaTeamLeaderWorkspace() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
@@ -137,10 +155,8 @@ export function NelsonQaTeamLeaderWorkspace() {
   const [selectedSpecialist, setSelectedSpecialist] =
     useState<QaSpecialistRosterItem | null>(null);
 
-  // Pop-up modal states (no inline forms/drawers cluttering the dashboard)
   const [intakeModalOpen, setIntakeModalOpen] = useState<boolean>(false);
-  const [notificationsModalOpen, setNotificationsModalOpen] =
-    useState<boolean>(false);
+  const [notifPopoverOpen, setNotifPopoverOpen] = useState<boolean>(false);
   const [agentProfileModalOpen, setAgentProfileModalOpen] =
     useState<boolean>(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
@@ -239,10 +255,10 @@ export function NelsonQaTeamLeaderWorkspace() {
     void loadData();
   }, [loadData]);
 
-  // Side-panel pop-up triggers
+  // Single listener for side-panel triggers
   useEffect(() => {
     const onOpenIntake = () => setIntakeModalOpen(true);
-    const onOpenNotifications = () => setNotificationsModalOpen(true);
+    const onOpenNotifications = () => setNotifPopoverOpen((prev) => !prev);
     const onOpenAgentProfiles = (event: Event) => {
       const custom = event as CustomEvent<{ agentId?: string }>;
       setSelectedAgentId(custom.detail?.agentId ?? tickets[0]?.agentId ?? null);
@@ -265,7 +281,6 @@ export function NelsonQaTeamLeaderWorkspace() {
     [notifications]
   );
 
-  // Sync unread count to any badge listening in the side panel (0 hides badge)
   useEffect(() => {
     window.dispatchEvent(
       new CustomEvent("pulse:notifications-unread-count", {
@@ -355,7 +370,7 @@ export function NelsonQaTeamLeaderWorkspace() {
     setNotifications((prev) =>
       prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n))
     );
-    setNotificationsModalOpen(false);
+    setNotifPopoverOpen(false);
     router.push(`/dashboard/intake?ticket=${encodeURIComponent(item.ticketId)}`);
   };
 
@@ -455,9 +470,9 @@ export function NelsonQaTeamLeaderWorkspace() {
 
   return (
     <div className="space-y-6">
-      {/* Top Session Header (No redundant Role badge) */}
+      {/* Top Session Header with Bell Icon directly below Reset Test Records */}
       <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
               QA Team Leader Workspace
@@ -470,17 +485,101 @@ export function NelsonQaTeamLeaderWorkspace() {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedSpecialist(null);
-              setScopeMode("all");
-              void loadData();
-            }}
-            className="self-start rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-          >
-            Reset Test Records
-          </button>
+          <div className="relative flex flex-col items-end gap-2 self-start">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedSpecialist(null);
+                setScopeMode("all");
+                void loadData();
+              }}
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+            >
+              Reset Test Records
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setNotifPopoverOpen((prev) => !prev)}
+              aria-label="PhilCare Audit Notifications"
+              title="PhilCare Audit Notifications"
+              className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 shadow-xs transition hover:bg-slate-50"
+            >
+              <BellIcon className="h-4 w-4" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-indigo-600 px-1 text-[10px] font-bold text-white">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+
+            {/* Compact Scrollable Notification Popover directly under Bell Icon */}
+            {notifPopoverOpen && (
+              <div
+                role="dialog"
+                aria-label="PhilCare Audit Notifications"
+                className="absolute top-21 right-0 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-slate-200 bg-white p-4 shadow-xl sm:w-96"
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">
+                      Notifications ({unreadCount} unread)
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      PhilCare audits — click ticket to open &amp; mark read
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setNotifPopoverOpen(false)}
+                    aria-label="Close notifications"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <div className="mt-2.5 max-h-72 space-y-2 overflow-y-auto pr-0.5">
+                  {notifications.length === 0 ? (
+                    <p className="py-4 text-center text-xs text-slate-500">
+                      No audit notifications for Philcare.
+                    </p>
+                  ) : (
+                    notifications.map((n) => (
+                      <div
+                        key={n.id}
+                        className={`rounded-xl border p-3 text-xs ${
+                          n.isRead
+                            ? "border-slate-200 bg-slate-50/70 text-slate-600"
+                            : "border-indigo-200 bg-indigo-50/50 text-slate-900"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenNotificationTicket(n)}
+                            className="text-left font-bold text-indigo-700 hover:underline"
+                          >
+                            {n.title}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleNotificationRead(n.id)}
+                            className="shrink-0 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            {n.isRead ? "Mark Unread" : "Mark Read"}
+                          </button>
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-600">
+                          {n.detail}
+                        </p>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
@@ -587,7 +686,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         </div>
       )}
 
-      {/* Saved Tickets Table (Matches QA Saved Tickets layout + compact pending icon) */}
+      {/* Saved Tickets Table */}
       <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div>
@@ -803,7 +902,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         </div>
       </section>
 
-      {/* POP-UP 1: QA Audit Intake Modal (Closed with X icon) */}
+      {/* QA Audit Intake Modal (Closed with X icon) */}
       {intakeModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
@@ -1014,76 +1113,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         </div>
       )}
 
-      {/* POP-UP 2: Notifications Modal (Opens when Nelson clicks Notifications) */}
-      {notificationsModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Account Audit Notifications"
-        >
-          <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  Notifications ({unreadCount} unread)
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Audits logged on Philcare — click a ticket to open it and mark
-                  read.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setNotificationsModalOpen(false)}
-                aria-label="Close Notifications"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-sm font-bold text-slate-600 hover:bg-slate-100"
-              >
-                ✕
-              </button>
-            </div>
-
-            {notifications.length === 0 ? (
-              <p className="mt-4 text-xs text-slate-500">
-                No audit notifications for Philcare.
-              </p>
-            ) : (
-              <div className="mt-4 space-y-2.5">
-                {notifications.map((n) => (
-                  <div
-                    key={n.id}
-                    className={`rounded-xl border p-3.5 text-xs ${
-                      n.isRead
-                        ? "border-slate-200 bg-slate-50/60 text-slate-600"
-                        : "border-indigo-200 bg-indigo-50/40 text-slate-900"
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenNotificationTicket(n)}
-                        className="text-left font-bold text-indigo-700 hover:underline"
-                      >
-                        {n.title}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleNotificationRead(n.id)}
-                        className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                      >
-                        {n.isRead ? "Mark Unread" : "Mark Read"}
-                      </button>
-                    </div>
-                    <p className="mt-1 text-slate-600">{n.detail}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* POP-UP 3: Original AgentProfileModal */}
+      {/* Original AgentProfileModal */}
       <AgentProfileModal
         isOpen={agentProfileModalOpen}
         onClose={() => setAgentProfileModalOpen(false)}
