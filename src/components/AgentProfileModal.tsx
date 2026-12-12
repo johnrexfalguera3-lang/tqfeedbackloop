@@ -22,6 +22,16 @@ export interface AgentTicketSummary {
   agentAcknowledgmentNote?: string | null;
 }
 
+export interface TicketThreadHistoryItem {
+  id: string;
+  entryType: string;
+  occurrenceNumber: number;
+  actorName: string;
+  actorRole: string;
+  notes: string;
+  createdAt: string;
+}
+
 interface AgentCoachingLogItem {
   id: number;
   ticket_id: string;

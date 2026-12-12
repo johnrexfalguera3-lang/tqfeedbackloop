@@ -110,7 +110,7 @@ export interface InterventionLogEntry {
   ticket_id: string;
   account: string;
   reopen_occurrence: number;
-  entry_type: "REOPENED" | "INTERVENTION_ASSIGNED" | "FOLLOW_UP" | "INTERVENTION_COMPLETED" | "CLOSED";
+  entry_type: "REOPENED" | "INTERVENTION_ASSIGNED" | "FOLLOW_UP" | "INTERVENTION_COMPLETED" | "CLOSED" | "ENDORSED_OPERATIONS";
   sequence_number: number;
   assigned_role?: "qa" | "trainer" | null;
   actor_name: string;
@@ -127,6 +127,9 @@ export interface CoordinatingCounts {
   followUpCount: number;
   completedInterventions: number;
   totalActivityLogs: number;
+  reopenNumber: number;
+  interventionNumber: number;
+  followUpNumber: number;
 }
 
 export function computeCoordinatingCounts(reopenedCountFromTicket: number | null | undefined, logs: InterventionLogEntry[]): CoordinatingCounts {
@@ -137,6 +140,9 @@ export function computeCoordinatingCounts(reopenedCountFromTicket: number | null
     followUpCount: logs.filter((log) => log.entry_type === "FOLLOW_UP").length,
     completedInterventions: logs.filter((log) => log.entry_type === "INTERVENTION_COMPLETED").length,
     totalActivityLogs: logs.length,
+    reopenNumber: Math.max(reopenedCountFromTicket ?? 0, reopenLogs.length),
+    interventionNumber: logs.filter((log) => log.entry_type === "INTERVENTION_ASSIGNED").length,
+    followUpNumber: logs.filter((log) => log.entry_type === "FOLLOW_UP").length,
   };
 }
 

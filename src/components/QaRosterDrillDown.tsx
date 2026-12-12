@@ -102,10 +102,14 @@ export const QA_TEAM_LEADER_ROSTERS: QaTeamLeaderGroup[] = [
 ];
 
 interface QaRosterDrillDownProps {
-  viewerRole: string;
+  viewerRole?: string;
+  role?: string;
   viewerEmail?: string | null;
+  operatorEmail?: string | null;
+  allowedAccounts?: string[];
   tickets?: QaRosterTicketSummary[];
   selectedSpecialistName?: string | null;
+  selectedSpecialist?: { name: string } | null;
   onSelectSpecialist?: (
     specialistName: string | null,
     group?: QaTeamLeaderGroup
@@ -115,23 +119,40 @@ interface QaRosterDrillDownProps {
 
 export function QaRosterDrillDown({
   viewerRole,
+  role,
   viewerEmail,
+  operatorEmail,
+  allowedAccounts,
   tickets = [],
   selectedSpecialistName = null,
+  selectedSpecialist,
   onSelectSpecialist,
   onSelectTeamLeader,
 }: QaRosterDrillDownProps) {
-  const normalizedRole = (viewerRole || "").trim().toLowerCase();
-  const normalizedEmail = (viewerEmail || "").trim().toLowerCase();
+  const normalizedRole = (viewerRole || role || "").trim().toLowerCase();
+  const normalizedEmail = (viewerEmail || operatorEmail || "").trim().toLowerCase();
+  const effectiveSelectedSpecialistName =
+    selectedSpecialist?.name ?? selectedSpecialistName;
   const isQaManager = normalizedRole === "qa_manager";
 
   const visibleGroups = useMemo(() => {
     if (isQaManager) return QA_TEAM_LEADER_ROSTERS;
-    const matched = QA_TEAM_LEADER_ROSTERS.filter(
+    let matched = QA_TEAM_LEADER_ROSTERS.filter(
       (group) => group.leaderEmail.toLowerCase() === normalizedEmail
     );
+    if (allowedAccounts?.length) {
+      matched = matched.map((group) => ({
+        ...group,
+        accounts: group.accounts.filter((account) =>
+          allowedAccounts.some(
+            (allowed) =>
+              allowed.trim().toLowerCase() === account.trim().toLowerCase()
+          )
+        ),
+      })).filter((group) => group.accounts.length > 0);
+    }
     return matched.length > 0 ? matched : [];
-  }, [isQaManager, normalizedEmail]);
+  }, [allowedAccounts, isQaManager, normalizedEmail]);
 
   const [selectedLeaderEmail, setSelectedLeaderEmail] = useState<string>(
     visibleGroups[0]?.leaderEmail ?? ""
@@ -213,13 +234,13 @@ export function QaRosterDrillDown({
           </p>
         </div>
 
-        {selectedSpecialistName && onSelectSpecialist && (
+        {effectiveSelectedSpecialistName && onSelectSpecialist && (
           <button
             type="button"
             onClick={() => onSelectSpecialist(null, activeGroup)}
             className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
           >
-            Clear Filter ({selectedSpecialistName})
+            Clear Filter ({effectiveSelectedSpecialistName})
           </button>
         )}
       </div>
@@ -255,7 +276,7 @@ export function QaRosterDrillDown({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {activeGroup.specialists.map((spec) => {
-          const isSelected = selectedSpecialistName === spec.name;
+          const isSelected = effectiveSelectedSpecialistName === spec.name;
           const isHovered = hoveredSpecialistName === spec.name;
           const metrics = getSpecialistMetrics(spec.name);
           return (
