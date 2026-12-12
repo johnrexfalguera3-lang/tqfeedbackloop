@@ -186,6 +186,10 @@ interface QaSavedTicketRow {
   createdAt: string;
   occurrenceNumber: number;
   correctiveActionFlag: string;
+  assignedTrainer?: string | null;
+  trainerCoachingLogged?: boolean;
+  coachingValidatedAt?: string | null;
+  coachingValidationStatus?: string | null;
   agentAcknowledgedAt?: string | null;
   agentAcknowledgedBy?: string | null;
   agentAcknowledgmentNote?: string | null;
@@ -265,7 +269,8 @@ function inferReasonCodeFromTicket(params: {
     Boolean(agentAcknowledgedAt) ||
     statusLower.includes("acknowledged") ||
     statusLower.includes("progress") ||
-    statusLower.includes("coaching");
+    statusLower.includes("coaching") ||
+    statusLower.includes("validated");
 
   if (isAcknowledged) {
     return "ACKNOWLEDGED";
@@ -326,7 +331,18 @@ export function NelsonQaTeamLeaderWorkspace() {
   const [interventionSubmitting, setInterventionSubmitting] =
     useState<boolean>(false);
 
+  const [validateTarget, setValidateTarget] =
+    useState<QaSavedTicketRow | null>(null);
+  const [postValidationAction, setPostValidationAction] = useState<
+    "CLOSE_TICKET" | "MARK_VALIDATED_KEEP_OPEN" | "REQUIRE_INTERVENTION"
+  >("CLOSE_TICKET");
+  const [validationComments, setValidationComments] = useState<string>("");
+  const [validateSubmitting, setValidateSubmitting] = useState<boolean>(false);
+
   const [tickets, setTickets] = useState<QaSavedTicketRow[]>([]);
+  const [coachingLoggedTicketIds, setCoachingLoggedTicketIds] = useState<
+    Set<string>
+  >(new Set());
   const [interventionLogs, setInterventionLogs] = useState<
     InterventionLogEntry[]
   >([]);
@@ -349,6 +365,71 @@ export function NelsonQaTeamLeaderWorkspace() {
   const [ticketStatus, setTicketStatus] = useState<string>("Open");
   const [callReference, setCallReference] = useState<string>("");
   const [qaNotes, setQaNotes] = useState<string>("");
+
+  const sendNotificationToTrainer = useCallback(
+    async (params: {
+      ticket: QaSavedTicketRow;
+      eventType: string;
+      title: string;
+      detail: string;
+      actionStatus: string;
+      targetPath: string;
+    }) => {
+      const { ticket, eventType, title, detail, actionStatus, targetPath } =
+        params;
+      const nowIso = new Date().toISOString();
+
+      try {
+        await supabase.from("qa_notifications").insert({
+          ticket_id: ticket.ticketId,
+          account: ticket.account,
+          target_role: "trainer",
+          recipient_name:
+            ticket.assignedTrainer ||
+            ticket.agentAcknowledgedBy ||
+            "PhilCare Trainer",
+          actor_name: operatorName,
+          actor_role: "QA Team Leader",
+          event_type: eventType,
+          title,
+          message: `${detail} [Action: ${actionStatus}]`,
+          status_label: actionStatus,
+          target_path: targetPath,
+          is_read: false,
+          created_at: nowIso,
+        });
+      } catch {
+        // Optional table fallback
+      }
+
+      try {
+        await fetch("/api/pulse-notify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            eventType,
+            ticketId: ticket.ticketId,
+            account: ticket.account,
+            agentName: ticket.agentName,
+            actorName: operatorName,
+            actorRole: "QA Team Leader",
+            recipientRole: "trainer",
+            recipientName:
+              ticket.assignedTrainer ||
+              ticket.agentAcknowledgedBy ||
+              "PhilCare Trainer",
+            statusLabel: actionStatus,
+            summary: title,
+            details: detail,
+            actionUrl: targetPath,
+          }),
+        });
+      } catch {
+        // Non-blocking notification hook
+      }
+    },
+    [supabase, operatorName]
+  );
 
   const loadData = useCallback(async () => {
     try {
@@ -395,6 +476,23 @@ export function NelsonQaTeamLeaderWorkspace() {
       }
       setTrainerStatusMap(nextTrainerMap);
 
+      const loggedIds = new Set<string>();
+      try {
+        const { data: coachingRows } = await supabase
+          .from("trainer_coaching_logs")
+          .select("ticket_id");
+        if (Array.isArray(coachingRows)) {
+          for (const c of coachingRows) {
+            if (c.ticket_id) {
+              loggedIds.add(String(c.ticket_id));
+            }
+          }
+        }
+      } catch {
+        // Optional table fallback
+      }
+      setCoachingLoggedTicketIds(loggedIds);
+
       const { data: rows, error } = await supabase
         .from("qa_audit_tickets")
         .select("*")
@@ -413,6 +511,11 @@ export function NelsonQaTeamLeaderWorkspace() {
             const tAgentName = String(r.agent_name ?? "Agent");
             const tCreatedAt = String(r.created_at ?? new Date().toISOString());
             const ackAt = r.agent_acknowledged_at ?? null;
+            const assignedTrainer =
+              r.assigned_trainer ||
+              r.trainer_name ||
+              r.agent_acknowledged_by ||
+              null;
 
             return {
               id: String(r.id ?? idx),
@@ -433,6 +536,13 @@ export function NelsonQaTeamLeaderWorkspace() {
               correctiveActionFlag: String(
                 r.corrective_action_flag ?? suggestProgressiveAction(occ)
               ),
+              assignedTrainer,
+              trainerCoachingLogged:
+                Boolean(r.coaching_logged_at) ||
+                Boolean(r.trainer_coaching_log_id) ||
+                loggedIds.has(String(r.ticket_id ?? "")),
+              coachingValidatedAt: r.coaching_validated_at ?? null,
+              coachingValidationStatus: r.coaching_validation_status ?? null,
               agentAcknowledgedAt: ackAt,
               agentAcknowledgedBy: r.agent_acknowledged_by ?? null,
               agentAcknowledgmentNote: r.agent_acknowledgment_note ?? null,
@@ -442,8 +552,7 @@ export function NelsonQaTeamLeaderWorkspace() {
                 agentAcknowledgedAt: ackAt,
                 trainerStatusMap: nextTrainerMap,
                 trainerCandidates: [
-                  r.assigned_trainer,
-                  r.trainer_name,
+                  assignedTrainer,
                   r.trainer_email,
                   r.agent_acknowledged_by,
                 ],
@@ -515,46 +624,95 @@ export function NelsonQaTeamLeaderWorkspace() {
 
   const universalActivities = useMemo<UniversalActivityNotification[]>(() => {
     const ticketActivities: UniversalActivityNotification[] = tickets.map(
-      (t) => ({
-        id: `ticket-${t.ticketId}-${t.ticketStatus}-occ${t.occurrenceNumber}`,
-        ticketId: t.ticketId,
-        account: t.account,
-        actorName: t.loggedByName || operatorName,
-        actorRole: "QA",
-        category:
-          t.ticketStatus === "Reopened" || t.occurrenceNumber > 1
-            ? "Reopen"
-            : "Audit Created",
-        title: `${t.ticketId} · ${t.account} (${t.agentName})`,
-        detail: `${t.issueCategory} (${t.priorityLevel}) — Status: ${t.ticketStatus} · Occurrence #${t.occurrenceNumber}`,
-        createdAt: t.createdAt,
-        targetPath: "/dashboard/intake",
-        source: "ticket",
-      })
+      (t) => {
+        const isReopen =
+          t.ticketStatus === "Reopened" || t.occurrenceNumber > 1;
+        const isCoachingReady =
+          Boolean(t.agentAcknowledgedAt) ||
+          Boolean(t.trainerCoachingLogged) ||
+          coachingLoggedTicketIds.has(t.ticketId) ||
+          t.ticketStatus.toLowerCase().includes("coaching") ||
+          t.ticketStatus.toLowerCase().includes("acknowledged");
+
+        const focusParam = isReopen
+          ? "reopen"
+          : isCoachingReady
+          ? "validate_coaching"
+          : "acknowledge";
+
+        const category: UniversalActivityNotification["category"] = isReopen
+          ? "Reopen"
+          : isCoachingReady || Boolean(t.coachingValidatedAt)
+          ? "Coaching Update"
+          : "Audit Created";
+
+        const stageLabel = isReopen
+          ? "Reopen"
+          : t.coachingValidatedAt
+          ? "Coaching Validated"
+          : isCoachingReady
+          ? "Coaching Log Ready"
+          : "Audit Created";
+
+        return {
+          id: `ticket-${t.ticketId}-${t.ticketStatus}-occ${t.occurrenceNumber}`,
+          ticketId: t.ticketId,
+          account: t.account,
+          actorName: t.loggedByName || operatorName,
+          actorRole: "QA",
+          category,
+          title: `${t.ticketId} · ${t.account} (${t.agentName})`,
+          detail: `${stageLabel} — ${t.issueCategory} (${t.priorityLevel}) · Status: ${t.ticketStatus} · Occurrence #${t.occurrenceNumber}`,
+          createdAt: t.createdAt,
+          targetPath: `/dashboard/intake?ticket=${encodeURIComponent(
+            t.ticketId
+          )}&focus=${focusParam}`,
+          source: "ticket",
+        };
+      }
     );
 
     const logActivities: UniversalActivityNotification[] = interventionLogs.map(
-      (log, i) => ({
-        id: `int-log-${log.ticket_id}-${log.entry_type ?? "entry"}-${i}`,
-        ticketId: log.ticket_id,
-        account: log.account || "Philcare",
-        actorName: log.actor_name || operatorName,
-        actorRole: log.actor_role || "QA",
-        category: "Intervention",
-        title: `${log.ticket_id} · Training Intervention`,
-        detail:
-          log.notes ||
-          `Intervention logged on ${log.ticket_id} by ${log.actor_name || operatorName}`,
-        createdAt: log.created_at || new Date().toISOString(),
-        targetPath: "/dashboard/intake",
-      })
+      (log, i) => {
+        const isCompletedOrValidated =
+          log.entry_type === "INTERVENTION_COMPLETED" ||
+          log.entry_type === "CLOSED";
+        const focusParam = isCompletedOrValidated
+          ? "validate_coaching"
+          : "intervention";
+
+        return {
+          id: `int-log-${log.ticket_id}-${log.entry_type ?? "entry"}-${i}`,
+          ticketId: log.ticket_id,
+          account: log.account || "Philcare",
+          actorName: log.actor_name || operatorName,
+          actorRole: log.actor_role || "QA",
+          category: isCompletedOrValidated
+            ? "Coaching Update"
+            : "Intervention",
+          title: `${log.ticket_id} · ${
+            isCompletedOrValidated
+              ? "Coaching / Intervention Update"
+              : "Training Intervention"
+          }`,
+          detail:
+            log.notes ||
+            `Activity logged on ${log.ticket_id} by ${
+              log.actor_name || operatorName
+            }`,
+          createdAt: log.created_at || new Date().toISOString(),
+          targetPath: `/dashboard/intake?ticket=${encodeURIComponent(
+            log.ticket_id
+          )}&focus=${focusParam}`,
+        };
+      }
     );
 
     return [...logActivities, ...ticketActivities].sort(
       (a, b) =>
         new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-  }, [tickets, interventionLogs, operatorName]);
+  }, [tickets, interventionLogs, operatorName, coachingLoggedTicketIds]);
 
   const visibleTickets = useMemo(() => {
     let list = tickets;
@@ -585,7 +743,8 @@ export function NelsonQaTeamLeaderWorkspace() {
       else if (
         s.includes("progress") ||
         s.includes("acknowledged") ||
-        s.includes("intervention")
+        s.includes("intervention") ||
+        s.includes("coaching")
       ) {
         inProgress += 1;
       } else {
@@ -634,6 +793,148 @@ export function NelsonQaTeamLeaderWorkspace() {
       })),
     [tickets, threadHistoryByTicket]
   );
+
+  const canValidateCoachingLog = (row: QaSavedTicketRow): boolean => {
+    const s = (row.ticketStatus || "").toLowerCase();
+    return (
+      Boolean(row.agentAcknowledgedAt) ||
+      Boolean(row.trainerCoachingLogged) ||
+      coachingLoggedTicketIds.has(row.ticketId) ||
+      s.includes("acknowledged") ||
+      s.includes("coaching") ||
+      s.includes("validated") ||
+      s === "closed"
+    );
+  };
+
+  const openValidateModal = (row: QaSavedTicketRow) => {
+    setValidateTarget(row);
+    setPostValidationAction(
+      row.priorityLevel === "High" ? "REQUIRE_INTERVENTION" : "CLOSE_TICKET"
+    );
+    setValidationComments("");
+  };
+
+  const handleConfirmValidateCoaching = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validateTarget) return;
+    setValidateSubmitting(true);
+
+    const nowIso = new Date().toISOString();
+    const trainerLabel =
+      validateTarget.assignedTrainer ||
+      validateTarget.agentAcknowledgedBy ||
+      "Assigned Trainer";
+    const cleanedComment =
+      validationComments.trim() ||
+      `Coaching log validated by ${operatorName} following acknowledgement by ${trainerLabel}.`;
+
+    const nextTicketStatus =
+      postValidationAction === "CLOSE_TICKET"
+        ? "Closed"
+        : postValidationAction === "REQUIRE_INTERVENTION"
+        ? "Intervention Needed"
+        : "Coaching Validated";
+
+    const actionSummaryLabel =
+      postValidationAction === "CLOSE_TICKET"
+        ? "Validated & Ticket Closed"
+        : postValidationAction === "REQUIRE_INTERVENTION"
+        ? "Validated — Follow-Up Intervention Required"
+        : "Validated — Kept Open for Monitoring";
+
+    try {
+      await supabase
+        .from("qa_audit_tickets")
+        .update({
+          ticket_status: nextTicketStatus,
+          coaching_validated_at: nowIso,
+          coaching_validated_by: operatorName,
+          coaching_validation_status: actionSummaryLabel,
+          coaching_validation_notes: cleanedComment,
+          intervention_required: postValidationAction === "REQUIRE_INTERVENTION",
+        })
+        .eq("ticket_id", validateTarget.ticketId);
+    } catch {
+      // Keep local state updated
+    }
+
+    try {
+      await supabase.from("ticket_thread_entries").insert({
+        ticket_id: validateTarget.ticketId,
+        entry_type: `Coaching Validated (${actionSummaryLabel})`,
+        occurrence_number: validateTarget.occurrenceNumber,
+        actor_name: operatorName,
+        actor_role: "QA Team Leader",
+        summary: `${cleanedComment} [Trainer: ${trainerLabel}]`,
+        created_at: nowIso,
+      });
+    } catch {
+      // Optional table
+    }
+
+    setTickets((prev) =>
+      prev.map((t) =>
+        t.ticketId === validateTarget.ticketId
+          ? {
+              ...t,
+              ticketStatus: nextTicketStatus,
+              coachingValidatedAt: nowIso,
+              coachingValidationStatus: actionSummaryLabel,
+              reasonCode:
+                nextTicketStatus === "Closed" ||
+                nextTicketStatus === "Coaching Validated"
+                  ? "ACKNOWLEDGED"
+                  : t.reasonCode,
+            }
+          : t
+      )
+    );
+
+    setThreadHistoryByTicket((prev) => ({
+      ...prev,
+      [validateTarget.ticketId]: [
+        ...(prev[validateTarget.ticketId] ?? []),
+        {
+          id: `validate-${Date.now()}`,
+          entryType: `Coaching Validated (${actionSummaryLabel})`,
+          occurrenceNumber: validateTarget.occurrenceNumber,
+          actorName: operatorName,
+          actorRole: "QA Team Leader",
+          notes: `${cleanedComment} — Notified ${trainerLabel}`,
+          createdAt: nowIso,
+        },
+      ],
+    }));
+
+    const targetPath = `/dashboard/coaching?ticket=${encodeURIComponent(
+      validateTarget.ticketId
+    )}&focus=${
+      postValidationAction === "REQUIRE_INTERVENTION"
+        ? "intervention"
+        : "validation_update"
+    }`;
+
+    await sendNotificationToTrainer({
+      ticket: validateTarget,
+      eventType:
+        postValidationAction === "CLOSE_TICKET"
+          ? "coaching_validated_closed"
+          : postValidationAction === "REQUIRE_INTERVENTION"
+          ? "coaching_validated_intervention"
+          : "coaching_validated",
+      title: `${validateTarget.ticketId} · Coaching Log Validated (${actionSummaryLabel})`,
+      detail: `${cleanedComment} (Trainer: ${trainerLabel})`,
+      actionStatus: actionSummaryLabel,
+      targetPath,
+    });
+
+    setFeedback(
+      `Validated coaching log for ${validateTarget.ticketId} (${actionSummaryLabel}) and notified ${trainerLabel}.`
+    );
+    setValidateSubmitting(false);
+    setValidateTarget(null);
+  };
 
   const openReopenModal = (row: QaSavedTicketRow) => {
     const nextOcc = Math.max(2, (row.occurrenceNumber ?? 1) + 1);
@@ -698,6 +999,7 @@ export function NelsonQaTeamLeaderWorkspace() {
               ticketStatus: "Reopened",
               occurrenceNumber: nextOccurrence,
               correctiveActionFlag: reopenActionFlag,
+              coachingValidatedAt: null,
               reasonCode: "PENDING_ACK",
             }
           : t
@@ -1090,7 +1392,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         </div>
 
         <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[800px] border-collapse text-left text-xs">
+          <table className="w-full min-w-[820px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 <th className="py-2.5 pr-3">Ticket ID</th>
@@ -1114,6 +1416,7 @@ export function NelsonQaTeamLeaderWorkspace() {
                 visibleTickets.map((t) => {
                   const tat = getTatSummary(t.priorityLevel);
                   const reasonMeta = REASON_ICON_META[t.reasonCode];
+                  const isReadyToValidate = canValidateCoachingLog(t);
 
                   return (
                     <tr key={t.id || t.ticketId} className="align-top">
@@ -1136,6 +1439,11 @@ export function NelsonQaTeamLeaderWorkspace() {
                             ? `Occ #${t.occurrenceNumber} · ${t.correctiveActionFlag}`
                             : t.correctiveActionFlag || "Coaching"}
                         </div>
+                        {t.coachingValidationStatus && (
+                          <div className="mt-0.5 text-[10px] font-medium text-emerald-700">
+                            {t.coachingValidationStatus}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-3 text-slate-700">{t.account}</td>
                       <td className="py-3 px-3">
@@ -1185,11 +1493,29 @@ export function NelsonQaTeamLeaderWorkspace() {
                         </div>
                       </td>
                       <td className="py-3 pl-3">
-                        <div className="flex flex-col items-start gap-2">
+                        <div className="flex flex-col items-start gap-1.5">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-[11px] text-slate-500">
-                              Awaiting Trainer
+                              {t.agentAcknowledgedAt
+                                ? "Trainer Acknowledged"
+                                : "Awaiting Trainer"}
                             </span>
+                            <button
+                              type="button"
+                              onClick={() => openValidateModal(t)}
+                              disabled={!isReadyToValidate}
+                              title={
+                                isReadyToValidate
+                                  ? "Validate coaching log based on assigned trainer acknowledgement"
+                                  : "Available once assigned trainer acknowledges / logs coaching"
+                              }
+                              className="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-45"
+                            >
+                              Validate Coaching Log
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               onClick={() => openInterventionModal(t)}
@@ -1197,15 +1523,15 @@ export function NelsonQaTeamLeaderWorkspace() {
                             >
                               Intervention Needed
                             </button>
-                          </div>
 
-                          <button
-                            type="button"
-                            onClick={() => openReopenModal(t)}
-                            className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
-                          >
-                            Reopen Thread
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => openReopenModal(t)}
+                              className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                            >
+                              Reopen Thread
+                            </button>
+                          </div>
                         </div>
                       </td>
                     </tr>
@@ -1216,6 +1542,107 @@ export function NelsonQaTeamLeaderWorkspace() {
           </table>
         </div>
       </section>
+
+      {validateTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Validate Coaching Log"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Validate Coaching Log — {validateTarget.ticketId}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Agent: <strong>{validateTarget.agentName}</strong> · Assigned
+                  Trainer:{" "}
+                  <strong>
+                    {validateTarget.assignedTrainer ||
+                      validateTarget.agentAcknowledgedBy ||
+                      "PhilCare Trainer"}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setValidateTarget(null)}
+                aria-label="Close validate coaching log modal"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleConfirmValidateCoaching(e)}
+              className="mt-4 space-y-4 text-xs"
+            >
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Action After Coaching Validation
+                </label>
+                <select
+                  value={postValidationAction}
+                  onChange={(e) =>
+                    setPostValidationAction(
+                      e.target.value as
+                        | "CLOSE_TICKET"
+                        | "MARK_VALIDATED_KEEP_OPEN"
+                        | "REQUIRE_INTERVENTION"
+                    )
+                  }
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                >
+                  <option value="CLOSE_TICKET">
+                    Close Ticket (Validated &amp; Closed)
+                  </option>
+                  <option value="MARK_VALIDATED_KEEP_OPEN">
+                    Mark Coaching Validated (Keep Open for Monitoring)
+                  </option>
+                  <option value="REQUIRE_INTERVENTION">
+                    Require Follow-Up Intervention
+                  </option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Validation Comments for Assigned Trainer
+                </label>
+                <textarea
+                  rows={3}
+                  value={validationComments}
+                  onChange={(e) => setValidationComments(e.target.value)}
+                  placeholder="Add validation remarks, closure confirmation, or follow-up instructions..."
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setValidateTarget(null)}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={validateSubmitting}
+                  className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {validateSubmitting
+                    ? "Validating..."
+                    : "Confirm & Notify Trainer"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {reopenTarget && (
         <div
@@ -1318,7 +1745,8 @@ export function NelsonQaTeamLeaderWorkspace() {
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
                   {interventionTarget.account} · {interventionTarget.agentName} ·{" "}
-                  {interventionTarget.issueCategory} ({interventionTarget.priorityLevel} Priority)
+                  {interventionTarget.issueCategory} (
+                  {interventionTarget.priorityLevel} Priority)
                 </p>
               </div>
               <button
