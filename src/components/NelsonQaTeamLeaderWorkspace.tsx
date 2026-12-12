@@ -8,7 +8,12 @@ import { QaRosterDrillDown } from "@/components/QaRosterDrillDown";
 import {
   AgentProfileModal,
   type AgentTicketSummary,
+  type TicketThreadHistoryItem,
 } from "@/components/AgentProfileModal";
+import {
+  UniversalNotificationBell,
+  type UniversalActivityNotification,
+} from "@/components/UniversalNotificationBell";
 import {
   InterventionLogEntry,
   QaSpecialistRosterItem,
@@ -16,45 +21,168 @@ import {
   matchesQaSpecialist,
 } from "@/lib/philcareWorkflow";
 import { exportQaTicketsToExcel, exportQaTicketsToPdf } from "@/lib/exportLogs";
-import {
-  UniversalNotificationBell,
-  type UniversalActivityNotification,
-} from "@/components/UniversalNotificationBell";
 
-type PendingReasonCode = "LEAVE" | "ABSENT" | "UNAVAILABLE" | "PENDING_ACK";
+type ReasonIconCode =
+  | "PENDING_ACK"
+  | "ACKNOWLEDGED"
+  | "VACATION_LEAVE"
+  | "ABSENT"
+  | "UNAVAILABLE";
 
-const PENDING_REASON_META: Record<
-  PendingReasonCode,
-  { label: string; badgeClass: string; icon: string }
-> = {
-  LEAVE: {
-    label: "Assignee on Leave",
-    badgeClass: "border-amber-300 bg-amber-50 text-amber-800",
-    icon: "🏖️",
+interface ReasonIconMeta {
+  code: ReasonIconCode;
+  label: string;
+  description: string;
+  badgeClass: string;
+}
+
+const REASON_ICON_META: Record<ReasonIconCode, ReasonIconMeta> = {
+  PENDING_ACK: {
+    code: "PENDING_ACK",
+    label: "Pending Acknowledgement / Log",
+    description:
+      "Submitted by QA; trainer has not acknowledged or acted yet. Stays bell until trainer takes action.",
+    badgeClass: "border-amber-300 bg-amber-50 text-amber-700",
+  },
+  ACKNOWLEDGED: {
+    code: "ACKNOWLEDGED",
+    label: "Trainer Acknowledged",
+    description:
+      "Trainer has received and acknowledged the ticket.",
+    badgeClass: "border-emerald-300 bg-emerald-50 text-emerald-700",
+  },
+  VACATION_LEAVE: {
+    code: "VACATION_LEAVE",
+    label: "Trainer / Assignee on Vacation Leave",
+    description:
+      "Active vacation leave recorded on trainer profile; switches back once they return to work.",
+    badgeClass: "border-sky-300 bg-sky-50 text-sky-700",
   },
   ABSENT: {
-    label: "Assignee Absent",
-    badgeClass: "border-rose-300 bg-rose-50 text-rose-800",
-    icon: "🚫",
+    code: "ABSENT",
+    label: "Trainer / Assignee Absent (Unresponsive)",
+    description:
+      "Trainer was unresponsive / took no action on the ticket across the day.",
+    badgeClass: "border-rose-300 bg-rose-50 text-rose-700",
   },
   UNAVAILABLE: {
-    label: "Assignee Unavailable",
-    badgeClass: "border-orange-300 bg-orange-50 text-orange-800",
-    icon: "⏳",
-  },
-  PENDING_ACK: {
-    label: "Pending Acknowledgement / Log",
-    badgeClass: "border-slate-300 bg-slate-100 text-slate-700",
-    icon: "🔔",
+    code: "UNAVAILABLE",
+    label: "Trainer Unavailable (Meetings / Line Tasks)",
+    description:
+      "Trainer has an active unavailability status due to meetings or urgent line tasks.",
+    badgeClass: "border-orange-300 bg-orange-50 text-orange-700",
   },
 };
 
-const PENDING_REASON_ORDER: PendingReasonCode[] = [
+const REASON_CYCLE_ORDER: ReasonIconCode[] = [
   "PENDING_ACK",
-  "LEAVE",
+  "ACKNOWLEDGED",
+  "VACATION_LEAVE",
   "ABSENT",
   "UNAVAILABLE",
 ];
+
+function StatusReasonIcon({
+  code,
+  className = "h-3.5 w-3.5",
+}: {
+  code: ReasonIconCode;
+  className?: string;
+}) {
+  if (code === "ACKNOWLEDGED") {
+    // Check-circle icon for trainer-acknowledged ticket
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className={className}
+        aria-hidden="true"
+      >
+        <circle cx="12" cy="12" r="9" />
+        <polyline points="8.5 12.5 11 15 15.5 9.5" />
+      </svg>
+    );
+  }
+
+  if (code === "VACATION_LEAVE") {
+    // Beach umbrella icon
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className={className}
+        aria-hidden="true"
+      >
+        <path d="M22 12a10.06 10.06 0 0 0-20 0Z" />
+        <path d="M12 12v8a2 2 0 0 0 4 0" />
+        <path d="M12 2v1" />
+      </svg>
+    );
+  }
+
+  if (code === "ABSENT") {
+    // Circle with dash in the middle (not present / absent)
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className={className}
+        aria-hidden="true"
+      >
+        <circle cx="12" cy="12" r="9" />
+        <line x1="8" y1="12" x2="16" y2="12" />
+      </svg>
+    );
+  }
+
+  if (code === "UNAVAILABLE") {
+    // Clock / busy indicator for meetings or immediate line tasks
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className={className}
+        aria-hidden="true"
+      >
+        <circle cx="12" cy="12" r="9" />
+        <polyline points="12 7 12 12 15.5 14" />
+      </svg>
+    );
+  }
+
+  // Default: Bell icon for Pending Acknowledgement / Log
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+      <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+    </svg>
+  );
+}
 
 interface QaSavedTicketRow {
   id: string;
@@ -76,31 +204,7 @@ interface QaSavedTicketRow {
   agentAcknowledgedAt?: string | null;
   agentAcknowledgedBy?: string | null;
   agentAcknowledgmentNote?: string | null;
-  pendingReasonCode?: PendingReasonCode;
-}
-
-interface AccountNotificationItem {
-  id: string;
-  ticketId: string;
-  account: string;
-  title: string;
-  detail: string;
-  createdAt: string;
-  isRead: boolean;
-}
-
-interface CoachingActivityRow {
-  id?: string | number;
-  ticket_id?: string;
-  account?: string;
-  account_code?: string;
-  trainer_name?: string;
-  actor_name?: string;
-  coaching_status?: string;
-  summary?: string;
-  qa_notes?: string;
-  created_at?: string;
-  coaching_date?: string;
+  reasonCode: ReasonIconCode;
 }
 
 const PRIORITY_GUIDE: Record<
@@ -138,22 +242,59 @@ function getTatSummary(priority: string): { ack: string; intervention: string } 
   return { ack: g.ackTat, intervention: g.interventionTat };
 }
 
-function BellIcon({ className = "h-4 w-4" }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-      <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-    </svg>
-  );
+function inferReasonCodeFromTicket(params: {
+  ticketStatus: string;
+  createdAt: string;
+  agentAcknowledgedAt?: string | null;
+  trainerLeaveMap: Record<string, "VACATION_LEAVE" | "UNAVAILABLE">;
+  agentName: string;
+}): ReasonIconCode {
+  const {
+    ticketStatus,
+    createdAt,
+    agentAcknowledgedAt,
+    trainerLeaveMap,
+    agentName,
+  } = params;
+
+  const statusLower = (ticketStatus || "").toLowerCase();
+  if (statusLower === "closed" || statusLower === "validated") {
+    return "ACKNOWLEDGED";
+  }
+
+  // If trainer/assignee logged vacation leave or unavailable status on profile
+  const profileStatus = trainerLeaveMap[agentName.trim().toLowerCase()];
+  if (profileStatus === "VACATION_LEAVE") {
+    return "VACATION_LEAVE";
+  }
+  if (profileStatus === "UNAVAILABLE") {
+    return "UNAVAILABLE";
+  }
+
+  // If trainer acknowledged or moved ticket forward
+  const isAcknowledged =
+    Boolean(agentAcknowledgedAt) ||
+    statusLower.includes("acknowledged") ||
+    statusLower.includes("progress") ||
+    statusLower.includes("coaching");
+
+  if (isAcknowledged) {
+    return "ACKNOWLEDGED";
+  }
+
+  // If unacknowledged & open/pending for >= 24 hours without action, automatically flag Absent
+  const createdMs = new Date(createdAt).getTime();
+  if (!Number.isNaN(createdMs) && Date.now() - createdMs >= 24 * 60 * 60 * 1000) {
+    return "ABSENT";
+  }
+
+  return "PENDING_ACK";
+}
+
+function suggestProgressiveAction(nextOccurrence: number): string {
+  if (nextOccurrence >= 3) return "NTE Recommended";
+  if (nextOccurrence === 2) return "Warning Recommended";
+  return "Coaching";
 }
 
 export function NelsonQaTeamLeaderWorkspace() {
@@ -178,16 +319,35 @@ export function NelsonQaTeamLeaderWorkspace() {
     useState<boolean>(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
 
+  // Reopen Thread & Training Intervention modal states
+  const [reopenTarget, setReopenTarget] = useState<QaSavedTicketRow | null>(
+    null
+  );
+  const [reopenNotes, setReopenNotes] = useState<string>("");
+  const [reopenActionFlag, setReopenActionFlag] =
+    useState<string>("Warning Recommended");
+  const [reopenSubmitting, setReopenSubmitting] = useState<boolean>(false);
+
+  const [interventionTarget, setInterventionTarget] =
+    useState<QaSavedTicketRow | null>(null);
+  const [rootCause, setRootCause] = useState<string>("Knowledge Gap");
+  const [workflowDecision, setWorkflowDecision] = useState<
+    "4A_TRAINING_REQUIRED" | "4B_ENDORSE_OPERATIONS"
+  >("4A_TRAINING_REQUIRED");
+  const [interventionNotes, setInterventionNotes] = useState<string>("");
+  const [interventionSubmitting, setInterventionSubmitting] =
+    useState<boolean>(false);
+
   const [tickets, setTickets] = useState<QaSavedTicketRow[]>([]);
   const [interventionLogs, setInterventionLogs] = useState<
     InterventionLogEntry[]
   >([]);
-  const [coachingActivity, setCoachingActivity] = useState<
-    CoachingActivityRow[]
-  >([]);
-  const [notifications, setNotifications] = useState<AccountNotificationItem[]>(
-    []
-  );
+  const [threadHistoryByTicket, setThreadHistoryByTicket] = useState<
+    Record<string, TicketThreadHistoryItem[]>
+  >({});
+  const [trainerLeaveMap, setTrainerLeaveMap] = useState<
+    Record<string, "VACATION_LEAVE" | "UNAVAILABLE">
+  >({});
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -205,6 +365,35 @@ export function NelsonQaTeamLeaderWorkspace() {
 
   const loadData = useCallback(async () => {
     try {
+      const nextLeaveMap: Record<string, "VACATION_LEAVE" | "UNAVAILABLE"> = {};
+      try {
+        const { data: profiles } = await supabase
+          .from("profiles")
+          .select("full_name, availability_status, leave_type, status");
+        if (Array.isArray(profiles)) {
+          for (const p of profiles) {
+            const nameKey = String(p.full_name ?? "")
+              .trim()
+              .toLowerCase();
+            if (!nameKey) continue;
+            const rawStatus = `${p.availability_status ?? ""} ${
+              p.leave_type ?? ""
+            } ${p.status ?? ""}`.toLowerCase();
+            if (rawStatus.includes("vacation") || rawStatus.includes("leave")) {
+              nextLeaveMap[nameKey] = "VACATION_LEAVE";
+            } else if (
+              rawStatus.includes("unavailable") ||
+              rawStatus.includes("meeting")
+            ) {
+              nextLeaveMap[nameKey] = "UNAVAILABLE";
+            }
+          }
+        }
+      } catch {
+        // Safe fallback if availability columns are not present
+      }
+      setTrainerLeaveMap(nextLeaveMap);
+
       const { data: rows, error } = await supabase
         .from("qa_audit_tickets")
         .select("*")
@@ -217,47 +406,46 @@ export function NelsonQaTeamLeaderWorkspace() {
               !r.account ||
               String(r.account).trim().toLowerCase() === "philcare"
           )
-          .map((r, idx) => ({
-            id: String(r.id ?? idx),
-            ticketId: String(r.ticket_id ?? `PHC-2026-000${idx + 1}`),
-            account: String(r.account ?? "Philcare"),
-            agentName: String(r.agent_name ?? "Agent"),
-            agentId: String(r.agent_id ?? "—"),
-            agentTenure: String(r.agent_tenure ?? "Regular"),
-            triggerSource: String(r.trigger_source ?? "Error"),
-            issueCategory: String(r.issue_category ?? "Process Error"),
-            priorityLevel: String(r.priority_level ?? "Medium"),
-            ticketStatus: String(r.ticket_status ?? "Open"),
-            callReference: String(r.call_reference ?? "N/A"),
-            qaNotes: String(r.qa_notes ?? ""),
-            loggedByName: String(r.logged_by_name ?? operatorName),
-            createdAt: String(r.created_at ?? new Date().toISOString()),
-            occurrenceNumber: Number(r.occurrence_number ?? 1),
-            correctiveActionFlag: String(
-              r.corrective_action_flag ?? "Coaching"
-            ),
-            agentAcknowledgedAt: r.agent_acknowledged_at ?? null,
-            agentAcknowledgedBy: r.agent_acknowledged_by ?? null,
-            agentAcknowledgmentNote: r.agent_acknowledgment_note ?? null,
-            pendingReasonCode: "PENDING_ACK",
-          }));
+          .map((r, idx) => {
+            const occ = Number(r.occurrence_number ?? r.reopened_count ?? 1);
+            const tStatus = String(r.ticket_status ?? "Open");
+            const tAgentName = String(r.agent_name ?? "Agent");
+            const tCreatedAt = String(r.created_at ?? new Date().toISOString());
+            const ackAt = r.agent_acknowledged_at ?? null;
 
-        setTickets(mapped);
-        setNotifications((prev) => {
-          const existingMap = new Map(prev.map((n) => [n.ticketId, n]));
-          return mapped.map((t) => {
-            const old = existingMap.get(t.ticketId);
             return {
-              id: old?.id ?? `notif-${t.ticketId}`,
-              ticketId: t.ticketId,
-              account: t.account,
-              title: `${t.ticketId} · ${t.account} (${t.agentName})`,
-              detail: `Logged by ${t.loggedByName} — ${t.issueCategory} (${t.priorityLevel})`,
-              createdAt: t.createdAt,
-              isRead: old?.isRead ?? false,
+              id: String(r.id ?? idx),
+              ticketId: String(r.ticket_id ?? `PHC-2026-000${idx + 1}`),
+              account: String(r.account ?? "Philcare"),
+              agentName: tAgentName,
+              agentId: String(r.agent_id ?? "—"),
+              agentTenure: String(r.agent_tenure ?? "Regular"),
+              triggerSource: String(r.trigger_source ?? "Error"),
+              issueCategory: String(r.issue_category ?? "Process Error"),
+              priorityLevel: String(r.priority_level ?? "Medium"),
+              ticketStatus: tStatus,
+              callReference: String(r.call_reference ?? "N/A"),
+              qaNotes: String(r.qa_notes ?? ""),
+              loggedByName: String(r.logged_by_name ?? operatorName),
+              createdAt: tCreatedAt,
+              occurrenceNumber: occ,
+              correctiveActionFlag: String(
+                r.corrective_action_flag ?? suggestProgressiveAction(occ)
+              ),
+              agentAcknowledgedAt: ackAt,
+              agentAcknowledgedBy: r.agent_acknowledged_by ?? null,
+              agentAcknowledgmentNote: r.agent_acknowledgment_note ?? null,
+              reasonCode: inferReasonCodeFromTicket({
+                ticketStatus: tStatus,
+                createdAt: tCreatedAt,
+                agentAcknowledgedAt: ackAt,
+                trainerLeaveMap: nextLeaveMap,
+                agentName: tAgentName,
+              }),
             };
           });
-        });
+
+        setTickets(mapped);
       }
 
       const { data: intRows } = await supabase
@@ -267,12 +455,31 @@ export function NelsonQaTeamLeaderWorkspace() {
         setInterventionLogs(intRows as InterventionLogEntry[]);
       }
 
-      const { data: coachingRows } = await supabase
-        .from("trainer_coaching_logs")
-        .select("*")
-        .order("created_at", { ascending: false });
-      if (Array.isArray(coachingRows)) {
-        setCoachingActivity(coachingRows as CoachingActivityRow[]);
+      try {
+        const { data: threadRows } = await supabase
+          .from("ticket_thread_entries")
+          .select("*")
+          .order("created_at", { ascending: true });
+        if (Array.isArray(threadRows)) {
+          const grouped: Record<string, TicketThreadHistoryItem[]> = {};
+          for (const tr of threadRows) {
+            const tid = String(tr.ticket_id ?? "");
+            if (!tid) continue;
+            if (!grouped[tid]) grouped[tid] = [];
+            grouped[tid].push({
+              id: String(tr.id ?? `${tid}-${grouped[tid].length}`),
+              entryType: String(tr.entry_type ?? "Follow-Up"),
+              occurrenceNumber: Number(tr.occurrence_number ?? 1),
+              actorName: String(tr.actor_name ?? operatorName),
+              actorRole: String(tr.actor_role ?? "QA"),
+              notes: String(tr.summary ?? tr.notes ?? ""),
+              createdAt: String(tr.created_at ?? new Date().toISOString()),
+            });
+          }
+          setThreadHistoryByTicket(grouped);
+        }
+      } catch {
+        // Optional table
       }
     } catch {
       // Keep current state if offline or table empty
@@ -301,18 +508,48 @@ export function NelsonQaTeamLeaderWorkspace() {
     };
   }, [tickets]);
 
-  const unreadCount = useMemo(
-    () => notifications.filter((n) => !n.isRead).length,
-    [notifications]
-  );
-
-  useEffect(() => {
-    window.dispatchEvent(
-      new CustomEvent("pulse:notifications-unread-count", {
-        detail: { count: unreadCount },
+  const universalActivities = useMemo<UniversalActivityNotification[]>(() => {
+    const ticketActivities: UniversalActivityNotification[] = tickets.map(
+      (t) => ({
+        id: `ticket-${t.ticketId}-${t.ticketStatus}-occ${t.occurrenceNumber}`,
+        ticketId: t.ticketId,
+        account: t.account,
+        actorName: t.loggedByName || operatorName,
+        actorRole: "QA",
+        category:
+          t.ticketStatus === "Reopened" || t.occurrenceNumber > 1
+            ? "Reopen"
+            : "Audit Created",
+        title: `${t.ticketId} · ${t.account} (${t.agentName})`,
+        detail: `${t.issueCategory} (${t.priorityLevel}) — Status: ${t.ticketStatus} · Occurrence #${t.occurrenceNumber}`,
+        createdAt: t.createdAt,
+        targetPath: "/dashboard/intake",
+        source: "ticket",
       })
     );
-  }, [unreadCount]);
+
+    const logActivities: UniversalActivityNotification[] = interventionLogs.map(
+      (log, i) => ({
+        id: `int-log-${log.ticket_id}-${log.entry_type ?? "entry"}-${i}`,
+        ticketId: log.ticket_id,
+        account: log.account || "Philcare",
+        actorName: log.actor_name || operatorName,
+        actorRole: log.actor_role || "QA",
+        category: "Intervention",
+        title: `${log.ticket_id} · Training Intervention`,
+        detail:
+          log.notes ||
+          `Intervention logged on ${log.ticket_id} by ${log.actor_name || operatorName}`,
+        createdAt: log.created_at || new Date().toISOString(),
+        targetPath: "/dashboard/intake",
+      })
+    );
+
+    return [...logActivities, ...ticketActivities].sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }, [tickets, interventionLogs, operatorName]);
 
   const visibleTickets = useMemo(() => {
     let list = tickets;
@@ -362,9 +599,9 @@ export function NelsonQaTeamLeaderWorkspace() {
       open,
       inProgress,
       closed,
-      reopenCount: coord.reopenCount,
-      interventionCount: coord.interventionCount,
-      followUpCount: coord.followUpCount,
+      reopenCount: coord.reopenNumber,
+      interventionCount: coord.interventionNumber,
+      followUpCount: coord.followUpNumber,
     };
   }, [visibleTickets, interventionLogs]);
 
@@ -387,21 +624,202 @@ export function NelsonQaTeamLeaderWorkspace() {
         agentAcknowledgedAt: t.agentAcknowledgedAt ?? null,
         agentAcknowledgedBy: t.agentAcknowledgedBy ?? null,
         agentAcknowledgmentNote: t.agentAcknowledgmentNote ?? null,
+        threadHistory: threadHistoryByTicket[t.ticketId] ?? [],
       })),
-    [tickets]
+    [tickets, threadHistoryByTicket]
   );
 
-  const handleCyclePendingReason = (ticketId: string) => {
+  const handleCycleReasonIcon = (ticketId: string) => {
     setTickets((prev) =>
       prev.map((t) => {
         if (t.ticketId !== ticketId) return t;
-        const current = t.pendingReasonCode ?? "PENDING_ACK";
-        const idx = PENDING_REASON_ORDER.indexOf(current);
-        const next =
-          PENDING_REASON_ORDER[(idx + 1) % PENDING_REASON_ORDER.length];
-        return { ...t, pendingReasonCode: next };
+        const idx = REASON_CYCLE_ORDER.indexOf(t.reasonCode);
+        const nextCode =
+          REASON_CYCLE_ORDER[(idx + 1) % REASON_CYCLE_ORDER.length];
+        return { ...t, reasonCode: nextCode };
       })
     );
+  };
+
+  const openReopenModal = (row: QaSavedTicketRow) => {
+    const nextOcc = Math.max(2, (row.occurrenceNumber ?? 1) + 1);
+    setReopenTarget(row);
+    setReopenNotes("");
+    setReopenActionFlag(suggestProgressiveAction(nextOcc));
+  };
+
+  const handleConfirmReopen = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reopenTarget) return;
+    setReopenSubmitting(true);
+
+    const nextOccurrence = Math.max(2, (reopenTarget.occurrenceNumber ?? 1) + 1);
+    const cleanedReason =
+      reopenNotes.trim() ||
+      `Follow-up audit #${nextOccurrence} for repeat ${reopenTarget.issueCategory} infraction.`;
+    const nowIso = new Date().toISOString();
+
+    try {
+      await supabase
+        .from("qa_audit_tickets")
+        .update({
+          ticket_status: "Reopened",
+          occurrence_number: nextOccurrence,
+          reopened_count: nextOccurrence - 1,
+          corrective_action_flag: reopenActionFlag,
+          reopen_reason: cleanedReason,
+          reopened_at: nowIso,
+          reopened_by: operatorName,
+        })
+        .eq("ticket_id", reopenTarget.ticketId);
+    } catch {
+      // Keep local state updated
+    }
+
+    try {
+      const { error: threadError } = await supabase
+        .from("ticket_thread_entries")
+        .insert({
+          ticket_id: reopenTarget.ticketId,
+          entry_type: `Follow-Up Audit (#${nextOccurrence})`,
+          occurrence_number: nextOccurrence,
+          actor_name: operatorName,
+          actor_role: "QA Team Leader",
+          summary: `${cleanedReason} [Action: ${reopenActionFlag}]`,
+          corrective_action_flag: reopenActionFlag,
+          created_at: nowIso,
+        });
+      if (threadError) {
+        console.warn("ticket_thread_entries insert warning:", threadError.message);
+      }
+    } catch {
+      // Optional table
+    }
+
+    setTickets((prev) =>
+      prev.map((t) =>
+        t.ticketId === reopenTarget.ticketId
+          ? {
+              ...t,
+              ticketStatus: "Reopened",
+              occurrenceNumber: nextOccurrence,
+              correctiveActionFlag: reopenActionFlag,
+              reasonCode: "PENDING_ACK",
+            }
+          : t
+      )
+    );
+
+    setThreadHistoryByTicket((prev) => ({
+      ...prev,
+      [reopenTarget.ticketId]: [
+        ...(prev[reopenTarget.ticketId] ?? []),
+        {
+          id: `reopen-${Date.now()}`,
+          entryType: `Follow-Up Audit (#${nextOccurrence})`,
+          occurrenceNumber: nextOccurrence,
+          actorName: operatorName,
+          actorRole: "QA Team Leader",
+          notes: `${cleanedReason} (${reopenActionFlag})`,
+          createdAt: nowIso,
+        },
+      ],
+    }));
+
+    setFeedback(
+      `Reopened ${reopenTarget.ticketId} as Occurrence #${nextOccurrence} (${reopenActionFlag}) for follow-up audit.`
+    );
+    setReopenSubmitting(false);
+    setReopenTarget(null);
+  };
+
+  const openInterventionModal = (row: QaSavedTicketRow) => {
+    setInterventionTarget(row);
+    setRootCause("Knowledge Gap");
+    setWorkflowDecision(
+      row.priorityLevel === "Low"
+        ? "4B_ENDORSE_OPERATIONS"
+        : "4A_TRAINING_REQUIRED"
+    );
+    setInterventionNotes("");
+  };
+
+  const handleConfirmIntervention = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!interventionTarget) return;
+    setInterventionSubmitting(true);
+
+    const isTrainingRequired = workflowDecision === "4A_TRAINING_REQUIRED";
+    const guide =
+      PRIORITY_GUIDE[interventionTarget.priorityLevel] ?? PRIORITY_GUIDE.Medium;
+    const summaryText =
+      interventionNotes.trim() ||
+      (isTrainingRequired
+        ? `Step 4A (Training Required): ${rootCause} on ${interventionTarget.issueCategory} (${interventionTarget.priorityLevel} Priority — Ack TAT: ${guide.ackTat}, Intervention TAT: ${guide.interventionTat}).`
+        : `Step 4B (Endorse to Operations): ${rootCause} on ${interventionTarget.issueCategory} — routed for coaching & operational monitoring.`);
+    const nowIso = new Date().toISOString();
+
+    const newLog: InterventionLogEntry = {
+      id: Date.now(),
+      ticket_id: interventionTarget.ticketId,
+      account: interventionTarget.account,
+      reopen_occurrence: interventionTarget.occurrenceNumber,
+      sequence_number: 1,
+      entry_type: isTrainingRequired
+        ? "INTERVENTION_ASSIGNED"
+        : "ENDORSED_OPERATIONS",
+      actor_name: operatorName,
+      actor_role: "QA Team Leader",
+      notes: summaryText,
+      created_at: nowIso,
+    };
+
+    try {
+      await supabase.from("qa_intervention_logs").insert({
+        ticket_id: interventionTarget.ticketId,
+        account: interventionTarget.account,
+        entry_type: newLog.entry_type,
+        actor_name: operatorName,
+        actor_role: "QA Team Leader",
+        notes: summaryText,
+        created_at: nowIso,
+      });
+    } catch {
+      // Keep local state updated
+    }
+
+    if (isTrainingRequired) {
+      try {
+        await supabase
+          .from("qa_audit_tickets")
+          .update({
+            ticket_status: "Intervention Needed",
+            intervention_required: true,
+          })
+          .eq("ticket_id", interventionTarget.ticketId);
+      } catch {
+        // Safe fallback
+      }
+    }
+
+    setInterventionLogs((prev) => [newLog, ...prev]);
+    if (isTrainingRequired) {
+      setTickets((prev) =>
+        prev.map((t) =>
+          t.ticketId === interventionTarget.ticketId
+            ? { ...t, ticketStatus: "Intervention Needed" }
+            : t
+        )
+      );
+    }
+
+    setFeedback(
+      isTrainingRequired
+        ? `Logged Training Intervention (Step 4A) for ${interventionTarget.ticketId} (${interventionTarget.priorityLevel} Priority · TAT: ${guide.interventionTat}).`
+        : `Logged Step 4B endorsement to Operations for ${interventionTarget.ticketId}.`
+    );
+    setInterventionSubmitting(false);
+    setInterventionTarget(null);
   };
 
   const handleCreateTicket = async (e: React.FormEvent) => {
@@ -415,7 +833,7 @@ export function NelsonQaTeamLeaderWorkspace() {
     const newId = `PHC-${new Date().getFullYear()}-${seq}`;
 
     const row: QaSavedTicketRow = {
-      id: newId,
+      id: `${Date.now()}`,
       ticketId: newId,
       account,
       agentName: agentName.trim(),
@@ -431,7 +849,13 @@ export function NelsonQaTeamLeaderWorkspace() {
       createdAt: nowIso,
       occurrenceNumber: 1,
       correctiveActionFlag: "Coaching",
-      pendingReasonCode: "PENDING_ACK",
+      reasonCode: inferReasonCodeFromTicket({
+        ticketStatus,
+        createdAt: nowIso,
+        agentAcknowledgedAt: null,
+        trainerLeaveMap,
+        agentName: agentName.trim(),
+      }),
     };
 
     try {
@@ -455,19 +879,6 @@ export function NelsonQaTeamLeaderWorkspace() {
     }
 
     setTickets((prev) => [row, ...prev]);
-    setNotifications((prev) => [
-      {
-        id: `notif-${row.ticketId}`,
-        ticketId: row.ticketId,
-        account: row.account,
-        title: `${row.ticketId} · ${row.account} (${row.agentName})`,
-        detail: `Logged by ${operatorName} — ${row.issueCategory} (${row.priorityLevel})`,
-        createdAt: nowIso,
-        isRead: false,
-      },
-      ...prev,
-    ]);
-
     setAgentName("");
     setAgentId("");
     setCallReference("");
@@ -477,77 +888,14 @@ export function NelsonQaTeamLeaderWorkspace() {
     setFeedback(`Created ${row.ticketId} for ${row.agentName}.`);
   };
 
-  const guide = PRIORITY_GUIDE[priorityLevel] ?? PRIORITY_GUIDE.Medium;
-
-  const universalActivities = useMemo<UniversalActivityNotification[]>(() => {
-    const items: UniversalActivityNotification[] = tickets.map((ticket) => ({
-      id: `ticket-${ticket.ticketId}-${ticket.ticketStatus}`,
-      ticketId: ticket.ticketId,
-      account: ticket.account,
-      actorName: ticket.loggedByName || operatorName,
-      actorRole: "QA",
-      category: "Audit Created",
-      title: `${ticket.ticketId} - ${ticket.agentName}`,
-      detail: `${ticket.issueCategory} · ${ticket.priorityLevel} priority · ${ticket.ticketStatus}`,
-      createdAt: ticket.createdAt,
-      targetPath: "/dashboard/intake",
-    }));
-
-    coachingActivity.forEach((row) => {
-      const ticketId = row.ticket_id?.trim();
-      if (!ticketId) return;
-      const recordKey =
-        row.id ||
-        `${row.created_at || row.coaching_date || "activity"}-${row.coaching_status || "update"}`;
-      items.push({
-        id: `coaching-${recordKey}-${ticketId}`,
-        ticketId,
-        account: row.account || row.account_code || "Philcare",
-        actorName:
-          row.trainer_name || row.actor_name || "Trainer",
-        actorRole: "Trainer",
-        category: "Coaching Update",
-        title: `${ticketId} - Coaching update`,
-        detail:
-          row.summary ||
-          row.qa_notes ||
-          row.coaching_status ||
-          "Coaching activity recorded.",
-        createdAt:
-          row.created_at ||
-          row.coaching_date ||
-          new Date().toISOString(),
-        targetPath: "/dashboard/coaching",
-      });
-    });
-
-    interventionLogs.forEach((row) => {
-      const isReopen = row.entry_type === "REOPENED";
-      items.push({
-        id: `intervention-${row.id}-${row.ticket_id}`,
-        ticketId: row.ticket_id,
-        account: row.account || "Philcare",
-        actorName: row.actor_name || operatorName,
-        actorRole: row.actor_role,
-        category: isReopen ? "Reopen" : "Intervention",
-        title: `${row.ticket_id} - ${
-          isReopen ? "Ticket reopened" : "Intervention activity"
-        }`,
-        detail: row.notes || row.entry_type,
-        createdAt: row.created_at,
-        targetPath: "/dashboard/intake",
-      });
-    });
-
-    return items.sort(
-      (a, b) =>
-        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
-  }, [coachingActivity, interventionLogs, operatorName, tickets]);
+  const intakeGuide = PRIORITY_GUIDE[priorityLevel] ?? PRIORITY_GUIDE.Medium;
+  const activeInterventionGuide = interventionTarget
+    ? PRIORITY_GUIDE[interventionTarget.priorityLevel] ?? PRIORITY_GUIDE.Medium
+    : PRIORITY_GUIDE.Medium;
 
   return (
     <div className="space-y-6">
-      {/* Top Session Header with Bell Icon directly below Reset Test Records */}
+      {/* Top Session Header with Universal Notification Bell below Reset Test Records */}
       <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
@@ -562,7 +910,7 @@ export function NelsonQaTeamLeaderWorkspace() {
             </p>
           </div>
 
-          <div className="relative flex flex-col items-end gap-2 self-start">
+          <div className="flex flex-col items-end gap-2 self-start">
             <button
               type="button"
               onClick={() => {
@@ -575,7 +923,10 @@ export function NelsonQaTeamLeaderWorkspace() {
               Reset Test Records
             </button>
 
-            <UniversalNotificationBell activities={universalActivities} />
+            <UniversalNotificationBell
+              activities={universalActivities}
+              defaultPath="/dashboard/intake"
+            />
           </div>
         </div>
 
@@ -614,18 +965,19 @@ export function NelsonQaTeamLeaderWorkspace() {
 
       {/* Assigned QA Specialist Roster (PhilCare) */}
       <QaRosterDrillDown
-        viewerRole="qa_team_leader"
-        viewerEmail={operatorEmail}
+        role="qa_team_leader"
+        operatorEmail={operatorEmail}
+        allowedAccounts={["PhilCare"]}
         tickets={tickets}
-        selectedSpecialistName={selectedSpecialist?.name ?? null}
-        onSelectSpecialist={(specialistName) =>
+        selectedSpecialist={selectedSpecialist}
+        onSelectSpecialist={(spec) =>
           setSelectedSpecialist(
-            specialistName
+            spec
               ? {
-                  name: specialistName,
+                  name: spec,
                   accountScope: "PhilCare",
-                  sharedEmail: "",
-                  matchNames: [specialistName],
+                  sharedEmail: "qa_philcare@gicf.ph",
+                  matchNames: [spec],
                 }
               : null
           )
@@ -759,7 +1111,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         </div>
 
         <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[780px] border-collapse text-left text-xs">
+          <table className="w-full min-w-[800px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 <th className="py-2.5 pr-3">Ticket ID</th>
@@ -782,10 +1134,7 @@ export function NelsonQaTeamLeaderWorkspace() {
               ) : (
                 visibleTickets.map((t) => {
                   const tat = getTatSummary(t.priorityLevel);
-                  const isClosed =
-                    t.ticketStatus === "Closed" || t.ticketStatus === "Validated";
-                  const reasonMeta =
-                    PENDING_REASON_META[t.pendingReasonCode ?? "PENDING_ACK"];
+                  const reasonMeta = REASON_ICON_META[t.reasonCode];
 
                   return (
                     <tr key={t.id || t.ticketId} className="align-top">
@@ -804,7 +1153,9 @@ export function NelsonQaTeamLeaderWorkspace() {
                           {t.ticketId}
                         </button>
                         <div className="mt-0.5 text-[11px] text-amber-700">
-                          Coaching
+                          {t.occurrenceNumber > 1
+                            ? `Occ #${t.occurrenceNumber} · ${t.correctiveActionFlag}`
+                            : t.correctiveActionFlag || "Coaching"}
                         </div>
                       </td>
                       <td className="py-3 px-3 text-slate-700">{t.account}</td>
@@ -845,47 +1196,36 @@ export function NelsonQaTeamLeaderWorkspace() {
                           <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
                             {t.ticketStatus}
                           </span>
-                          {!isClosed && (
-                            <button
-                              type="button"
-                              onClick={() => handleCyclePendingReason(t.ticketId)}
-                              title={`${reasonMeta.label} — click to switch reason indicator`}
-                              aria-label={`${reasonMeta.label} — click to switch reason indicator`}
-                              className={`inline-flex h-6 w-6 items-center justify-center rounded-md border text-xs ${reasonMeta.badgeClass}`}
-                            >
-                              {reasonMeta.icon}
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleCycleReasonIcon(t.ticketId)}
+                            title={`${reasonMeta.label} — ${reasonMeta.description}`}
+                            aria-label={`${reasonMeta.label} — ${reasonMeta.description}`}
+                            className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition ${reasonMeta.badgeClass}`}
+                          >
+                            <StatusReasonIcon code={t.reasonCode} />
+                          </button>
                         </div>
                       </td>
                       <td className="py-3 pl-3">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[11px] text-slate-500">
-                            Awaiting Trainer
-                          </span>
+                        <div className="flex flex-col items-start gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[11px] text-slate-500">
+                              Awaiting Trainer
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openInterventionModal(t)}
+                              className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                            >
+                              Intervention Needed
+                            </button>
+                          </div>
+
                           <button
                             type="button"
-                            onClick={() =>
-                              router.push(
-                                `/dashboard/intake?ticket=${encodeURIComponent(
-                                  t.ticketId
-                                )}&focus=intervention`
-                              )
-                            }
-                            className="rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
-                          >
-                            Intervention Needed
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              router.push(
-                                `/dashboard/intake?ticket=${encodeURIComponent(
-                                  t.ticketId
-                                )}&focus=reopen`
-                              )
-                            }
-                            className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                            onClick={() => openReopenModal(t)}
+                            className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
                           >
                             Reopen Thread
                           </button>
@@ -899,6 +1239,220 @@ export function NelsonQaTeamLeaderWorkspace() {
           </table>
         </div>
       </section>
+
+      {/* Reopen Thread Modal (Follow-Up Audit & Progressive Occurrence #) */}
+      {reopenTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Reopen Ticket Thread"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Reopen Thread — {reopenTarget.ticketId}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Repeat infraction follow-up for{" "}
+                  <strong>{reopenTarget.agentName}</strong> · Current Occurrence #
+                  {reopenTarget.occurrenceNumber} → Next Occurrence #
+                  {Math.max(2, (reopenTarget.occurrenceNumber ?? 1) + 1)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReopenTarget(null)}
+                aria-label="Close reopen thread modal"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleConfirmReopen(e)}
+              className="mt-4 space-y-4 text-xs"
+            >
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Progressive Action Flag
+                </label>
+                <select
+                  value={reopenActionFlag}
+                  onChange={(e) => setReopenActionFlag(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                >
+                  <option value="Coaching">Coaching</option>
+                  <option value="Warning Recommended">
+                    Warning Recommended
+                  </option>
+                  <option value="NTE Recommended">NTE Recommended</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Repeat Infraction / Follow-Up Audit Notes *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={reopenNotes}
+                  onChange={(e) => setReopenNotes(e.target.value)}
+                  placeholder="Describe the same infraction observed in follow-up audit..."
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReopenTarget(null)}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={reopenSubmitting}
+                  className="rounded-xl bg-amber-600 px-4 py-2 font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                >
+                  {reopenSubmitting ? "Reopening..." : "Confirm Reopen Thread"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* QA-to-Training Intervention Workflow Modal */}
+      {interventionTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Training Intervention Workflow"
+        >
+          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Training Intervention — {interventionTarget.ticketId}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {interventionTarget.account} · {interventionTarget.agentName} ·{" "}
+                  {interventionTarget.issueCategory} ({interventionTarget.priorityLevel} Priority)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInterventionTarget(null)}
+                aria-label="Close intervention modal"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-slate-800">
+              <div className="font-bold uppercase text-slate-900">
+                When to Require Training Intervention (
+                {interventionTarget.priorityLevel.toUpperCase()})
+              </div>
+              <p className="mt-1">
+                <strong>Requirement:</strong> {activeInterventionGuide.requirement}
+              </p>
+              <p className="mt-1">
+                <strong>Recommended Action:</strong> {activeInterventionGuide.action}
+              </p>
+              <p className="mt-1 text-[11px] font-semibold text-slate-700">
+                Ack TAT: {activeInterventionGuide.ackTat} · Intervention TAT:{" "}
+                {activeInterventionGuide.interventionTat}
+              </p>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleConfirmIntervention(e)}
+              className="mt-4 space-y-4 text-xs"
+            >
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Step 3 — Root Cause
+                </label>
+                <select
+                  value={rootCause}
+                  onChange={(e) => setRootCause(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                >
+                  <option value="Knowledge Gap">Knowledge Gap</option>
+                  <option value="Skill Gap">Skill Gap</option>
+                  <option value="Process Gap">Process Gap</option>
+                  <option value="Behavioral Concern">Behavioral Concern</option>
+                  <option value="Non-Adherence">Non-Adherence</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Step 4 — Workflow Decision
+                </label>
+                <select
+                  value={workflowDecision}
+                  onChange={(e) =>
+                    setWorkflowDecision(
+                      e.target.value as
+                        | "4A_TRAINING_REQUIRED"
+                        | "4B_ENDORSE_OPERATIONS"
+                    )
+                  }
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                >
+                  <option value="4A_TRAINING_REQUIRED">
+                    4A: Training Required — Refer to Training &amp; Validation
+                  </option>
+                  <option value="4B_ENDORSE_OPERATIONS">
+                    4B: Training Not Required — Endorse to Operations for Coaching
+                  </option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Intervention / Follow-Up Notes
+                </label>
+                <textarea
+                  rows={3}
+                  value={interventionNotes}
+                  onChange={(e) => setInterventionNotes(e.target.value)}
+                  placeholder="Add specific findings, training focus, or endorsement notes..."
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setInterventionTarget(null)}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={interventionSubmitting}
+                  className="rounded-xl bg-rose-600 px-4 py-2 font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                >
+                  {interventionSubmitting
+                    ? "Saving..."
+                    : "Submit Intervention Decision"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* QA Audit Intake Modal (Closed with X icon) */}
       {intakeModalOpen && (
@@ -1061,13 +1615,13 @@ export function NelsonQaTeamLeaderWorkspace() {
               <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-slate-800">
                 <div className="font-bold uppercase text-slate-900">
                   {priorityLevel.toUpperCase()} PRIORITY — TRAINING INTERVENTION
-                  GUIDE ({guide.ackTat} · {guide.interventionTat})
+                  GUIDE ({intakeGuide.ackTat} · {intakeGuide.interventionTat})
                 </div>
                 <p className="mt-1">
-                  <strong>Requirement:</strong> {guide.requirement}
+                  <strong>Requirement:</strong> {intakeGuide.requirement}
                 </p>
                 <p className="mt-1">
-                  <strong>Recommended Action:</strong> {guide.action}
+                  <strong>Recommended Action:</strong> {intakeGuide.action}
                 </p>
               </div>
 
