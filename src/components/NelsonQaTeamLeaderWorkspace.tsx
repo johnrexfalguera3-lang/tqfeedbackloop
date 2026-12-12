@@ -1,59 +1,91 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useActiveOperator } from "@/components/ActiveOperatorProvider";
 import { QaRosterDrillDown } from "@/components/QaRosterDrillDown";
+import {
+  AgentProfileModal,
+  type AgentTicketSummary,
+} from "@/components/AgentProfileModal";
 import {
   InterventionLogEntry,
   QaSpecialistRosterItem,
   computeCoordinatingCounts,
   matchesQaSpecialist,
 } from "@/lib/philcareWorkflow";
+import { exportQaTicketsToExcel, exportQaTicketsToPdf } from "@/lib/exportLogs";
 
-interface WorkspaceTicketRecord {
+type PendingReasonCode = "LEAVE" | "ABSENT" | "UNAVAILABLE" | "PENDING_ACK";
+
+const PENDING_REASON_META: Record<
+  PendingReasonCode,
+  { label: string; badgeClass: string; icon: string }
+> = {
+  LEAVE: {
+    label: "Assignee on Leave",
+    badgeClass: "border-amber-300 bg-amber-50 text-amber-800",
+    icon: "🏖️",
+  },
+  ABSENT: {
+    label: "Assignee Absent",
+    badgeClass: "border-rose-300 bg-rose-50 text-rose-800",
+    icon: "🚫",
+  },
+  UNAVAILABLE: {
+    label: "Assignee Unavailable",
+    badgeClass: "border-orange-300 bg-orange-50 text-orange-800",
+    icon: "⏳",
+  },
+  PENDING_ACK: {
+    label: "Pending Acknowledgement / Log",
+    badgeClass: "border-slate-300 bg-slate-100 text-slate-700",
+    icon: "🔔",
+  },
+};
+
+const PENDING_REASON_ORDER: PendingReasonCode[] = [
+  "PENDING_ACK",
+  "LEAVE",
+  "ABSENT",
+  "UNAVAILABLE",
+];
+
+interface QaSavedTicketRow {
   id: string;
-  ticket_id: string;
+  ticketId: string;
   account: string;
-  agent_name: string;
-  agent_id: string;
-  agent_tenure: string;
-  trigger_source: string;
-  issue_category: string;
-  priority_level: string;
-  ticket_status: string;
-  call_reference?: string | null;
-  qa_notes?: string | null;
-  acknowledged_at?: string | null;
-  acknowledged_by?: string | null;
-  pending_reason?: string | null;
-  logged_by_name?: string | null;
-  occurrence_number?: number | null;
-  created_at: string;
+  agentName: string;
+  agentId: string;
+  agentTenure: string;
+  triggerSource: string;
+  issueCategory: string;
+  priorityLevel: string;
+  ticketStatus: string;
+  callReference: string;
+  qaNotes: string;
+  loggedByName: string;
+  createdAt: string;
+  occurrenceNumber: number;
+  correctiveActionFlag: string;
+  agentAcknowledgedAt?: string | null;
+  agentAcknowledgedBy?: string | null;
+  agentAcknowledgmentNote?: string | null;
+  pendingReasonCode?: PendingReasonCode;
 }
 
-interface WorkspaceNotificationItem {
+interface AccountNotificationItem {
   id: string;
+  ticketId: string;
+  account: string;
   title: string;
-  message: string;
-  ticket_id?: string | null;
-  created_at: string;
-  read?: boolean;
+  detail: string;
+  createdAt: string;
+  isRead: boolean;
 }
 
-const ACCOUNTS = [
-  "Philcare",
-  "AMC",
-  "Amber",
-  "Healthway",
-  "Lazada PSC",
-  "Miravia",
-  "SPAVI",
-  "Watsons (L4)",
-  "Yakap",
-] as const;
-
-const PRIORITY_GUIDANCE: Record<
+const PRIORITY_GUIDE: Record<
   string,
   { ackTat: string; interventionTat: string; requirement: string; action: string }
 > = {
@@ -83,47 +115,13 @@ const PRIORITY_GUIDANCE: Record<
   },
 };
 
-function getUnclosedStatusIndicator(ticket: WorkspaceTicketRecord): string | null {
-  const status = (ticket.ticket_status || "").trim();
-  const lower = status.toLowerCase();
-
-  if (lower === "closed" || lower === "validated") {
-    return null;
-  }
-
-  if (ticket.pending_reason && ticket.pending_reason.trim().length > 0) {
-    return ticket.pending_reason.trim();
-  }
-
-  if (!ticket.acknowledged_at) {
-    return "Unacknowledged / Pending — assigned QA or Trainer has not acknowledged or submitted a log yet (e.g., on leave, absent, or unavailable).";
-  }
-
-  if (lower.includes("progress") || lower.includes("pending") || lower.includes("reopen")) {
-    return `Pending completion (${status || "Open"}) — awaiting coaching log, intervention update, or validation.`;
-  }
-
-  return `Unclosed (${status || "Open"}) — pending acknowledgement or action.`;
-}
-
-function classifyStatusBucket(
-  status?: string | null
-): "open" | "in_progress" | "closed" | "reopened" {
-  const s = (status || "").trim().toLowerCase();
-  if (s === "closed" || s === "validated") return "closed";
-  if (s === "reopened") return "reopened";
-  if (
-    s.includes("progress") ||
-    s.includes("acknowledged") ||
-    s.includes("intervention") ||
-    s.includes("validation")
-  ) {
-    return "in_progress";
-  }
-  return "open";
+function getTatSummary(priority: string): { ack: string; intervention: string } {
+  const g = PRIORITY_GUIDE[priority] ?? PRIORITY_GUIDE.Medium;
+  return { ack: g.ackTat, intervention: g.interventionTat };
 }
 
 export function NelsonQaTeamLeaderWorkspace() {
+  const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
   const { activeOperator, authEmail } = useActiveOperator();
 
@@ -136,26 +134,28 @@ export function NelsonQaTeamLeaderWorkspace() {
   ).trim();
 
   const [scopeMode, setScopeMode] = useState<"mine" | "all">("all");
-  const [intakeOpen, setIntakeOpen] = useState<boolean>(false);
-  const [notificationsOpen, setNotificationsOpen] = useState<boolean>(false);
-  const [agentProfilesOpen, setAgentProfilesOpen] = useState<boolean>(false);
-  const [selectedAgentName, setSelectedAgentName] = useState<string | null>(null);
   const [selectedSpecialist, setSelectedSpecialist] =
     useState<QaSpecialistRosterItem | null>(null);
-  const [expandedTicketId, setExpandedTicketId] = useState<string | null>(null);
 
-  const [tickets, setTickets] = useState<WorkspaceTicketRecord[]>([]);
+  // Pop-up modal states (no inline forms/drawers cluttering the dashboard)
+  const [intakeModalOpen, setIntakeModalOpen] = useState<boolean>(false);
+  const [notificationsModalOpen, setNotificationsModalOpen] =
+    useState<boolean>(false);
+  const [agentProfileModalOpen, setAgentProfileModalOpen] =
+    useState<boolean>(false);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+
+  const [tickets, setTickets] = useState<QaSavedTicketRow[]>([]);
   const [interventionLogs, setInterventionLogs] = useState<
     InterventionLogEntry[]
   >([]);
-  const [notifications, setNotifications] = useState<WorkspaceNotificationItem[]>(
+  const [notifications, setNotifications] = useState<AccountNotificationItem[]>(
     []
   );
-  const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
 
-  // QA Audit Intake Form state (no extra text input for unclosed reason)
+  // Intake Form Modal fields
   const [account, setAccount] = useState<string>("Philcare");
   const [agentTenure, setAgentTenure] = useState<string>("Regular");
   const [agentName, setAgentName] = useState<string>("");
@@ -167,129 +167,151 @@ export function NelsonQaTeamLeaderWorkspace() {
   const [callReference, setCallReference] = useState<string>("");
   const [qaNotes, setQaNotes] = useState<string>("");
 
-  const loadWorkspaceData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async () => {
     try {
-      const { data: ticketRows, error: ticketError } = await supabase
+      const { data: rows, error } = await supabase
         .from("qa_audit_tickets")
         .select("*")
         .order("created_at", { ascending: false });
 
-      if (!ticketError && Array.isArray(ticketRows)) {
-        setTickets(ticketRows as WorkspaceTicketRecord[]);
+      if (!error && Array.isArray(rows)) {
+        const mapped: QaSavedTicketRow[] = rows
+          .filter(
+            (r) =>
+              !r.account ||
+              String(r.account).trim().toLowerCase() === "philcare"
+          )
+          .map((r, idx) => ({
+            id: String(r.id ?? idx),
+            ticketId: String(r.ticket_id ?? `PHC-2026-000${idx + 1}`),
+            account: String(r.account ?? "Philcare"),
+            agentName: String(r.agent_name ?? "Agent"),
+            agentId: String(r.agent_id ?? "—"),
+            agentTenure: String(r.agent_tenure ?? "Regular"),
+            triggerSource: String(r.trigger_source ?? "Error"),
+            issueCategory: String(r.issue_category ?? "Process Error"),
+            priorityLevel: String(r.priority_level ?? "Medium"),
+            ticketStatus: String(r.ticket_status ?? "Open"),
+            callReference: String(r.call_reference ?? "N/A"),
+            qaNotes: String(r.qa_notes ?? ""),
+            loggedByName: String(r.logged_by_name ?? operatorName),
+            createdAt: String(r.created_at ?? new Date().toISOString()),
+            occurrenceNumber: Number(r.occurrence_number ?? 1),
+            correctiveActionFlag: String(
+              r.corrective_action_flag ?? "Coaching"
+            ),
+            agentAcknowledgedAt: r.agent_acknowledged_at ?? null,
+            agentAcknowledgedBy: r.agent_acknowledged_by ?? null,
+            agentAcknowledgmentNote: r.agent_acknowledgment_note ?? null,
+            pendingReasonCode: "PENDING_ACK",
+          }));
+
+        setTickets(mapped);
+        setNotifications((prev) => {
+          const existingMap = new Map(prev.map((n) => [n.ticketId, n]));
+          return mapped.map((t) => {
+            const old = existingMap.get(t.ticketId);
+            return {
+              id: old?.id ?? `notif-${t.ticketId}`,
+              ticketId: t.ticketId,
+              account: t.account,
+              title: `${t.ticketId} · ${t.account} (${t.agentName})`,
+              detail: `Logged by ${t.loggedByName} — ${t.issueCategory} (${t.priorityLevel})`,
+              createdAt: t.createdAt,
+              isRead: old?.isRead ?? false,
+            };
+          });
+        });
       }
 
-      const { data: intRows, error: intError } = await supabase
+      const { data: intRows } = await supabase
         .from("qa_intervention_logs")
         .select("*");
-
-      if (!intError && Array.isArray(intRows)) {
+      if (Array.isArray(intRows)) {
         setInterventionLogs(intRows as InterventionLogEntry[]);
       }
-
-      const { data: notifRows, error: notifError } = await supabase
-        .from("qa_notifications")
-        .select("*")
-        .order("created_at", { ascending: false });
-
-      if (!notifError && Array.isArray(notifRows)) {
-        setNotifications(notifRows as WorkspaceNotificationItem[]);
-      } else {
-        setNotifications([]);
-      }
     } catch {
-      setNotifications([]);
-    } finally {
-      setLoading(false);
+      // Keep current state if offline or table empty
     }
-  }, [supabase]);
+  }, [supabase, operatorName]);
 
   useEffect(() => {
-    void loadWorkspaceData();
-  }, [loadWorkspaceData]);
+    void loadData();
+  }, [loadData]);
 
-  // Listen to side-panel events: QA Audit Intake, Agent Profiles, and Notifications
+  // Side-panel pop-up triggers
   useEffect(() => {
-    const onOpenIntake = () => {
-      setIntakeOpen(true);
-      window.requestAnimationFrame(() => {
-        document
-          .getElementById("qa-audit-intake-section")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" });
-      });
-    };
-
-    const onOpenAgentProfiles = () => {
-      setAgentProfilesOpen(true);
-      window.requestAnimationFrame(() => {
-        document
-          .getElementById("qa-agent-profiles-panel")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" });
-      });
-    };
-
-    const onOpenNotifications = () => {
-      setNotificationsOpen((prev) => !prev);
-      window.requestAnimationFrame(() => {
-        document
-          .getElementById("qa-notifications-panel")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" });
-      });
+    const onOpenIntake = () => setIntakeModalOpen(true);
+    const onOpenNotifications = () => setNotificationsModalOpen(true);
+    const onOpenAgentProfiles = (event: Event) => {
+      const custom = event as CustomEvent<{ agentId?: string }>;
+      setSelectedAgentId(custom.detail?.agentId ?? tickets[0]?.agentId ?? null);
+      setAgentProfileModalOpen(true);
     };
 
     window.addEventListener("pulse:open-qa-intake", onOpenIntake);
-    window.addEventListener("pulse:open-agent-profiles", onOpenAgentProfiles);
     window.addEventListener("pulse:open-notifications", onOpenNotifications);
+    window.addEventListener("pulse:open-agent-profiles", onOpenAgentProfiles);
 
     return () => {
       window.removeEventListener("pulse:open-qa-intake", onOpenIntake);
-      window.removeEventListener("pulse:open-agent-profiles", onOpenAgentProfiles);
       window.removeEventListener("pulse:open-notifications", onOpenNotifications);
+      window.removeEventListener("pulse:open-agent-profiles", onOpenAgentProfiles);
     };
-  }, []);
+  }, [tickets]);
+
+  const unreadCount = useMemo(
+    () => notifications.filter((n) => !n.isRead).length,
+    [notifications]
+  );
+
+  // Sync unread count to any badge listening in the side panel (0 hides badge)
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("pulse:notifications-unread-count", {
+        detail: { count: unreadCount },
+      })
+    );
+  }, [unreadCount]);
 
   const visibleTickets = useMemo(() => {
-    const philcareScoped = tickets.filter((t) => {
-      const acc = (t.account || "").trim().toLowerCase();
-      return !acc || acc === "philcare";
-    });
-
-    let scoped = philcareScoped;
+    let list = tickets;
     if (scopeMode === "mine") {
-      const lowerName = operatorName.toLowerCase();
-      scoped = philcareScoped.filter(
-        (t) => (t.logged_by_name || "").trim().toLowerCase() === lowerName
+      const lower = operatorName.toLowerCase();
+      list = list.filter(
+        (t) => (t.loggedByName || "").trim().toLowerCase() === lower
       );
     }
-
     if (selectedSpecialist) {
-      scoped = scoped.filter((t) =>
-        matchesQaSpecialist(t.logged_by_name, selectedSpecialist)
+      list = list.filter((t) =>
+        matchesQaSpecialist(t.loggedByName, selectedSpecialist)
       );
     }
-
-    return scoped;
+    return list;
   }, [tickets, scopeMode, operatorName, selectedSpecialist]);
 
-  // Single source of truth for the single summary counter row
-  const summaryCounts = useMemo(() => {
+  const summary = useMemo(() => {
     let open = 0;
     let inProgress = 0;
     let closed = 0;
     let reopenedTickets = 0;
 
     for (const t of visibleTickets) {
-      const bucket = classifyStatusBucket(t.ticket_status);
-      if (bucket === "closed") closed += 1;
-      else if (bucket === "in_progress") inProgress += 1;
-      else open += 1;
-
-      if (bucket === "reopened" || (t.occurrence_number ?? 1) > 1) {
-        reopenedTickets += 1;
+      const s = (t.ticketStatus || "").toLowerCase();
+      if (s === "closed" || s === "validated") closed += 1;
+      else if (
+        s.includes("progress") ||
+        s.includes("acknowledged") ||
+        s.includes("intervention")
+      ) {
+        inProgress += 1;
+      } else {
+        open += 1;
       }
+      if (s === "reopened" || t.occurrenceNumber > 1) reopenedTickets += 1;
     }
 
-    const visibleIds = new Set(visibleTickets.map((t) => t.ticket_id));
+    const visibleIds = new Set(visibleTickets.map((t) => t.ticketId));
     const scopedLogs = interventionLogs.filter((l) =>
       visibleIds.has(l.ticket_id)
     );
@@ -306,188 +328,170 @@ export function NelsonQaTeamLeaderWorkspace() {
     };
   }, [visibleTickets, interventionLogs]);
 
-  // Group audited agents and their tickets for the Agent Profiles view
-  const auditedAgents = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        agentName: string;
-        agentId: string;
-        account: string;
-        tickets: WorkspaceTicketRecord[];
-      }
-    >();
+  const profileTickets = useMemo<AgentTicketSummary[]>(
+    () =>
+      tickets.map((t) => ({
+        ticketId: t.ticketId,
+        account: t.account,
+        agentName: t.agentName,
+        agentId: t.agentId,
+        agentTenure: t.agentTenure,
+        triggerSource: t.triggerSource,
+        issueCategory: t.issueCategory,
+        priorityLevel: t.priorityLevel,
+        ticketStatus: t.ticketStatus,
+        qaNotes: t.qaNotes,
+        createdAt: t.createdAt,
+        occurrenceNumber: t.occurrenceNumber,
+        correctiveActionFlag: t.correctiveActionFlag,
+        agentAcknowledgedAt: t.agentAcknowledgedAt ?? null,
+        agentAcknowledgedBy: t.agentAcknowledgedBy ?? null,
+        agentAcknowledgmentNote: t.agentAcknowledgmentNote ?? null,
+      })),
+    [tickets]
+  );
 
-    for (const t of visibleTickets) {
-      const key = `${(t.agent_name || "Unknown Agent").trim()}::${(
-        t.agent_id || ""
-      ).trim()}`;
-      const existing = map.get(key);
-      if (existing) {
-        existing.tickets.push(t);
-      } else {
-        map.set(key, {
-          agentName: t.agent_name || "Unknown Agent",
-          agentId: t.agent_id || "—",
-          account: t.account || "Philcare",
-          tickets: [t],
-        });
-      }
-    }
-
-    return Array.from(map.values());
-  }, [visibleTickets]);
-
-  const activeAgentProfile = useMemo(() => {
-    if (!auditedAgents.length) return null;
-    if (!selectedAgentName) return auditedAgents[0];
-    return (
-      auditedAgents.find((a) => a.agentName === selectedAgentName) ||
-      auditedAgents[0]
+  const handleOpenNotificationTicket = (item: AccountNotificationItem) => {
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n))
     );
-  }, [auditedAgents, selectedAgentName]);
+    setNotificationsModalOpen(false);
+    router.push(`/dashboard/intake?ticket=${encodeURIComponent(item.ticketId)}`);
+  };
 
-  const handleAcknowledgeAgentTicket = (ticketId: string) => {
-    const nowIso = new Date().toISOString();
+  const handleToggleNotificationRead = (id: string) => {
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, isRead: !n.isRead } : n))
+    );
+  };
+
+  const handleCyclePendingReason = (ticketId: string) => {
     setTickets((prev) =>
-      prev.map((t) =>
-        t.ticket_id === ticketId
-          ? {
-              ...t,
-              acknowledged_at: nowIso,
-              acknowledged_by: t.agent_name,
-            }
-          : t
-      )
+      prev.map((t) => {
+        if (t.ticketId !== ticketId) return t;
+        const current = t.pendingReasonCode ?? "PENDING_ACK";
+        const idx = PENDING_REASON_ORDER.indexOf(current);
+        const next =
+          PENDING_REASON_ORDER[(idx + 1) % PENDING_REASON_ORDER.length];
+        return { ...t, pendingReasonCode: next };
+      })
     );
-    setStatusMessage(`Acknowledgment recorded for ticket ${ticketId}.`);
   };
 
-  const handleResetTestRecords = async () => {
-    setStatusMessage(null);
-    setSelectedSpecialist(null);
-    setScopeMode("all");
-    await loadWorkspaceData();
-    setStatusMessage("Refreshed workspace logs and cleared specialist filter.");
-  };
-
-  const handleCreateAuditTicket = async (e: React.FormEvent) => {
+  const handleCreateTicket = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!agentName.trim()) {
-      setStatusMessage("Please enter Agent Name before creating a QA ticket.");
-      return;
-    }
-
+    if (!agentName.trim()) return;
     setSubmitting(true);
-    setStatusMessage(null);
+    setFeedback(null);
 
     const nowIso = new Date().toISOString();
     const seq = String(tickets.length + 1).padStart(4, "0");
-    const generatedId = `PHC-${new Date().getFullYear()}-${seq}`;
+    const newId = `PHC-${new Date().getFullYear()}-${seq}`;
 
-    const newTicket: WorkspaceTicketRecord = {
+    const row: QaSavedTicketRow = {
       id: `${Date.now()}`,
-      ticket_id: generatedId,
+      ticketId: newId,
       account,
-      agent_name: agentName.trim(),
-      agent_id: agentId.trim() || "PHC-AGENT",
-      agent_tenure: agentTenure,
-      trigger_source: triggerSource,
-      issue_category: issueCategory,
-      priority_level: priorityLevel,
-      ticket_status: ticketStatus,
-      call_reference: callReference.trim() || null,
-      qa_notes: qaNotes.trim() || null,
-      acknowledged_at: null,
-      acknowledged_by: null,
-      pending_reason: null,
-      logged_by_name: operatorName,
-      occurrence_number: 1,
-      created_at: nowIso,
+      agentName: agentName.trim(),
+      agentId: agentId.trim() || "PHC-AGENT",
+      agentTenure,
+      triggerSource,
+      issueCategory,
+      priorityLevel,
+      ticketStatus,
+      callReference: callReference.trim() || "N/A",
+      qaNotes: qaNotes.trim(),
+      loggedByName: operatorName,
+      createdAt: nowIso,
+      occurrenceNumber: 1,
+      correctiveActionFlag: "Coaching",
+      pendingReasonCode: "PENDING_ACK",
     };
 
     try {
-      const { data, error } = await supabase
-        .from("qa_audit_tickets")
-        .insert({
-          ticket_id: generatedId,
-          account,
-          agent_name: newTicket.agent_name,
-          agent_id: newTicket.agent_id,
-          agent_tenure: newTicket.agent_tenure,
-          trigger_source: newTicket.trigger_source,
-          issue_category: newTicket.issue_category,
-          priority_level: newTicket.priority_level,
-          ticket_status: newTicket.ticket_status,
-          call_reference: newTicket.call_reference,
-          qa_notes: newTicket.qa_notes,
-          logged_by_name: operatorName,
-          created_at: nowIso,
-        })
-        .select()
-        .single();
-
-      if (!error && data) {
-        setTickets((prev) => [data as WorkspaceTicketRecord, ...prev]);
-      } else {
-        setTickets((prev) => [newTicket, ...prev]);
-      }
-
-      setAgentName("");
-      setAgentId("");
-      setCallReference("");
-      setQaNotes("");
-      setExpandedTicketId(generatedId);
-      setStatusMessage(`Created QA ticket ${generatedId} for ${newTicket.agent_name}.`);
+      await supabase.from("qa_audit_tickets").insert({
+        ticket_id: row.ticketId,
+        account: row.account,
+        agent_name: row.agentName,
+        agent_id: row.agentId,
+        agent_tenure: row.agentTenure,
+        trigger_source: row.triggerSource,
+        issue_category: row.issueCategory,
+        priority_level: row.priorityLevel,
+        ticket_status: row.ticketStatus,
+        call_reference: row.callReference,
+        qa_notes: row.qaNotes,
+        logged_by_name: operatorName,
+        created_at: nowIso,
+      });
     } catch {
-      setTickets((prev) => [newTicket, ...prev]);
-      setExpandedTicketId(generatedId);
-      setStatusMessage(`Created QA ticket ${generatedId}.`);
-    } finally {
-      setSubmitting(false);
+      // Keep local state if insert fails
     }
+
+    setTickets((prev) => [row, ...prev]);
+    setNotifications((prev) => [
+      {
+        id: `notif-${Date.now()}`,
+        ticketId: row.ticketId,
+        account: row.account,
+        title: `${row.ticketId} · ${row.account} (${row.agentName})`,
+        detail: `Logged by ${operatorName} — ${row.issueCategory} (${row.priorityLevel})`,
+        createdAt: nowIso,
+        isRead: false,
+      },
+      ...prev,
+    ]);
+
+    setAgentName("");
+    setAgentId("");
+    setCallReference("");
+    setQaNotes("");
+    setSubmitting(false);
+    setIntakeModalOpen(false);
+    setFeedback(`Created ${row.ticketId} for ${row.agentName}.`);
   };
 
-  const activeGuidance =
-    PRIORITY_GUIDANCE[priorityLevel] ?? PRIORITY_GUIDANCE.Medium;
+  const guide = PRIORITY_GUIDE[priorityLevel] ?? PRIORITY_GUIDE.Medium;
 
   return (
     <div className="space-y-6">
-      {/* 1. Top Session Banner (No redundant Role badge, no extra Scroll button) */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      {/* Top Session Header (No redundant Role badge) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
               QA Team Leader Workspace
             </p>
-            <h1 className="mt-1 text-2xl font-bold text-slate-900 dark:text-white">
+            <h1 className="mt-1 text-2xl font-bold text-slate-900">
               Welcome, {operatorName}
             </h1>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            <p className="mt-1 text-sm text-slate-500">
               PhilCare QA audit intake and specialist oversight ({operatorEmail})
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void handleResetTestRecords()}
-              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
-            >
-              Reset Test Records
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedSpecialist(null);
+              setScopeMode("all");
+              void loadData();
+            }}
+            className="self-start rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+          >
+            Reset Test Records
+          </button>
         </div>
 
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
-          <div className="inline-flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+          <div className="inline-flex rounded-xl bg-slate-100 p-1">
             <button
               type="button"
               onClick={() => setScopeMode("mine")}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
                 scopeMode === "mine"
-                  ? "bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white"
-                  : "text-slate-600 hover:text-slate-900 dark:text-slate-300"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               My Logs &amp; Activities
@@ -495,182 +499,24 @@ export function NelsonQaTeamLeaderWorkspace() {
             <button
               type="button"
               onClick={() => setScopeMode("all")}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
                 scopeMode === "all"
-                  ? "bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white"
-                  : "text-slate-600 hover:text-slate-900 dark:text-slate-300"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               All Account Logs
             </button>
           </div>
 
-          <div className="text-xs text-slate-500 dark:text-slate-400">
-            Viewing as <strong className="text-slate-800 dark:text-slate-200">{operatorName}</strong>
-            {selectedSpecialist ? ` · Specialist: ${selectedSpecialist.name}` : ""}
+          <div className="text-xs text-slate-500">
+            Viewing as <strong>{operatorName}</strong>
+            {selectedSpecialist ? ` · ${selectedSpecialist.name}` : ""}
           </div>
         </div>
       </section>
 
-      {/* Notifications Drawer/Panel (only renders items that actually exist; no fake "1" badge) */}
-      {notificationsOpen && (
-        <section
-          id="qa-notifications-panel"
-          className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900"
-        >
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              Notifications ({notifications.length})
-            </h2>
-            <button
-              type="button"
-              onClick={() => setNotificationsOpen(false)}
-              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
-            >
-              Close
-            </button>
-          </div>
-          {notifications.length === 0 ? (
-            <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
-              No notifications right now.
-            </p>
-          ) : (
-            <div className="mt-3 space-y-2">
-              {notifications.map((n) => (
-                <div
-                  key={n.id}
-                  className="rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800"
-                >
-                  <div className="font-semibold text-slate-900 dark:text-white">
-                    {n.title}
-                  </div>
-                  <div className="mt-0.5 text-slate-600 dark:text-slate-300">
-                    {n.message}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Agent Profiles Panel (opened via side panel "Agent Profiles") */}
-      {agentProfilesOpen && (
-        <section
-          id="qa-agent-profiles-panel"
-          className="rounded-2xl border border-indigo-200 bg-white p-6 shadow-sm dark:border-indigo-900 dark:bg-slate-900"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
-            <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                Agent Profiles &amp; Audit Threads ({auditedAgents.length})
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Inspect audited agents, ticket IDs, ticket statuses, and audit/coaching acknowledgments.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setAgentProfilesOpen(false)}
-              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
-            >
-              Close Profiles
-            </button>
-          </div>
-
-          {auditedAgents.length === 0 ? (
-            <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
-              No audited agent records available yet. Create a QA ticket to view agent threads.
-            </p>
-          ) : (
-            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
-              <div className="space-y-2">
-                {auditedAgents.map((agent) => {
-                  const isActive = activeAgentProfile?.agentName === agent.agentName;
-                  return (
-                    <button
-                      key={`${agent.agentName}-${agent.agentId}`}
-                      type="button"
-                      onClick={() => setSelectedAgentName(agent.agentName)}
-                      className={`w-full rounded-xl border p-3 text-left transition ${
-                        isActive
-                          ? "border-indigo-500 bg-indigo-50/60 dark:bg-indigo-950/40"
-                          : "border-slate-200 hover:bg-slate-50 dark:border-slate-800"
-                      }`}
-                    >
-                      <div className="text-xs font-bold text-slate-900 dark:text-white">
-                        {agent.agentName}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-slate-500">
-                        ID: {agent.agentId} · {agent.account} · {agent.tickets.length} ticket(s)
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {activeAgentProfile && (
-                <div className="space-y-3 rounded-xl border border-slate-200 p-4 md:col-span-2 dark:border-slate-800">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                        {activeAgentProfile.agentName} ({activeAgentProfile.agentId})
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        Account: {activeAgentProfile.account}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    {activeAgentProfile.tickets.map((t) => (
-                      <div
-                        key={t.id || t.ticket_id}
-                        className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-bold text-indigo-700 dark:text-indigo-400">
-                            {t.ticket_id}
-                          </span>
-                          <span className="rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 border border-slate-200">
-                            {t.ticket_status || "Open"}
-                          </span>
-                        </div>
-                        <div className="mt-1 text-slate-700 dark:text-slate-300">
-                          Category: {t.issue_category} · Priority: {t.priority_level}
-                        </div>
-                        {t.qa_notes && (
-                          <div className="mt-1 text-slate-600 dark:text-slate-400">
-                            Notes: {t.qa_notes}
-                          </div>
-                        )}
-                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2 text-[11px]">
-                          <span className="text-slate-600 dark:text-slate-400">
-                            {t.acknowledged_at
-                              ? `Acknowledged by ${t.acknowledged_by || t.agent_name}`
-                              : "Pending Agent Acknowledgment"}
-                          </span>
-                          {!t.acknowledged_at && (
-                            <button
-                              type="button"
-                              onClick={() => handleAcknowledgeAgentTicket(t.ticket_id)}
-                              className="rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
-                            >
-                              Record Agent Acknowledgment
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* 2. Assigned QA Specialist Roster (PhilCare) */}
+      {/* Assigned QA Specialist Roster (PhilCare) */}
       <QaRosterDrillDown
         viewerRole="qa_team_leader"
         viewerEmail={operatorEmail}
@@ -689,390 +535,563 @@ export function NelsonQaTeamLeaderWorkspace() {
         }
       />
 
-      {/* 3. Single Live Summary Counter Row (Duplicate counter strip removed) */}
+      {/* Single Live Summary Counter Row */}
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="text-[11px] font-medium text-slate-500">
-            Total Tickets
-          </div>
-          <div className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
-            {summaryCounts.totalTickets}
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="text-[11px] text-slate-500">Total Tickets</div>
+          <div className="mt-1 text-xl font-bold text-slate-900">
+            {summary.totalTickets}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="text-[11px] font-medium text-slate-500">Open</div>
-          <div className="mt-1 text-xl font-bold text-amber-700 dark:text-amber-400">
-            {summaryCounts.open}
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="text-[11px] text-slate-500">Open</div>
+          <div className="mt-1 text-xl font-bold text-amber-700">
+            {summary.open}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="text-[11px] font-medium text-slate-500">
-            In Progress
-          </div>
-          <div className="mt-1 text-xl font-bold text-indigo-700 dark:text-indigo-400">
-            {summaryCounts.inProgress}
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="text-[11px] text-slate-500">In Progress</div>
+          <div className="mt-1 text-xl font-bold text-indigo-700">
+            {summary.inProgress}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="text-[11px] font-medium text-slate-500">Closed</div>
-          <div className="mt-1 text-xl font-bold text-emerald-700 dark:text-emerald-400">
-            {summaryCounts.closed}
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="text-[11px] text-slate-500">Closed</div>
+          <div className="mt-1 text-xl font-bold text-emerald-700">
+            {summary.closed}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="text-[11px] font-medium text-slate-500">
-            Reopen #
-          </div>
-          <div className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
-            {summaryCounts.reopenCount}
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="text-[11px] text-slate-500">Reopen #</div>
+          <div className="mt-1 text-xl font-bold text-slate-900">
+            {summary.reopenCount}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="text-[11px] font-medium text-slate-500">
-            Intervention #
-          </div>
-          <div className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
-            {summaryCounts.interventionCount}
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="text-[11px] text-slate-500">Intervention #</div>
+          <div className="mt-1 text-xl font-bold text-slate-900">
+            {summary.interventionCount}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="text-[11px] font-medium text-slate-500">
-            Follow-Up #
-          </div>
-          <div className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
-            {summaryCounts.followUpCount}
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="text-[11px] text-slate-500">Follow-Up #</div>
+          <div className="mt-1 text-xl font-bold text-slate-900">
+            {summary.followUpCount}
           </div>
         </div>
       </section>
 
-      {statusMessage && (
+      {feedback && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
-          {statusMessage}
+          {feedback}
         </div>
       )}
 
-      {/* 4. QA Audit Intake Form — Opened via Side Panel, with Close Form button when nothing to audit */}
-      {intakeOpen && (
-        <section
-          id="qa-audit-intake-section"
-          className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900"
-        >
-          <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
-            <div>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                QA Audit Intake Form
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Log a PhilCare QA audit ticket (&lt;ACCT&gt;-YYYY-NNNN).
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIntakeOpen(false)}
-              className="rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              Close Form
-            </button>
+      {/* Saved Tickets Table (Matches QA Saved Tickets layout + compact pending icon) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">
+              Saved Tickets ({visibleTickets.length})
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Most recent QA audit submissions for PhilCare
+            </p>
           </div>
 
-          <form
-            onSubmit={(e) => void handleCreateAuditTicket(e)}
-            className="mt-5 space-y-4"
-          >
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                exportQaTicketsToExcel(
+                  visibleTickets.map((t) => ({
+                    ticketId: t.ticketId,
+                    account: t.account,
+                    agentName: t.agentName,
+                    agentId: t.agentId,
+                    agentTenure: t.agentTenure,
+                    triggerSource: t.triggerSource,
+                    issueCategory: t.issueCategory,
+                    priorityLevel: t.priorityLevel,
+                    ticketStatus: t.ticketStatus,
+                    callReference: t.callReference,
+                    qaNotes: t.qaNotes,
+                    createdAt: t.createdAt,
+                    occurrenceNumber: t.occurrenceNumber,
+                    correctiveActionFlag: t.correctiveActionFlag,
+                    agentAcknowledgedAt: t.agentAcknowledgedAt ?? null,
+                    agentAcknowledgedBy: t.agentAcknowledgedBy ?? null,
+                  }))
+                )
+              }
+              disabled={visibleTickets.length === 0}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+            >
+              Export .xlsx
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                exportQaTicketsToPdf(
+                  visibleTickets.map((t) => ({
+                    ticketId: t.ticketId,
+                    account: t.account,
+                    agentName: t.agentName,
+                    agentId: t.agentId,
+                    agentTenure: t.agentTenure,
+                    triggerSource: t.triggerSource,
+                    issueCategory: t.issueCategory,
+                    priorityLevel: t.priorityLevel,
+                    ticketStatus: t.ticketStatus,
+                    callReference: t.callReference,
+                    qaNotes: t.qaNotes,
+                    createdAt: t.createdAt,
+                    occurrenceNumber: t.occurrenceNumber,
+                    correctiveActionFlag: t.correctiveActionFlag,
+                    agentAcknowledgedAt: t.agentAcknowledgedAt ?? null,
+                    agentAcknowledgedBy: t.agentAcknowledgedBy ?? null,
+                  }))
+                )
+              }
+              disabled={visibleTickets.length === 0}
+              className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              Export PDF
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full min-w-[780px] border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <th className="py-2.5 pr-3">Ticket ID</th>
+                <th className="py-2.5 px-3">Account</th>
+                <th className="py-2.5 px-3">Agent</th>
+                <th className="py-2.5 px-3">Category / Trigger</th>
+                <th className="py-2.5 px-3">Priority &amp; TAT</th>
+                <th className="py-2.5 px-3">Status</th>
+                <th className="py-2.5 pl-3">QA Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {visibleTickets.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-6 text-center text-slate-500">
+                    No PhilCare tickets found. Open QA Audit Intake from the side
+                    panel to create one.
+                  </td>
+                </tr>
+              ) : (
+                visibleTickets.map((t) => {
+                  const tat = getTatSummary(t.priorityLevel);
+                  const isClosed =
+                    t.ticketStatus === "Closed" || t.ticketStatus === "Validated";
+                  const reasonMeta =
+                    PENDING_REASON_META[t.pendingReasonCode ?? "PENDING_ACK"];
+
+                  return (
+                    <tr key={t.id || t.ticketId} className="align-top">
+                      <td className="py-3 pr-3">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            router.push(
+                              `/dashboard/intake?ticket=${encodeURIComponent(
+                                t.ticketId
+                              )}`
+                            )
+                          }
+                          className="font-bold text-indigo-700 hover:underline"
+                        >
+                          {t.ticketId}
+                        </button>
+                        <div className="mt-0.5 text-[11px] text-amber-700">
+                          Coaching
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 text-slate-700">{t.account}</td>
+                      <td className="py-3 px-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedAgentId(t.agentId);
+                            setAgentProfileModalOpen(true);
+                          }}
+                          className="font-semibold text-indigo-700 hover:underline"
+                        >
+                          {t.agentName}
+                        </button>
+                        <div className="text-[11px] text-slate-500">
+                          {t.agentId} · {t.agentTenure}
+                        </div>
+                      </td>
+                      <td className="py-3 px-3">
+                        <div className="font-medium text-slate-800">
+                          {t.issueCategory}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {t.triggerSource}
+                        </div>
+                      </td>
+                      <td className="py-3 px-3">
+                        <span className="inline-block rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                          {t.priorityLevel}
+                        </span>
+                        <div className="mt-1 text-[10px] leading-tight text-slate-500">
+                          <div>Ack: {tat.ack}</div>
+                          <div>TAT: {tat.intervention}</div>
+                        </div>
+                      </td>
+                      <td className="py-3 px-3">
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                            {t.ticketStatus}
+                          </span>
+                          {!isClosed && (
+                            <button
+                              type="button"
+                              onClick={() => handleCyclePendingReason(t.ticketId)}
+                              title={`${reasonMeta.label} — click to switch reason indicator`}
+                              aria-label={`${reasonMeta.label} — click to switch reason indicator`}
+                              className={`inline-flex h-6 w-6 items-center justify-center rounded-md border text-xs ${reasonMeta.badgeClass}`}
+                            >
+                              {reasonMeta.icon}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-3 pl-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] text-slate-500">
+                            Awaiting Trainer
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              router.push(
+                                `/dashboard/intake?ticket=${encodeURIComponent(
+                                  t.ticketId
+                                )}&focus=intervention`
+                              )
+                            }
+                            className="rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                          >
+                            Intervention Needed
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              router.push(
+                                `/dashboard/intake?ticket=${encodeURIComponent(
+                                  t.ticketId
+                                )}&focus=reopen`
+                              )
+                            }
+                            className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                          >
+                            Reopen Thread
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* POP-UP 1: QA Audit Intake Modal (Closed with X icon) */}
+      {intakeModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="QA Audit Intake Form"
+        >
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
               <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                  Account *
-                </label>
-                <select
-                  value={account}
-                  onChange={(e) => setAccount(e.target.value)}
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                >
-                  {ACCOUNTS.map((acc) => (
-                    <option key={acc} value={acc}>
-                      {acc}
-                    </option>
-                  ))}
-                </select>
+                <h2 className="text-lg font-bold text-slate-900">
+                  QA Audit Intake Form
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Log a PhilCare QA audit ticket (&lt;ACCT&gt;-YYYY-NNNN).
+                </p>
               </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                  Agent Tenure *
-                </label>
-                <select
-                  value={agentTenure}
-                  onChange={(e) => setAgentTenure(e.target.value)}
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                >
-                  <option value="Regular">Regular</option>
-                  <option value="New Hire / Nesting">New Hire / Nesting</option>
-                  <option value="Probationary">Probationary</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                  Agent Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={agentName}
-                  onChange={(e) => setAgentName(e.target.value)}
-                  placeholder="e.g., Juan Dela Cruz"
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                  Agent ID *
-                </label>
-                <input
-                  type="text"
-                  value={agentId}
-                  onChange={(e) => setAgentId(e.target.value)}
-                  placeholder="e.g., 2026070051"
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                  Trigger Source *
-                </label>
-                <select
-                  value={triggerSource}
-                  onChange={(e) => setTriggerSource(e.target.value)}
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                >
-                  <option value="Error">Error</option>
-                  <option value="QA Audit">QA Audit</option>
-                  <option value="Escalation / Complaint">
-                    Escalation / Complaint
-                  </option>
-                  <option value="Follow-Up Re-Audit">Follow-Up Re-Audit</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                  Issue Category *
-                </label>
-                <select
-                  value={issueCategory}
-                  onChange={(e) => setIssueCategory(e.target.value)}
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                >
-                  <option value="Process Error">Process Error</option>
-                  <option value="Markdowns">Markdowns</option>
-                  <option value="Complaints">Complaints</option>
-                  <option value="Call-outs">Call-outs</option>
-                  <option value="Charges">Charges</option>
-                  <option value="Compliance">Compliance</option>
-                  <option value="Documentation">Documentation</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                  Priority Level *
-                </label>
-                <select
-                  value={priorityLevel}
-                  onChange={(e) => setPriorityLevel(e.target.value)}
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                >
-                  <option value="High">High</option>
-                  <option value="Medium">Medium</option>
-                  <option value="Low">Low</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                  Ticket Status *
-                </label>
-                <select
-                  value={ticketStatus}
-                  onChange={(e) => setTicketStatus(e.target.value)}
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                >
-                  <option value="Open">Open</option>
-                  <option value="Ticket Acknowledged">Ticket Acknowledged</option>
-                  <option value="Ticket In Progress">Ticket In Progress</option>
-                  <option value="Closed">Closed</option>
-                  <option value="Validated">Validated</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-xs text-slate-800">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold uppercase tracking-wide text-slate-900">
-                  {priorityLevel.toUpperCase()} PRIORITY — TRAINING INTERVENTION GUIDE
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  <span className="rounded border border-slate-200 bg-white px-2 py-0.5 font-medium">
-                    Ack TAT: {activeGuidance.ackTat}
-                  </span>
-                  <span className="rounded border border-slate-200 bg-white px-2 py-0.5 font-medium">
-                    Intervention TAT: {activeGuidance.interventionTat}
-                  </span>
-                </div>
-              </div>
-              <p className="mt-2">
-                <strong>Requirement:</strong> {activeGuidance.requirement}
-              </p>
-              <p className="mt-1">
-                <strong>Recommended Action:</strong> {activeGuidance.action}
-              </p>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                Call Reference (Call ID, if available)
-              </label>
-              <input
-                type="text"
-                value={callReference}
-                onChange={(e) => setCallReference(e.target.value)}
-                placeholder="Call ID or N/A"
-                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                QA Notes *
-              </label>
-              <textarea
-                rows={3}
-                value={qaNotes}
-                onChange={(e) => setQaNotes(e.target.value)}
-                placeholder="Audit observations and coaching focus areas..."
-                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
-                onClick={() => setIntakeOpen(false)}
-                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                onClick={() => setIntakeModalOpen(false)}
+                aria-label="Close QA Audit Intake Form"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-sm font-bold text-slate-600 hover:bg-slate-100"
               >
-                Cancel / Close Form
-              </button>
-              <button
-                type="submit"
-                disabled={submitting}
-                className="rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
-              >
-                {submitting ? "Creating Ticket..." : "Create QA Ticket"}
+                ✕
               </button>
             </div>
-          </form>
-        </section>
+
+            <form
+              onSubmit={(e) => void handleCreateTicket(e)}
+              className="mt-4 space-y-4"
+            >
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Account *
+                  </label>
+                  <select
+                    value={account}
+                    onChange={(e) => setAccount(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value="Philcare">Philcare</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Agent Tenure *
+                  </label>
+                  <select
+                    value={agentTenure}
+                    onChange={(e) => setAgentTenure(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value="Regular">Regular</option>
+                    <option value="New Hire / Nesting">New Hire / Nesting</option>
+                    <option value="Probationary">Probationary</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Agent Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={agentName}
+                    onChange={(e) => setAgentName(e.target.value)}
+                    placeholder="e.g., Juan Dela Cruz"
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Agent ID *
+                  </label>
+                  <input
+                    type="text"
+                    value={agentId}
+                    onChange={(e) => setAgentId(e.target.value)}
+                    placeholder="e.g., 2026070051"
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Trigger Source *
+                  </label>
+                  <select
+                    value={triggerSource}
+                    onChange={(e) => setTriggerSource(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value="Error">Error</option>
+                    <option value="QA Audit">QA Audit</option>
+                    <option value="Escalation / Complaint">
+                      Escalation / Complaint
+                    </option>
+                    <option value="Follow-Up Re-Audit">Follow-Up Re-Audit</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Issue Category *
+                  </label>
+                  <select
+                    value={issueCategory}
+                    onChange={(e) => setIssueCategory(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value="Process Error">Process Error</option>
+                    <option value="Markdowns">Markdowns</option>
+                    <option value="Complaints">Complaints</option>
+                    <option value="Call-outs">Call-outs</option>
+                    <option value="Charges">Charges</option>
+                    <option value="Compliance">Compliance</option>
+                    <option value="Documentation">Documentation</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Priority Level *
+                  </label>
+                  <select
+                    value={priorityLevel}
+                    onChange={(e) => setPriorityLevel(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value="High">High</option>
+                    <option value="Medium">Medium</option>
+                    <option value="Low">Low</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Ticket Status *
+                  </label>
+                  <select
+                    value={ticketStatus}
+                    onChange={(e) => setTicketStatus(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value="Open">Open</option>
+                    <option value="Ticket Acknowledged">Ticket Acknowledged</option>
+                    <option value="Ticket In Progress">Ticket In Progress</option>
+                    <option value="Closed">Closed</option>
+                    <option value="Validated">Validated</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-slate-800">
+                <div className="font-bold uppercase text-slate-900">
+                  {priorityLevel.toUpperCase()} PRIORITY — TRAINING INTERVENTION
+                  GUIDE ({guide.ackTat} · {guide.interventionTat})
+                </div>
+                <p className="mt-1">
+                  <strong>Requirement:</strong> {guide.requirement}
+                </p>
+                <p className="mt-1">
+                  <strong>Recommended Action:</strong> {guide.action}
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Call Reference (Call ID, if available)
+                </label>
+                <input
+                  type="text"
+                  value={callReference}
+                  onChange={(e) => setCallReference(e.target.value)}
+                  placeholder="Call ID or N/A"
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  QA Notes *
+                </label>
+                <textarea
+                  rows={3}
+                  value={qaNotes}
+                  onChange={(e) => setQaNotes(e.target.value)}
+                  placeholder="Audit observations and coaching focus areas..."
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {submitting ? "Creating..." : "Create QA Ticket"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
-      {/* 5. PhilCare Audit Logs with Clickable Ticket ID, Full Details & Unclosed/Pending Indicator */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 dark:border-slate-800">
-          <h2 className="text-base font-bold text-slate-900 dark:text-white">
-            PhilCare Audit Logs ({visibleTickets.length})
-          </h2>
-          {!intakeOpen && (
-            <button
-              type="button"
-              onClick={() => setIntakeOpen(true)}
-              className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-            >
-              + Log QA Audit
-            </button>
-          )}
-        </div>
+      {/* POP-UP 2: Notifications Modal (Opens when Nelson clicks Notifications) */}
+      {notificationsModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Account Audit Notifications"
+        >
+          <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Notifications ({unreadCount} unread)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Audits logged on Philcare — click a ticket to open it and mark
+                  read.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNotificationsModalOpen(false)}
+                aria-label="Close Notifications"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-sm font-bold text-slate-600 hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
 
-        {loading ? (
-          <p className="mt-4 text-xs text-slate-500">Loading PhilCare audit logs...</p>
-        ) : visibleTickets.length === 0 ? (
-          <p className="mt-4 text-xs text-slate-500">
-            No PhilCare audit logs found for the current selection.
-          </p>
-        ) : (
-          <div className="mt-4 space-y-3">
-            {visibleTickets.map((ticket) => {
-              const isExpanded = expandedTicketId === ticket.ticket_id;
-              const unclosedIndicator = getUnclosedStatusIndicator(ticket);
-
-              return (
-                <div
-                  key={ticket.id || ticket.ticket_id}
-                  className="rounded-xl border border-slate-200 p-4 transition dark:border-slate-800"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedTicketId(isExpanded ? null : ticket.ticket_id)
-                      }
-                      className="cursor-pointer text-left text-xs font-bold text-indigo-700 hover:underline dark:text-indigo-400"
-                    >
-                      {ticket.ticket_id}
-                    </button>
-
-                    <span className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                      {ticket.ticket_status || "Open"}
-                    </span>
+            {notifications.length === 0 ? (
+              <p className="mt-4 text-xs text-slate-500">
+                No audit notifications for Philcare.
+              </p>
+            ) : (
+              <div className="mt-4 space-y-2.5">
+                {notifications.map((n) => (
+                  <div
+                    key={n.id}
+                    className={`rounded-xl border p-3.5 text-xs ${
+                      n.isRead
+                        ? "border-slate-200 bg-slate-50/60 text-slate-600"
+                        : "border-indigo-200 bg-indigo-50/40 text-slate-900"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenNotificationTicket(n)}
+                        className="text-left font-bold text-indigo-700 hover:underline"
+                      >
+                        {n.title}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleNotificationRead(n.id)}
+                        className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        {n.isRead ? "Mark Unread" : "Mark Read"}
+                      </button>
+                    </div>
+                    <p className="mt-1 text-slate-600">{n.detail}</p>
                   </div>
-
-                  <div className="mt-1 text-xs text-slate-700 dark:text-slate-300">
-                    Agent: <strong>{ticket.agent_name}</strong> ({ticket.agent_id}) ·{" "}
-                    {ticket.issue_category} · {ticket.priority_level} priority
-                  </div>
-
-                  {ticket.qa_notes && (
-                    <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                      {ticket.qa_notes}
-                    </div>
-                  )}
-
-                  {/* Read-only Unclosed / Pending status indicator (not an extra text box) */}
-                  {unclosedIndicator && (
-                    <div
-                      role="status"
-                      className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
-                    >
-                      <strong>Unclosed / Pending Status:</strong>{" "}
-                      {unclosedIndicator}
-                    </div>
-                  )}
-
-                  {isExpanded && (
-                    <div className="mt-3 space-y-1 border-t border-slate-100 pt-3 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
-                      <div>
-                        <strong>Account:</strong> {ticket.account} ·{" "}
-                        <strong>Tenure:</strong> {ticket.agent_tenure} ·{" "}
-                        <strong>Trigger:</strong> {ticket.trigger_source}
-                      </div>
-                      <div>
-                        <strong>Call Reference:</strong>{" "}
-                        {ticket.call_reference || "N/A"} ·{" "}
-                        <strong>Logged By:</strong>{" "}
-                        {ticket.logged_by_name || operatorName}
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        Created: {new Date(ticket.created_at).toLocaleString()}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                ))}
+              </div>
+            )}
           </div>
-        )}
-      </section>
+        </div>
+      )}
+
+      {/* POP-UP 3: Original AgentProfileModal */}
+      <AgentProfileModal
+        isOpen={agentProfileModalOpen}
+        onClose={() => setAgentProfileModalOpen(false)}
+        selectedAgentId={selectedAgentId}
+        onSelectAgentId={(id) => setSelectedAgentId(id)}
+        allTickets={profileTickets}
+        recordedByRole="QA"
+      />
     </div>
   );
 }
