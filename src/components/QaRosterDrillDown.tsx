@@ -219,6 +219,16 @@ export function QaRosterDrillDown({
 
   if (!activeGroup) return null;
 
+  const visibleSpecialists = activeGroup.specialists.filter((specialist) => {
+    const specialistAccounts = specialist.account
+      .split(/[;,|]/)
+      .map((account) => account.trim().toLowerCase())
+      .filter(Boolean);
+    return activeGroup.accounts.some((account) =>
+      specialistAccounts.includes(account.trim().toLowerCase())
+    );
+  });
+
   return (
     <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
@@ -275,7 +285,7 @@ export function QaRosterDrillDown({
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        {activeGroup.specialists.map((spec) => {
+        {visibleSpecialists.map((spec) => {
           const isSelected = effectiveSelectedSpecialistName === spec.name;
           const isHovered = hoveredSpecialistName === spec.name;
           const metrics = getSpecialistMetrics(spec.name);

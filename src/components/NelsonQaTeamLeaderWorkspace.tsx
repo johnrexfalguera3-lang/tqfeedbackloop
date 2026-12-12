@@ -19,6 +19,10 @@ import {
   computeCoordinatingCounts,
 } from "@/lib/philcareWorkflow";
 import { exportQaTicketsToExcel, exportQaTicketsToPdf } from "@/lib/exportLogs";
+import {
+  parseAssignedAccounts,
+  resolveTrainerForAccount,
+} from "@/lib/qaTeamLeaderAccounts";
 
 type ReasonIconCode =
   | "PENDING_ACK"
@@ -232,29 +236,6 @@ function getTatSummary(priority: string): { ack: string; intervention: string } 
   return { ack: g.ackTat, intervention: g.interventionTat };
 }
 
-function resolveAccountTrainer(
-  accountName: string,
-  rawTrainer?: unknown
-): { name: string; email: string } {
-  const accLower = String(accountName || "Philcare").trim().toLowerCase();
-  const defaultTrainerName =
-    accLower === "philcare"
-      ? "PhilCare Trainer"
-      : `${String(accountName || "Account").trim()} Trainer`;
-  const defaultTrainerEmail =
-    accLower === "philcare" ? "trainer_philcare@gicf.ph" : "";
-
-  if (typeof rawTrainer === "string" && rawTrainer.trim()) {
-    const trimmed = rawTrainer.trim();
-    if (trimmed.includes("@")) {
-      return { name: defaultTrainerName, email: trimmed };
-    }
-    return { name: trimmed, email: defaultTrainerEmail };
-  }
-
-  return { name: defaultTrainerName, email: defaultTrainerEmail };
-}
-
 function inferReasonCodeFromTicket(params: {
   ticketStatus: string;
   createdAt: string;
@@ -334,20 +315,25 @@ export function NelsonQaTeamLeaderWorkspace() {
         "QA Team Leader"
     ).trim() || "QA Team Leader";
 
-  const activeAccount = useMemo(() => {
-    const raw =
-      (activeOperator as { account?: string; account_name?: string } | null)
-        ?.account ||
-      (activeOperator as { account?: string; account_name?: string } | null)
-        ?.account_name ||
-      "Philcare";
-    return String(raw).trim() || "Philcare";
-  }, [activeOperator]);
-
-  const activeAccountNormalized = useMemo(
-    () => activeAccount.toLowerCase(),
-    [activeAccount]
+  const assignedAccounts = useMemo(
+    () => parseAssignedAccounts(activeOperator, "Philcare"),
+    [activeOperator]
   );
+
+  const [selectedAccountFilter, setSelectedAccountFilter] =
+    useState<string>("ALL");
+
+  const activeAccountSet = useMemo(() => {
+    if (selectedAccountFilter !== "ALL") {
+      return new Set([selectedAccountFilter.toLowerCase()]);
+    }
+    return new Set(assignedAccounts.map((a) => a.toLowerCase()));
+  }, [assignedAccounts, selectedAccountFilter]);
+
+  const activeAccount = useMemo(() => {
+    if (selectedAccountFilter !== "ALL") return selectedAccountFilter;
+    return assignedAccounts[0] || "Philcare";
+  }, [assignedAccounts, selectedAccountFilter]);
 
   const [scopeMode, setScopeMode] = useState<"mine" | "all">("all");
   const [selectedSpecialist, setSelectedSpecialist] = useState<string | null>(
@@ -407,7 +393,9 @@ export function NelsonQaTeamLeaderWorkspace() {
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  const [account, setAccount] = useState<string>("Philcare");
+  const [account, setAccount] = useState<string>(
+    assignedAccounts[0] || "Philcare"
+  );
   const [agentTenure, setAgentTenure] = useState<string>("Regular");
   const [agentName, setAgentName] = useState<string>("");
   const [agentId, setAgentId] = useState<string>("");
@@ -417,10 +405,6 @@ export function NelsonQaTeamLeaderWorkspace() {
   const [ticketStatus, setTicketStatus] = useState<string>("Open");
   const [callReference, setCallReference] = useState<string>("");
   const [qaNotes, setQaNotes] = useState<string>("");
-
-  useEffect(() => {
-    setAccount(activeAccount);
-  }, [activeAccount]);
 
   const sendAccountNotification = useCallback(
     async (params: {
@@ -443,7 +427,7 @@ export function NelsonQaTeamLeaderWorkspace() {
       } = params;
       const nowIso = new Date().toISOString();
       const ticketAccount = String(ticket.account || activeAccount).trim();
-      const trainerInfo = resolveAccountTrainer(
+      const trainerInfo = resolveTrainerForAccount(
         ticketAccount,
         ticket.assignedTrainer
       );
@@ -574,8 +558,8 @@ export function NelsonQaTeamLeaderWorkspace() {
         const mapped: QaSavedTicketRow[] = rows
           .filter(
             (r) =>
-              !r.account ||
-              String(r.account).trim().toLowerCase() === activeAccountNormalized
+              Boolean(r.account) &&
+              activeAccountSet.has(String(r.account).trim().toLowerCase())
           )
           .map((r, idx) => {
             const occ = Number(r.occurrence_number ?? r.reopened_count ?? 1);
@@ -584,7 +568,7 @@ export function NelsonQaTeamLeaderWorkspace() {
             const tAccount = String(r.account ?? activeAccount);
             const tCreatedAt = String(r.created_at ?? new Date().toISOString());
             const ackAt = r.agent_acknowledged_at ?? null;
-            const resolvedTrainer = resolveAccountTrainer(
+            const resolvedTrainer = resolveTrainerForAccount(
               tAccount,
               r.assigned_trainer || r.trainer_name || r.trainer_email
             );
@@ -642,8 +626,8 @@ export function NelsonQaTeamLeaderWorkspace() {
       if (Array.isArray(intRows)) {
         const filteredLogs = (intRows as InterventionLogEntry[]).filter(
           (l) =>
-            !l.account ||
-            String(l.account).trim().toLowerCase() === activeAccountNormalized
+            Boolean(l.account) &&
+            activeAccountSet.has(String(l.account).trim().toLowerCase())
         );
         setInterventionLogs(filteredLogs);
       }
@@ -659,7 +643,7 @@ export function NelsonQaTeamLeaderWorkspace() {
               const nAcc = String(n.target_account || n.account || "")
                 .trim()
                 .toLowerCase();
-              return !nAcc || nAcc === activeAccountNormalized;
+              return Boolean(nAcc) && activeAccountSet.has(nAcc);
             })
             .map((n, idx): UniversalActivityNotification => {
               const ev = String(n.event_type || "").toLowerCase();
@@ -730,7 +714,7 @@ export function NelsonQaTeamLeaderWorkspace() {
     } catch {
       // Keep current state if offline or table empty
     }
-  }, [supabase, operatorName, activeAccount, activeAccountNormalized]);
+  }, [supabase, operatorName, activeAccount, activeAccountSet]);
 
   useEffect(() => {
     void loadData();
@@ -812,8 +796,7 @@ export function NelsonQaTeamLeaderWorkspace() {
   const universalActivities = useMemo<UniversalActivityNotification[]>(() => {
     const accountTickets = tickets.filter(
       (t) =>
-        (t.account || activeAccount).trim().toLowerCase() ===
-        activeAccountNormalized
+        activeAccountSet.has((t.account || activeAccount).trim().toLowerCase())
     );
 
     const ticketActivities: UniversalActivityNotification[] = accountTickets.map(
@@ -867,8 +850,8 @@ export function NelsonQaTeamLeaderWorkspace() {
 
     const accountLogs = interventionLogs.filter(
       (log) =>
-        !log.account ||
-        String(log.account).trim().toLowerCase() === activeAccountNormalized
+        Boolean(log.account) &&
+        activeAccountSet.has(String(log.account).trim().toLowerCase())
     );
 
     const logActivities: UniversalActivityNotification[] = accountLogs.map(
@@ -922,7 +905,7 @@ export function NelsonQaTeamLeaderWorkspace() {
     operatorName,
     coachingLoggedTicketIds,
     activeAccount,
-    activeAccountNormalized,
+    activeAccountSet,
   ]);
 
   const handleNotificationSelect = useCallback(
@@ -956,7 +939,9 @@ export function NelsonQaTeamLeaderWorkspace() {
   );
 
   const visibleTickets = useMemo(() => {
-    let list = tickets;
+    let list = tickets.filter((ticket) =>
+      activeAccountSet.has((ticket.account || activeAccount).trim().toLowerCase())
+    );
     if (scopeMode === "mine") {
       const lower = operatorName.toLowerCase();
       list = list.filter(
@@ -970,7 +955,14 @@ export function NelsonQaTeamLeaderWorkspace() {
       );
     }
     return list;
-  }, [tickets, scopeMode, operatorName, selectedSpecialist]);
+  }, [
+    tickets,
+    scopeMode,
+    operatorName,
+    selectedSpecialist,
+    activeAccountSet,
+    activeAccount,
+  ]);
 
   const summary = useMemo(() => {
     let open = 0;
@@ -1062,7 +1054,7 @@ export function NelsonQaTeamLeaderWorkspace() {
     setValidateSubmitting(true);
 
     const nowIso = new Date().toISOString();
-    const trainerInfo = resolveAccountTrainer(
+    const trainerInfo = resolveTrainerForAccount(
       validateTarget.account,
       validateTarget.assignedTrainer
     );
@@ -1410,7 +1402,7 @@ export function NelsonQaTeamLeaderWorkspace() {
     const nowIso = new Date().toISOString();
     const seq = String(tickets.length + 1).padStart(4, "0");
     const newId = `PHC-${new Date().getFullYear()}-${seq}`;
-    const resolvedTrainer = resolveAccountTrainer(account);
+    const resolvedTrainer = resolveTrainerForAccount(account);
 
     const row: QaSavedTicketRow = {
       id: `${Date.now()}`,
@@ -1527,29 +1519,67 @@ export function NelsonQaTeamLeaderWorkspace() {
         </div>
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-          <div className="inline-flex rounded-xl bg-slate-100 p-1">
-            <button
-              type="button"
-              onClick={() => setScopeMode("mine")}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                scopeMode === "mine"
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              My Logs &amp; Activities
-            </button>
-            <button
-              type="button"
-              onClick={() => setScopeMode("all")}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                scopeMode === "all"
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              All Account Logs
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-xl bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => setScopeMode("mine")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                  scopeMode === "mine"
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                My Logs &amp; Activities
+              </button>
+              <button
+                type="button"
+                onClick={() => setScopeMode("all")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                  scopeMode === "all"
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                All Account Logs
+              </button>
+            </div>
+
+            {assignedAccounts.length > 1 && (
+              <div className="inline-flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedAccountFilter("ALL");
+                    setAccount(assignedAccounts[0] || "Philcare");
+                  }}
+                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+                    selectedAccountFilter === "ALL"
+                      ? "border-indigo-600 bg-indigo-50 text-indigo-700"
+                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  All Assigned
+                </button>
+                {assignedAccounts.map((assignedAccount) => (
+                  <button
+                    key={assignedAccount}
+                    type="button"
+                    onClick={() => {
+                      setSelectedAccountFilter(assignedAccount);
+                      setAccount(assignedAccount);
+                    }}
+                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+                      selectedAccountFilter === assignedAccount
+                        ? "border-indigo-600 bg-indigo-50 text-indigo-700"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    {assignedAccount}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="text-xs text-slate-500">
@@ -1611,6 +1641,12 @@ export function NelsonQaTeamLeaderWorkspace() {
       <QaRosterDrillDown
         viewerRole="qa_team_leader"
         viewerEmail={operatorEmail}
+        allowedAccounts={
+          selectedAccountFilter === "ALL"
+            ? assignedAccounts
+            : [selectedAccountFilter]
+        }
+        tickets={visibleTickets}
         selectedSpecialistName={selectedSpecialist}
         onSelectSpecialist={(specName) => setSelectedSpecialist(specName)}
       />
@@ -1871,7 +1907,7 @@ export function NelsonQaTeamLeaderWorkspace() {
                   Trainer:{" "}
                   <strong>
                     {
-                      resolveAccountTrainer(
+                      resolveTrainerForAccount(
                         validateTarget.account,
                         validateTarget.assignedTrainer
                       ).name
@@ -2211,7 +2247,11 @@ export function NelsonQaTeamLeaderWorkspace() {
                     onChange={(e) => setAccount(e.target.value)}
                     className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                   >
-                    <option value="Philcare">Philcare</option>
+                    {assignedAccounts.map((assignedAccount) => (
+                      <option key={assignedAccount} value={assignedAccount}>
+                        {assignedAccount}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
