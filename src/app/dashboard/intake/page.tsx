@@ -100,6 +100,19 @@ interface ForwardedCoachingLog {
   intervention_notes?: string | null;
 }
 
+function buildSpecialistRosterItem(
+  specialistName: string | null
+): QaSpecialistRosterItem | null {
+  if (!specialistName) return null;
+  const trimmed = specialistName.trim();
+  return {
+    name: trimmed,
+    accountScope: "",
+    sharedEmail: "",
+    matchNames: [trimmed.toLowerCase()],
+  };
+}
+
 function mapRowToTicket(row: DbTicketRow): QaAuditTicket {
   const priority = (row.priority_level as PriorityLevel) || "Medium";
   const fallbackDeadlines = computePriorityDeadlines(priority, row.created_at);
@@ -1019,7 +1032,7 @@ function DashboardIntakePageContent() {
           viewerEmail={activeOperator?.email || authEmail}
           selectedSpecialistName={selectedSpecialist?.name ?? null}
           onSelectSpecialist={(specialistName) =>
-            setSelectedSpecialist(specialistName ? { name: specialistName } : null)
+            setSelectedSpecialist(buildSpecialistRosterItem(specialistName))
           }
         />
         <CoordinatingCountersBar counts={coordinatingCounts} />
@@ -1343,8 +1356,8 @@ function DashboardIntakePageContent() {
         </section>
       </main>
       <AgentProfileModal
-        isOpen={profileModalOpen}
-        onClose={() => setProfileModalOpen(false)}
+        isOpen={agentProfileOpen}
+        onClose={() => setAgentProfileOpen(false)}
         selectedAgentId={selectedProfileAgentId}
         onSelectAgentId={setSelectedProfileAgentId}
         allTickets={profileTickets}

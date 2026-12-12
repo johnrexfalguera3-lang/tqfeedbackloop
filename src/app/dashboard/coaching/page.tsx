@@ -146,6 +146,19 @@ interface CoachingLogRecord {
   loggedByName?: string | null;
 }
 
+function buildSpecialistRosterItem(
+  specialistName: string | null
+): QaSpecialistRosterItem | null {
+  if (!specialistName) return null;
+  const trimmed = specialistName.trim();
+  return {
+    name: trimmed,
+    accountScope: "",
+    sharedEmail: "",
+    matchNames: [trimmed.toLowerCase()],
+  };
+}
+
 function coachingBadgeClass(status: CoachingStatus) {
   if (status === "Coaching Completed") {
     return "bg-emerald-50 text-emerald-700 border-emerald-200";
@@ -1015,7 +1028,7 @@ function DashboardCoachingPageContent() {
           viewerEmail={activeOperator?.email || authEmail}
           selectedSpecialistName={selectedSpecialist?.name ?? null}
           onSelectSpecialist={(specialistName) =>
-            setSelectedSpecialist(specialistName ? { name: specialistName } : null)
+            setSelectedSpecialist(buildSpecialistRosterItem(specialistName))
           }
         />
         <CoordinatingCountersBar counts={coordinatingCounts} />

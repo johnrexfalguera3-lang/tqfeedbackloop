@@ -48,6 +48,19 @@ interface TicketSlaSource {
   logged_by_name?: string | null;
 }
 
+function buildSpecialistRosterItem(
+  specialistName: string | null
+): QaSpecialistRosterItem | null {
+  if (!specialistName) return null;
+  const trimmed = specialistName.trim();
+  return {
+    name: trimmed,
+    accountScope: "",
+    sharedEmail: "",
+    matchNames: [trimmed.toLowerCase()],
+  };
+}
+
 function computeAckSla(
   ackDueAt: string | null,
   acknowledgedAt: string | null,
@@ -491,7 +504,7 @@ function DashboardReviewPageContent() {
           viewerEmail={activeOperator?.email || authEmail}
           selectedSpecialistName={selectedSpecialist?.name ?? null}
           onSelectSpecialist={(specialistName) =>
-            setSelectedSpecialist(specialistName ? { name: specialistName } : null)
+            setSelectedSpecialist(buildSpecialistRosterItem(specialistName))
           }
         />
         <CoordinatingCountersBar counts={coordinatingCounts} />
