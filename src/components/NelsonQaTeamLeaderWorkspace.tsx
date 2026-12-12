@@ -41,46 +41,38 @@ const REASON_ICON_META: Record<ReasonIconCode, ReasonIconMeta> = {
     code: "PENDING_ACK",
     label: "Pending Acknowledgement / Log",
     description:
-      "Submitted by QA; trainer has not acknowledged or acted yet. Stays bell until trainer takes action.",
+      "Submitted by QA; assigned trainer has not acknowledged or acted yet. Remains bell until trainer acts.",
     badgeClass: "border-amber-300 bg-amber-50 text-amber-700",
   },
   ACKNOWLEDGED: {
     code: "ACKNOWLEDGED",
     label: "Trainer Acknowledged",
     description:
-      "Trainer has received and acknowledged the ticket.",
+      "Assigned trainer has received and acknowledged the ticket.",
     badgeClass: "border-emerald-300 bg-emerald-50 text-emerald-700",
   },
   VACATION_LEAVE: {
     code: "VACATION_LEAVE",
-    label: "Trainer / Assignee on Vacation Leave",
+    label: "Assigned Trainer on Vacation Leave",
     description:
-      "Active vacation leave recorded on trainer profile; switches back once they return to work.",
+      "Active vacation leave recorded on assigned trainer profile; updates automatically once back to work.",
     badgeClass: "border-sky-300 bg-sky-50 text-sky-700",
   },
   ABSENT: {
     code: "ABSENT",
-    label: "Trainer / Assignee Absent (Unresponsive)",
+    label: "Assigned Trainer Absent (Unresponsive)",
     description:
-      "Trainer was unresponsive / took no action on the ticket across the day.",
+      "Assigned trainer was unresponsive / took no action on the ticket across the day.",
     badgeClass: "border-rose-300 bg-rose-50 text-rose-700",
   },
   UNAVAILABLE: {
     code: "UNAVAILABLE",
-    label: "Trainer Unavailable (Meetings / Line Tasks)",
+    label: "Assigned Trainer Unavailable (Meetings / Line Tasks)",
     description:
-      "Trainer has an active unavailability status due to meetings or urgent line tasks.",
+      "Assigned trainer has an active unavailability status due to meetings or urgent line tasks.",
     badgeClass: "border-orange-300 bg-orange-50 text-orange-700",
   },
 };
-
-const REASON_CYCLE_ORDER: ReasonIconCode[] = [
-  "PENDING_ACK",
-  "ACKNOWLEDGED",
-  "VACATION_LEAVE",
-  "ABSENT",
-  "UNAVAILABLE",
-];
 
 function StatusReasonIcon({
   code,
@@ -246,15 +238,15 @@ function inferReasonCodeFromTicket(params: {
   ticketStatus: string;
   createdAt: string;
   agentAcknowledgedAt?: string | null;
-  trainerLeaveMap: Record<string, "VACATION_LEAVE" | "UNAVAILABLE">;
-  agentName: string;
+  trainerStatusMap: Record<string, "VACATION_LEAVE" | "UNAVAILABLE">;
+  trainerCandidates: Array<string | null | undefined>;
 }): ReasonIconCode {
   const {
     ticketStatus,
     createdAt,
     agentAcknowledgedAt,
-    trainerLeaveMap,
-    agentName,
+    trainerStatusMap,
+    trainerCandidates,
   } = params;
 
   const statusLower = (ticketStatus || "").toLowerCase();
@@ -262,16 +254,22 @@ function inferReasonCodeFromTicket(params: {
     return "ACKNOWLEDGED";
   }
 
-  // If trainer/assignee logged vacation leave or unavailable status on profile
-  const profileStatus = trainerLeaveMap[agentName.trim().toLowerCase()];
-  if (profileStatus === "VACATION_LEAVE") {
-    return "VACATION_LEAVE";
-  }
-  if (profileStatus === "UNAVAILABLE") {
-    return "UNAVAILABLE";
+  // Match assigned trainer status from profile if present
+  for (const candidate of trainerCandidates) {
+    const key = String(candidate ?? "")
+      .trim()
+      .toLowerCase();
+    if (!key) continue;
+    const trainerStatus = trainerStatusMap[key];
+    if (trainerStatus === "VACATION_LEAVE") {
+      return "VACATION_LEAVE";
+    }
+    if (trainerStatus === "UNAVAILABLE") {
+      return "UNAVAILABLE";
+    }
   }
 
-  // If trainer acknowledged or moved ticket forward
+  // Trainer acknowledged or moved ticket forward
   const isAcknowledged =
     Boolean(agentAcknowledgedAt) ||
     statusLower.includes("acknowledged") ||
@@ -282,7 +280,7 @@ function inferReasonCodeFromTicket(params: {
     return "ACKNOWLEDGED";
   }
 
-  // If unacknowledged & open/pending for >= 24 hours without action, automatically flag Absent
+  // Unacknowledged & open/pending for >= 24h without trainer action -> Absent
   const createdMs = new Date(createdAt).getTime();
   if (!Number.isNaN(createdMs) && Date.now() - createdMs >= 24 * 60 * 60 * 1000) {
     return "ABSENT";
@@ -345,7 +343,7 @@ export function NelsonQaTeamLeaderWorkspace() {
   const [threadHistoryByTicket, setThreadHistoryByTicket] = useState<
     Record<string, TicketThreadHistoryItem[]>
   >({});
-  const [trainerLeaveMap, setTrainerLeaveMap] = useState<
+  const [trainerStatusMap, setTrainerStatusMap] = useState<
     Record<string, "VACATION_LEAVE" | "UNAVAILABLE">
   >({});
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -365,34 +363,48 @@ export function NelsonQaTeamLeaderWorkspace() {
 
   const loadData = useCallback(async () => {
     try {
-      const nextLeaveMap: Record<string, "VACATION_LEAVE" | "UNAVAILABLE"> = {};
+      const nextTrainerMap: Record<string, "VACATION_LEAVE" | "UNAVAILABLE"> =
+        {};
       try {
         const { data: profiles } = await supabase
           .from("profiles")
-          .select("full_name, availability_status, leave_type, status");
+          .select("full_name, email, availability_status, leave_type, status");
         if (Array.isArray(profiles)) {
           for (const p of profiles) {
-            const nameKey = String(p.full_name ?? "")
-              .trim()
-              .toLowerCase();
-            if (!nameKey) continue;
             const rawStatus = `${p.availability_status ?? ""} ${
               p.leave_type ?? ""
             } ${p.status ?? ""}`.toLowerCase();
-            if (rawStatus.includes("vacation") || rawStatus.includes("leave")) {
-              nextLeaveMap[nameKey] = "VACATION_LEAVE";
+
+            let mappedStatus: "VACATION_LEAVE" | "UNAVAILABLE" | null = null;
+            if (
+              rawStatus.includes("vacation") ||
+              rawStatus.includes("leave")
+            ) {
+              mappedStatus = "VACATION_LEAVE";
             } else if (
               rawStatus.includes("unavailable") ||
               rawStatus.includes("meeting")
             ) {
-              nextLeaveMap[nameKey] = "UNAVAILABLE";
+              mappedStatus = "UNAVAILABLE";
+            }
+
+            const nameKey = String(p.full_name ?? "")
+              .trim()
+              .toLowerCase();
+            const emailKey = String(p.email ?? "")
+              .trim()
+              .toLowerCase();
+
+            if (mappedStatus) {
+              if (nameKey) nextTrainerMap[nameKey] = mappedStatus;
+              if (emailKey) nextTrainerMap[emailKey] = mappedStatus;
             }
           }
         }
       } catch {
         // Safe fallback if availability columns are not present
       }
-      setTrainerLeaveMap(nextLeaveMap);
+      setTrainerStatusMap(nextTrainerMap);
 
       const { data: rows, error } = await supabase
         .from("qa_audit_tickets")
@@ -439,8 +451,13 @@ export function NelsonQaTeamLeaderWorkspace() {
                 ticketStatus: tStatus,
                 createdAt: tCreatedAt,
                 agentAcknowledgedAt: ackAt,
-                trainerLeaveMap: nextLeaveMap,
-                agentName: tAgentName,
+                trainerStatusMap: nextTrainerMap,
+                trainerCandidates: [
+                  r.assigned_trainer,
+                  r.trainer_name,
+                  r.trainer_email,
+                  r.agent_acknowledged_by,
+                ],
               }),
             };
           });
@@ -629,18 +646,6 @@ export function NelsonQaTeamLeaderWorkspace() {
     [tickets, threadHistoryByTicket]
   );
 
-  const handleCycleReasonIcon = (ticketId: string) => {
-    setTickets((prev) =>
-      prev.map((t) => {
-        if (t.ticketId !== ticketId) return t;
-        const idx = REASON_CYCLE_ORDER.indexOf(t.reasonCode);
-        const nextCode =
-          REASON_CYCLE_ORDER[(idx + 1) % REASON_CYCLE_ORDER.length];
-        return { ...t, reasonCode: nextCode };
-      })
-    );
-  };
-
   const openReopenModal = (row: QaSavedTicketRow) => {
     const nextOcc = Math.max(2, (row.occurrenceNumber ?? 1) + 1);
     setReopenTarget(row);
@@ -760,11 +765,9 @@ export function NelsonQaTeamLeaderWorkspace() {
     const nowIso = new Date().toISOString();
 
     const newLog: InterventionLogEntry = {
-      id: Date.now(),
+      id: `${Date.now()}`,
       ticket_id: interventionTarget.ticketId,
       account: interventionTarget.account,
-      reopen_occurrence: interventionTarget.occurrenceNumber,
-      sequence_number: 1,
       entry_type: isTrainingRequired
         ? "INTERVENTION_ASSIGNED"
         : "ENDORSED_OPERATIONS",
@@ -853,8 +856,8 @@ export function NelsonQaTeamLeaderWorkspace() {
         ticketStatus,
         createdAt: nowIso,
         agentAcknowledgedAt: null,
-        trainerLeaveMap,
-        agentName: agentName.trim(),
+        trainerStatusMap,
+        trainerCandidates: [],
       }),
     };
 
@@ -970,18 +973,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         allowedAccounts={["PhilCare"]}
         tickets={tickets}
         selectedSpecialist={selectedSpecialist}
-        onSelectSpecialist={(spec) =>
-          setSelectedSpecialist(
-            spec
-              ? {
-                  name: spec,
-                  accountScope: "PhilCare",
-                  sharedEmail: "qa_philcare@gicf.ph",
-                  matchNames: [spec],
-                }
-              : null
-          )
-        }
+        onSelectSpecialist={(spec) => setSelectedSpecialist(spec)}
       />
 
       {/* Single Live Summary Counter Row */}
@@ -1196,15 +1188,13 @@ export function NelsonQaTeamLeaderWorkspace() {
                           <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
                             {t.ticketStatus}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => handleCycleReasonIcon(t.ticketId)}
+                          <span
                             title={`${reasonMeta.label} — ${reasonMeta.description}`}
                             aria-label={`${reasonMeta.label} — ${reasonMeta.description}`}
-                            className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition ${reasonMeta.badgeClass}`}
+                            className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border ${reasonMeta.badgeClass}`}
                           >
                             <StatusReasonIcon code={t.reasonCode} />
-                          </button>
+                          </span>
                         </div>
                       </td>
                       <td className="py-3 pl-3">
