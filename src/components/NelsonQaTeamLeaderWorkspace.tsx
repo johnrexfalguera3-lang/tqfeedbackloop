@@ -1559,14 +1559,11 @@ export function NelsonQaTeamLeaderWorkspace() {
         </div>
       </section>
 
-      <QaRosterDrillDown
-        viewerRole="qa_team_leader"
-        viewerEmail={operatorEmail}
-        selectedSpecialistName={selectedSpecialist}
-        onSelectSpecialist={(specName) => setSelectedSpecialist(specName)}
-      />
-
-      <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+      {/* Account Summary Counters (directly below My Logs & All Account Logs) */}
+      <section
+        aria-label="Account Ticket Summary"
+        className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7"
+      >
         <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
           <div className="text-[11px] text-slate-500">Total Tickets</div>
           <div className="mt-1 text-xl font-bold text-slate-900">
@@ -1610,6 +1607,13 @@ export function NelsonQaTeamLeaderWorkspace() {
           </div>
         </div>
       </section>
+
+      <QaRosterDrillDown
+        viewerRole="qa_team_leader"
+        viewerEmail={operatorEmail}
+        selectedSpecialistName={selectedSpecialist}
+        onSelectSpecialist={(specName) => setSelectedSpecialist(specName)}
+      />
 
       {feedback && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
