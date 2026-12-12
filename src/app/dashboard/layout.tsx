@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { ActiveOperatorProvider, useActiveOperator } from "@/components/ActiveOperatorProvider";
 import { PulseSidePanel } from "@/components/PulseSidePanel";
-import { LoopNotification, RoleNotificationsFeed } from "@/components/RoleNotificationsFeed";
+import { RoleNotificationsFeed } from "@/components/RoleNotificationsFeed";
 
 function formatLayoutRoleLabel(rawRole?: string | null): string {
   const normalized = (rawRole || "").trim().toLowerCase();
@@ -41,6 +41,8 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
 
+  const operatorRole = (activeOperator as unknown as { role?: string } | null)?.role;
+
   const loadRoleAndUnread = useCallback(async () => {
     const {
       data: { user },
@@ -54,7 +56,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
       .eq("id", user.id)
       .maybeSingle();
 
-    const resolvedRole = activeOperator?.role || profile?.role || "";
+    const resolvedRole = operatorRole || profile?.role || "";
     setRawRole(resolvedRole);
 
     const { data: notifRows } = await supabase
@@ -67,7 +69,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
       const unread = notifRows.filter((n: { is_read?: boolean }) => !n.is_read).length;
       setUnreadCount(unread);
     }
-  }, [activeOperator?.role, supabase]);
+  }, [operatorRole, supabase]);
 
   useEffect(() => {
     loadRoleAndUnread();
@@ -94,7 +96,6 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
     router.replace("/login");
   };
 
-  // On /dashboard for qa_manager, DashboardPage renders its own full shell with PulseSidePanel
   const normalizedRole = (rawRole || "").trim().toLowerCase();
   const isRootQaManagerView = pathname === "/dashboard" && normalizedRole === "qa_manager";
 

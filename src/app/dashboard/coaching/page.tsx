@@ -266,10 +266,10 @@ function DashboardCoachingPageContent() {
       const operatorName = activeOperator.full_name.trim().toLowerCase();
       const operatorId = activeOperator.id;
       scopedLogs = logs.filter(
-      (log) =>
-        (operatorId != null && log.operatorProfileId === operatorId) ||
-        log.loggedByName?.trim().toLowerCase() === operatorName ||
-        log.trainerName.trim().toLowerCase() === operatorName
+        (log) =>
+          (operatorId != null && log.operatorProfileId === operatorId) ||
+          log.loggedByName?.trim().toLowerCase() === operatorName ||
+          log.trainerName.trim().toLowerCase() === operatorName
       );
     }
     if (!selectedSpecialist) return scopedLogs;
@@ -1011,9 +1011,12 @@ function DashboardCoachingPageContent() {
         </div>
 
         <QaRosterDrillDown
+          viewerRole={rawUserRole}
           viewerEmail={activeOperator?.email || authEmail}
           selectedSpecialistName={selectedSpecialist?.name ?? null}
-          onSelectSpecialist={setSelectedSpecialist}
+          onSelectSpecialist={(specialistName) =>
+            setSelectedSpecialist(specialistName ? { name: specialistName } : null)
+          }
         />
         <CoordinatingCountersBar counts={coordinatingCounts} />
 

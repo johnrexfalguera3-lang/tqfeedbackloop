@@ -198,13 +198,13 @@ function DashboardIntakePageContent() {
     );
     let scopedTickets = accountTickets;
     if (scopeMode !== "all" && activeOperator) {
-    const operatorName = activeOperator.full_name.trim().toLowerCase();
-    const operatorId = activeOperator.id;
+      const operatorName = activeOperator.full_name.trim().toLowerCase();
+      const operatorId = activeOperator.id;
       scopedTickets = accountTickets.filter(
-      (ticket) =>
-        (operatorId != null && ticket.operatorProfileId === operatorId) ||
-        ticket.loggedByName?.trim().toLowerCase() === operatorName
-    );
+        (ticket) =>
+          (operatorId != null && ticket.operatorProfileId === operatorId) ||
+          ticket.loggedByName?.trim().toLowerCase() === operatorName
+      );
     }
     if (!selectedSpecialist) return scopedTickets;
     return scopedTickets.filter((ticket) =>
@@ -432,23 +432,23 @@ function DashboardIntakePageContent() {
       tickets
         .filter((ticket) => canAccessAccount(ticket.account, allowedAccounts))
         .map((ticket) => ({
-        ticketId: ticket.ticketId,
-        account: ticket.account,
-        agentName: ticket.agentName,
-        agentId: ticket.agentId,
-        agentTenure: ticket.agentTenure,
-        triggerSource: ticket.triggerSource,
-        issueCategory: ticket.issueCategory,
-        priorityLevel: ticket.priorityLevel,
-        ticketStatus: ticket.ticketStatus,
-        qaNotes: ticket.qaNotes,
-        createdAt: ticket.createdAt,
-        occurrenceNumber: ticket.occurrenceNumber,
-        correctiveActionFlag: ticket.correctiveActionFlag,
-        agentAcknowledgedAt: ticket.agentAcknowledgedAt,
-        agentAcknowledgedBy: ticket.agentAcknowledgedBy,
-        agentAcknowledgmentNote: ticket.agentAcknowledgmentNote,
-      })),
+          ticketId: ticket.ticketId,
+          account: ticket.account,
+          agentName: ticket.agentName,
+          agentId: ticket.agentId,
+          agentTenure: ticket.agentTenure,
+          triggerSource: ticket.triggerSource,
+          issueCategory: ticket.issueCategory,
+          priorityLevel: ticket.priorityLevel,
+          ticketStatus: ticket.ticketStatus,
+          qaNotes: ticket.qaNotes,
+          createdAt: ticket.createdAt,
+          occurrenceNumber: ticket.occurrenceNumber,
+          correctiveActionFlag: ticket.correctiveActionFlag,
+          agentAcknowledgedAt: ticket.agentAcknowledgedAt,
+          agentAcknowledgedBy: ticket.agentAcknowledgedBy,
+          agentAcknowledgmentNote: ticket.agentAcknowledgmentNote,
+        })),
     [allowedAccounts, tickets]
   );
 
@@ -470,7 +470,6 @@ function DashboardIntakePageContent() {
           : ticket
       )
     );
-
   };
 
   const handleReopened = (updated: {
@@ -985,10 +984,26 @@ function DashboardIntakePageContent() {
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800">
-            <button type="button" onClick={() => setScopeMode("mine")} className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${scopeMode === "mine" ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300" : "text-slate-600 dark:text-slate-300"}`}>
+            <button
+              type="button"
+              onClick={() => setScopeMode("mine")}
+              className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                scopeMode === "mine"
+                  ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300"
+                  : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
               My Logs &amp; Activities
             </button>
-            <button type="button" onClick={() => setScopeMode("all")} className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${scopeMode === "all" ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300" : "text-slate-600 dark:text-slate-300"}`}>
+            <button
+              type="button"
+              onClick={() => setScopeMode("all")}
+              className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                scopeMode === "all"
+                  ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300"
+                  : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
               All Account Logs
             </button>
           </div>
@@ -1000,9 +1015,12 @@ function DashboardIntakePageContent() {
         </div>
 
         <QaRosterDrillDown
+          viewerRole={rawUserRole}
           viewerEmail={activeOperator?.email || authEmail}
           selectedSpecialistName={selectedSpecialist?.name ?? null}
-          onSelectSpecialist={setSelectedSpecialist}
+          onSelectSpecialist={(specialistName) =>
+            setSelectedSpecialist(specialistName ? { name: specialistName } : null)
+          }
         />
         <CoordinatingCountersBar counts={coordinatingCounts} />
 
@@ -1235,8 +1253,6 @@ function DashboardIntakePageContent() {
                                             notes.trim()
                                           );
                                         }
-
-
                                       }}
                                       className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
                                     >
@@ -1327,8 +1343,8 @@ function DashboardIntakePageContent() {
         </section>
       </main>
       <AgentProfileModal
-        isOpen={agentProfileOpen}
-        onClose={() => setAgentProfileOpen(false)}
+        isOpen={profileModalOpen}
+        onClose={() => setProfileModalOpen(false)}
         selectedAgentId={selectedProfileAgentId}
         onSelectAgentId={setSelectedProfileAgentId}
         allTickets={profileTickets}

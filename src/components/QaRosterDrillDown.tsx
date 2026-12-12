@@ -9,12 +9,39 @@ export interface QaRosterSpecialist {
   email: string;
 }
 
+export interface QaSpecialistRosterItem {
+  id?: string;
+  name: string;
+  account?: string;
+  account_code?: string;
+  subScope?: string;
+  email?: string;
+  role?: string;
+}
+
 export interface QaTeamLeaderGroup {
   leaderName: string;
   leaderEmail: string;
   roleTitle: "QA Team Leader";
   accounts: string[];
   specialists: QaRosterSpecialist[];
+}
+
+export interface CoordinatingCounts {
+  total?: number;
+  totalTickets?: number;
+  open?: number;
+  openCount?: number;
+  inProgress?: number;
+  inProgressCount?: number;
+  closed?: number;
+  closedCount?: number;
+  reopened?: number;
+  reopenedCount?: number;
+  intervention?: number;
+  interventionCount?: number;
+  followUp?: number;
+  followUpCount?: number;
 }
 
 export const QA_TEAM_LEADER_ROSTERS: QaTeamLeaderGroup[] = [
@@ -70,7 +97,10 @@ interface QaRosterDrillDownProps {
   viewerRole: string;
   viewerEmail?: string | null;
   selectedSpecialistName?: string | null;
-  onSelectSpecialist?: (specialistName: string | null, group?: QaTeamLeaderGroup) => void;
+  onSelectSpecialist?: (
+    specialistName: string | null,
+    group?: QaTeamLeaderGroup
+  ) => void;
   onSelectTeamLeader?: (group: QaTeamLeaderGroup) => void;
 }
 
@@ -109,16 +139,16 @@ export function QaRosterDrillDown({
   if (!activeGroup) return null;
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+    <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-indigo-600">
+          <p className="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
             {isQaManager ? "QA Team Leaders & Rosters" : "Assigned QA Specialist Roster"}
           </p>
-          <h3 className="mt-1 text-lg font-bold text-slate-900">
+          <h3 className="mt-1 text-lg font-bold text-slate-900 dark:text-white">
             {activeGroup.leaderName} — {activeGroup.accounts.join(", ")}
           </h3>
-          <p className="mt-0.5 text-xs text-slate-500">
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             Click a QA specialist to filter records; click again or reset to view all.
           </p>
         </div>
@@ -127,7 +157,7 @@ export function QaRosterDrillDown({
           <button
             type="button"
             onClick={() => onSelectSpecialist(null, activeGroup)}
-            className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+            className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
           >
             Clear Filter ({selectedSpecialistName})
           </button>
@@ -150,7 +180,7 @@ export function QaRosterDrillDown({
                 className={`rounded-xl border px-3.5 py-2 text-left text-xs transition ${
                   isSelectedLeader
                     ? "border-indigo-600 bg-indigo-50 text-indigo-900 font-semibold"
-                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                    : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                 }`}
               >
                 <div>{group.leaderName}</div>
@@ -176,18 +206,18 @@ export function QaRosterDrillDown({
               className={`rounded-xl border p-3.5 text-left transition ${
                 isSelected
                   ? "border-indigo-600 bg-indigo-50/80 ring-1 ring-indigo-600"
-                  : "border-slate-200 bg-slate-50/50 hover:border-slate-300 hover:bg-slate-50"
+                  : "border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950/40 hover:border-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-slate-900">
+                <span className="text-sm font-semibold text-slate-900 dark:text-white">
                   {spec.name}
                 </span>
-                <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 border border-slate-200">
+                <span className="rounded-md bg-white dark:bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
                   QA Specialist
                 </span>
               </div>
-              <div className="mt-1 text-xs text-slate-500">
+              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {spec.account}
                 {spec.subScope ? ` · ${spec.subScope}` : ""}
               </div>
@@ -200,6 +230,7 @@ export function QaRosterDrillDown({
 }
 
 export interface CoordinatingCountersBarProps {
+  counts?: CoordinatingCounts;
   totalTickets?: number;
   openCount?: number;
   inProgressCount?: number;
@@ -210,22 +241,23 @@ export interface CoordinatingCountersBarProps {
 }
 
 export function CoordinatingCountersBar({
-  totalTickets = 0,
-  openCount = 0,
-  inProgressCount = 0,
-  closedCount = 0,
-  reopenedCount = 0,
-  interventionCount = 0,
-  followUpCount = 0,
+  counts,
+  totalTickets,
+  openCount,
+  inProgressCount,
+  closedCount,
+  reopenedCount,
+  interventionCount,
+  followUpCount,
 }: CoordinatingCountersBarProps) {
   const stats = [
-    { label: "Total Tickets", value: totalTickets },
-    { label: "Open", value: openCount },
-    { label: "In Progress", value: inProgressCount },
-    { label: "Closed", value: closedCount },
-    { label: "Reopen #", value: reopenedCount },
-    { label: "Intervention #", value: interventionCount },
-    { label: "Follow-Up #", value: followUpCount },
+    { label: "Total Tickets", value: totalTickets ?? counts?.totalTickets ?? counts?.total ?? 0 },
+    { label: "Open", value: openCount ?? counts?.openCount ?? counts?.open ?? 0 },
+    { label: "In Progress", value: inProgressCount ?? counts?.inProgressCount ?? counts?.inProgress ?? 0 },
+    { label: "Closed", value: closedCount ?? counts?.closedCount ?? counts?.closed ?? 0 },
+    { label: "Reopen #", value: reopenedCount ?? counts?.reopenedCount ?? counts?.reopened ?? 0 },
+    { label: "Intervention #", value: interventionCount ?? counts?.interventionCount ?? counts?.intervention ?? 0 },
+    { label: "Follow-Up #", value: followUpCount ?? counts?.followUpCount ?? counts?.followUp ?? 0 },
   ];
 
   return (

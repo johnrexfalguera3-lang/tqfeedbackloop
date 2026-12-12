@@ -32,6 +32,8 @@ export default function DashboardPage() {
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const operatorRole = (activeOperator as unknown as { role?: string } | null)?.role;
+
   const loadSessionAndAudits = useCallback(async () => {
     setLoading(true);
     try {
@@ -50,11 +52,7 @@ export default function DashboardPage() {
         .eq("id", user.id)
         .maybeSingle();
 
-      const resolvedRole = (
-        activeOperator?.role ||
-        profile?.role ||
-        ""
-      )
+      const resolvedRole = (operatorRole || profile?.role || "")
         .trim()
         .toLowerCase();
 
@@ -82,36 +80,40 @@ export default function DashboardPage() {
         .select("*")
         .order("created_at", { ascending: false });
 
-      const mapped: QaAuditRecordItem[] = (ticketRows || []).map((row: Record<string, unknown>, index: number) => {
-        const prioRaw = String(row.priority_level || "Medium");
-        const priorityLevel: "Low" | "Medium" | "High" =
-          prioRaw === "High" || prioRaw === "Low" ? prioRaw : "Medium";
+      const mapped: QaAuditRecordItem[] = (ticketRows || []).map(
+        (row: Record<string, unknown>, index: number) => {
+          const prioRaw = String(row.priority_level || "Medium");
+          const priorityLevel: "Low" | "Medium" | "High" =
+            prioRaw === "High" || prioRaw === "Low" ? prioRaw : "Medium";
 
-        return {
-          id: String(row.id || row.ticket_id || `audit-${index}`),
-          ticket_id: String(row.ticket_id || `AUD-${index + 1}`),
-          account: String(row.account_name || row.account_code || "PhilCare"),
-          agent_name: String(row.agent_name || "Unassigned Agent"),
-          agent_id: row.agent_id ? String(row.agent_id) : undefined,
-          qa_name: String(
-            row.logged_by_name || row.qa_name || row.created_by_name || "QA Specialist"
-          ),
-          qa_role: row.qa_role ? String(row.qa_role) : "QA",
-          priority_level: priorityLevel,
-          finding_category: String(row.issue_category || row.finding_category || "Process Error"),
-          ticket_status: String(row.ticket_status || "Open / Pending Validation"),
-          trainer_response: row.trainer_notes ? String(row.trainer_notes) : undefined,
-          qa_notes: row.qa_notes ? String(row.qa_notes) : undefined,
-          created_at: String(row.created_at || new Date().toISOString()),
-          is_manager_review: Boolean(row.is_manager_review),
-        };
-      });
+          return {
+            id: String(row.id || row.ticket_id || `audit-${index}`),
+            ticket_id: String(row.ticket_id || `AUD-${index + 1}`),
+            account: String(row.account_name || row.account_code || "PhilCare"),
+            agent_name: String(row.agent_name || "Unassigned Agent"),
+            agent_id: row.agent_id ? String(row.agent_id) : undefined,
+            qa_name: String(
+              row.logged_by_name || row.qa_name || row.created_by_name || "QA Specialist"
+            ),
+            qa_role: row.qa_role ? String(row.qa_role) : "QA",
+            priority_level: priorityLevel,
+            finding_category: String(
+              row.issue_category || row.finding_category || "Process Error"
+            ),
+            ticket_status: String(row.ticket_status || "Open / Pending Validation"),
+            trainer_response: row.trainer_notes ? String(row.trainer_notes) : undefined,
+            qa_notes: row.qa_notes ? String(row.qa_notes) : undefined,
+            created_at: String(row.created_at || new Date().toISOString()),
+            is_manager_review: Boolean(row.is_manager_review),
+          };
+        }
+      );
 
       setAudits(mapped);
     } finally {
       setLoading(false);
     }
-  }, [activeOperator, authEmail, router, supabase]);
+  }, [activeOperator, authEmail, operatorRole, router, supabase]);
 
   useEffect(() => {
     loadSessionAndAudits();

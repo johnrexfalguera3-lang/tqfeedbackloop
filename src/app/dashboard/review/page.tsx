@@ -120,6 +120,7 @@ function DashboardReviewPageContent() {
 
   const [displayName, setDisplayName] = useState("Manager");
   const [roleLabel, setRoleLabel] = useState("MANAGER");
+  const [rawUserRole, setRawUserRole] = useState("manager");
   const [logs, setLogs] = useState<CoachingLogForReview[]>([]);
   const [tickets, setTickets] = useState<TicketSlaSource[]>([]);
   const [nowMs, setNowMs] = useState(0);
@@ -220,6 +221,7 @@ function DashboardReviewPageContent() {
       .maybeSingle();
 
     const normalizedRole = (profile?.role || "").toLowerCase().trim();
+    setRawUserRole(normalizedRole || "manager");
     if (
       normalizedRole === "qa" ||
       normalizedRole === "qa_team_leader" ||
@@ -485,9 +487,12 @@ function DashboardReviewPageContent() {
         </div>
 
         <QaRosterDrillDown
+          viewerRole={rawUserRole}
           viewerEmail={activeOperator?.email || authEmail}
           selectedSpecialistName={selectedSpecialist?.name ?? null}
-          onSelectSpecialist={setSelectedSpecialist}
+          onSelectSpecialist={(specialistName) =>
+            setSelectedSpecialist(specialistName ? { name: specialistName } : null)
+          }
         />
         <CoordinatingCountersBar counts={coordinatingCounts} />
 
