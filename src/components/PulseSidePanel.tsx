@@ -60,6 +60,8 @@ export function PulseSidePanel({
   const { activeOperator, matchingProfiles, openPicker } = useActiveOperator();
 
   const [notifications, setNotifications] = useState<PulseNotificationItem[]>([]);
+  const [notificationCountOverride, setNotificationCountOverride] =
+    useState<number | null>(null);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
   const [loadingNotifs, setLoadingNotifs] = useState(false);
   const [notifError, setNotifError] = useState<string | null>(null);
@@ -101,11 +103,32 @@ export function PulseSidePanel({
     void fetchNotifications();
   }, [fetchNotifications, pathname]);
 
+  useEffect(() => {
+    const onUnreadCount = (event: Event) => {
+      const customEvent = event as CustomEvent<{ count?: number }>;
+      const count =
+        typeof customEvent.detail?.count === "number"
+          ? Math.max(0, customEvent.detail.count)
+          : null;
+      setNotificationCountOverride(count);
+    };
+    window.addEventListener(
+      "pulse:notifications-unread-count",
+      onUnreadCount
+    );
+    return () =>
+      window.removeEventListener(
+        "pulse:notifications-unread-count",
+        onUnreadCount
+      );
+  }, []);
+
   const internalUnreadCount = useMemo(
     () => notifications.filter((item) => !item.is_read).length,
     [notifications]
   );
-  const shownUnreadCount = unreadCount ?? internalUnreadCount;
+  const shownUnreadCount =
+    notificationCountOverride ?? unreadCount ?? internalUnreadCount;
 
   const handleOpenNotifications = () => {
     if (onOpenNotifications) {

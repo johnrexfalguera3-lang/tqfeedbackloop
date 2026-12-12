@@ -114,7 +114,11 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
         onOpenQaIntake={() =>
           window.dispatchEvent(new Event("pulse:open-qa-intake"))
         }
-        onOpenNotifications={() => setNotificationsOpen(true)}
+        onOpenNotifications={() =>
+          normalizedRole === "qa_team_leader"
+            ? undefined
+            : setNotificationsOpen(true)
+        }
         onOpenAgentProfiles={() =>
           window.dispatchEvent(new CustomEvent("pulse:open-agent-profiles"))
         }
