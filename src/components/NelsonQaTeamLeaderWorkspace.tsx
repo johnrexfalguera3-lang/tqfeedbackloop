@@ -16,9 +16,7 @@ import {
 } from "@/components/UniversalNotificationBell";
 import {
   InterventionLogEntry,
-  QaSpecialistRosterItem,
   computeCoordinatingCounts,
-  matchesQaSpecialist,
 } from "@/lib/philcareWorkflow";
 import { exportQaTicketsToExcel, exportQaTicketsToPdf } from "@/lib/exportLogs";
 
@@ -82,7 +80,6 @@ function StatusReasonIcon({
   className?: string;
 }) {
   if (code === "ACKNOWLEDGED") {
-    // Check-circle icon for trainer-acknowledged ticket
     return (
       <svg
         viewBox="0 0 24 24"
@@ -101,7 +98,6 @@ function StatusReasonIcon({
   }
 
   if (code === "VACATION_LEAVE") {
-    // Beach umbrella icon
     return (
       <svg
         viewBox="0 0 24 24"
@@ -121,7 +117,6 @@ function StatusReasonIcon({
   }
 
   if (code === "ABSENT") {
-    // Circle with dash in the middle (not present / absent)
     return (
       <svg
         viewBox="0 0 24 24"
@@ -140,7 +135,6 @@ function StatusReasonIcon({
   }
 
   if (code === "UNAVAILABLE") {
-    // Clock / busy indicator for meetings or immediate line tasks
     return (
       <svg
         viewBox="0 0 24 24"
@@ -158,7 +152,6 @@ function StatusReasonIcon({
     );
   }
 
-  // Default: Bell icon for Pending Acknowledgement / Log
   return (
     <svg
       viewBox="0 0 24 24"
@@ -254,7 +247,6 @@ function inferReasonCodeFromTicket(params: {
     return "ACKNOWLEDGED";
   }
 
-  // Match assigned trainer status from profile if present
   for (const candidate of trainerCandidates) {
     const key = String(candidate ?? "")
       .trim()
@@ -269,7 +261,6 @@ function inferReasonCodeFromTicket(params: {
     }
   }
 
-  // Trainer acknowledged or moved ticket forward
   const isAcknowledged =
     Boolean(agentAcknowledgedAt) ||
     statusLower.includes("acknowledged") ||
@@ -280,7 +271,6 @@ function inferReasonCodeFromTicket(params: {
     return "ACKNOWLEDGED";
   }
 
-  // Unacknowledged & open/pending for >= 24h without trainer action -> Absent
   const createdMs = new Date(createdAt).getTime();
   if (!Number.isNaN(createdMs) && Date.now() - createdMs >= 24 * 60 * 60 * 1000) {
     return "ABSENT";
@@ -309,15 +299,15 @@ export function NelsonQaTeamLeaderWorkspace() {
   ).trim();
 
   const [scopeMode, setScopeMode] = useState<"mine" | "all">("all");
-  const [selectedSpecialist, setSelectedSpecialist] =
-    useState<QaSpecialistRosterItem | null>(null);
+  const [selectedSpecialist, setSelectedSpecialist] = useState<string | null>(
+    null
+  );
 
   const [intakeModalOpen, setIntakeModalOpen] = useState<boolean>(false);
   const [agentProfileModalOpen, setAgentProfileModalOpen] =
     useState<boolean>(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
 
-  // Reopen Thread & Training Intervention modal states
   const [reopenTarget, setReopenTarget] = useState<QaSavedTicketRow | null>(
     null
   );
@@ -349,7 +339,6 @@ export function NelsonQaTeamLeaderWorkspace() {
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  // Intake Form Modal fields
   const [account, setAccount] = useState<string>("Philcare");
   const [agentTenure, setAgentTenure] = useState<string>("Regular");
   const [agentName, setAgentName] = useState<string>("");
@@ -507,7 +496,6 @@ export function NelsonQaTeamLeaderWorkspace() {
     void loadData();
   }, [loadData]);
 
-  // Single listener for side-panel triggers
   useEffect(() => {
     const onOpenIntake = () => setIntakeModalOpen(true);
     const onOpenAgentProfiles = (event: Event) => {
@@ -577,8 +565,9 @@ export function NelsonQaTeamLeaderWorkspace() {
       );
     }
     if (selectedSpecialist) {
-      list = list.filter((t) =>
-        matchesQaSpecialist(t.loggedByName, selectedSpecialist)
+      const specLower = selectedSpecialist.trim().toLowerCase();
+      list = list.filter(
+        (t) => (t.loggedByName || "").trim().toLowerCase() === specLower
       );
     }
     return list;
@@ -616,9 +605,9 @@ export function NelsonQaTeamLeaderWorkspace() {
       open,
       inProgress,
       closed,
-      reopenCount: coord.reopenNumber,
-      interventionCount: coord.interventionNumber,
-      followUpCount: coord.followUpNumber,
+      reopenCount: coord.reopenCount,
+      interventionCount: coord.interventionCount,
+      followUpCount: coord.followUpCount,
     };
   }, [visibleTickets, interventionLogs]);
 
@@ -763,25 +752,29 @@ export function NelsonQaTeamLeaderWorkspace() {
         ? `Step 4A (Training Required): ${rootCause} on ${interventionTarget.issueCategory} (${interventionTarget.priorityLevel} Priority — Ack TAT: ${guide.ackTat}, Intervention TAT: ${guide.interventionTat}).`
         : `Step 4B (Endorse to Operations): ${rootCause} on ${interventionTarget.issueCategory} — routed for coaching & operational monitoring.`);
     const nowIso = new Date().toISOString();
+    const entryType = isTrainingRequired
+      ? "INTERVENTION_ASSIGNED"
+      : "FOLLOW_UP";
 
-    const newLog: InterventionLogEntry = {
-      id: `${Date.now()}`,
+    const newLog = {
+      id: Date.now(),
       ticket_id: interventionTarget.ticketId,
       account: interventionTarget.account,
-      entry_type: isTrainingRequired
-        ? "INTERVENTION_ASSIGNED"
-        : "ENDORSED_OPERATIONS",
+      reopen_occurrence: interventionTarget.occurrenceNumber,
+      entry_type: entryType,
+      sequence_number: interventionLogs.length + 1,
+      assigned_role: isTrainingRequired ? "trainer" : null,
       actor_name: operatorName,
       actor_role: "QA Team Leader",
       notes: summaryText,
       created_at: nowIso,
-    };
+    } as InterventionLogEntry;
 
     try {
       await supabase.from("qa_intervention_logs").insert({
         ticket_id: interventionTarget.ticketId,
         account: interventionTarget.account,
-        entry_type: newLog.entry_type,
+        entry_type: entryType,
         actor_name: operatorName,
         actor_role: "QA Team Leader",
         notes: summaryText,
@@ -898,7 +891,6 @@ export function NelsonQaTeamLeaderWorkspace() {
 
   return (
     <div className="space-y-6">
-      {/* Top Session Header with Universal Notification Bell below Reset Test Records */}
       <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
@@ -961,22 +953,18 @@ export function NelsonQaTeamLeaderWorkspace() {
 
           <div className="text-xs text-slate-500">
             Viewing as <strong>{operatorName}</strong>
-            {selectedSpecialist ? ` · ${selectedSpecialist.name}` : ""}
+            {selectedSpecialist ? ` · ${selectedSpecialist}` : ""}
           </div>
         </div>
       </section>
 
-      {/* Assigned QA Specialist Roster (PhilCare) */}
       <QaRosterDrillDown
-        role="qa_team_leader"
-        operatorEmail={operatorEmail}
-        allowedAccounts={["PhilCare"]}
-        tickets={tickets}
-        selectedSpecialist={selectedSpecialist}
-        onSelectSpecialist={(spec) => setSelectedSpecialist(spec)}
+        viewerRole="qa_team_leader"
+        viewerEmail={operatorEmail}
+        selectedSpecialistName={selectedSpecialist}
+        onSelectSpecialist={(specName) => setSelectedSpecialist(specName)}
       />
 
-      {/* Single Live Summary Counter Row */}
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
         <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
           <div className="text-[11px] text-slate-500">Total Tickets</div>
@@ -1028,7 +1016,6 @@ export function NelsonQaTeamLeaderWorkspace() {
         </div>
       )}
 
-      {/* Saved Tickets Table */}
       <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div>
@@ -1230,7 +1217,6 @@ export function NelsonQaTeamLeaderWorkspace() {
         </div>
       </section>
 
-      {/* Reopen Thread Modal (Follow-Up Audit & Progressive Occurrence #) */}
       {reopenTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
@@ -1317,7 +1303,6 @@ export function NelsonQaTeamLeaderWorkspace() {
         </div>
       )}
 
-      {/* QA-to-Training Intervention Workflow Modal */}
       {interventionTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
@@ -1444,7 +1429,6 @@ export function NelsonQaTeamLeaderWorkspace() {
         </div>
       )}
 
-      {/* QA Audit Intake Modal (Closed with X icon) */}
       {intakeModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
@@ -1655,7 +1639,6 @@ export function NelsonQaTeamLeaderWorkspace() {
         </div>
       )}
 
-      {/* Original AgentProfileModal */}
       <AgentProfileModal
         isOpen={agentProfileModalOpen}
         onClose={() => setAgentProfileModalOpen(false)}
