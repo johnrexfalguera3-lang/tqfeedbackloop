@@ -41,7 +41,6 @@ import {
 } from "@/types/qaTicket";
 import {
   QaRosterDrillDown,
-  CoordinatingCountersBar,
 } from "@/components/QaRosterDrillDown";
 import {
   InterventionLogEntry,
@@ -225,6 +224,7 @@ function DashboardIntakePageContent() {
   const [resetting, setResetting] = useState(false);
   const [resetMessage, setResetMessage] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState<string>("qatestuser");
+  const operatorName = activeOperator?.full_name || displayName;
   const [roleLabel, setRoleLabel] = useState<string>("QA");
   const [agentProfileOpen, setAgentProfileOpen] = useState(false);
   const [selectedProfileAgentId, setSelectedProfileAgentId] =
@@ -575,7 +575,7 @@ function DashboardIntakePageContent() {
             account: String(
               notification.account || notification.target_account || "Assigned"
             ),
-            actorName: String(notification.actor_name || displayName),
+            actorName: String(notification.actor_name || operatorName),
             actorRole: String(notification.actor_role || "Account Member"),
             category,
             title: String(
@@ -598,7 +598,7 @@ function DashboardIntakePageContent() {
       setUniversalActivities([]);
     }
     setLoading(false);
-  }, [allowedAccounts, router, supabase]);
+  }, [allowedAccounts, router, supabase, operatorName]);
 
   useEffect(() => {
     loadSessionAndTickets();
@@ -758,8 +758,8 @@ function DashboardIntakePageContent() {
         ticket_id: ticketId,
         coaching_status: "Validated",
         target_role: "trainer",
-        actor_name: displayName,
-        message: `QA ${displayName} validated coaching for ${ticketId}.`,
+        actor_name: operatorName,
+        message: `QA ${operatorName} validated coaching for ${ticketId}.`,
         is_read: false,
         created_at: new Date().toISOString(),
       });
@@ -771,10 +771,10 @@ function DashboardIntakePageContent() {
           agentName: ticket.agentName,
           agentId: ticket.agentId,
           priorityLevel: ticket.priorityLevel,
-          actorName: displayName,
+          actorName: operatorName,
           actorRole: "QA",
           headline: `Ticket Validated (${ticketId})`,
-          summary: `QA ${displayName} validated coaching for ticket ${ticketId}.`,
+          summary: `QA ${operatorName} validated coaching for ticket ${ticketId}.`,
           details: {
             "Final Status": "Closed / Validated",
             "Intervention Required": "No additional action needed",
@@ -814,8 +814,8 @@ function DashboardIntakePageContent() {
       ticket_id: ticketId,
       coaching_status: "Validated by QA",
       target_role: "trainer",
-      actor_name: displayName,
-      message: `QA (${displayName}) validated the coaching log for ${ticketId}. No additional intervention required.`,
+      actor_name: operatorName,
+      message: `QA (${operatorName}) validated the coaching log for ${ticketId}. No additional intervention required.`,
       is_read: false,
       created_at: new Date().toISOString(),
     });
@@ -850,8 +850,8 @@ function DashboardIntakePageContent() {
       ticket_id: ticketId,
       coaching_status: "Closed",
       target_role: "management",
-      actor_name: displayName,
-      message: `QA ${displayName} closed and validated ticket ${ticketId}.`,
+      actor_name: operatorName,
+      message: `QA ${operatorName} closed and validated ticket ${ticketId}.`,
       is_read: false,
       created_at: new Date().toISOString(),
     });
@@ -863,7 +863,7 @@ function DashboardIntakePageContent() {
         agentName: ticket.agentName,
         agentId: ticket.agentId,
         priorityLevel: ticket.priorityLevel,
-        actorName: displayName,
+        actorName: operatorName,
         actorRole: "QA",
         headline: `Ticket Closed & Validated (${ticketId}) — ${ticket.account}`,
         summary: `Ticket ${ticketId} for ${ticket.agentName} is now Closed. Assigned QA and Assigned Trainer have been notified, and a closure summary has been sent to Management.`,
@@ -910,8 +910,8 @@ function DashboardIntakePageContent() {
         ticket_id: ticketId,
         coaching_status: `Intervention Required (${priorityLevel})`,
         target_role: "trainer",
-        actor_name: displayName,
-        message: `QA (${displayName}) flagged a ${priorityLevel}-priority intervention on ${ticketId}: ${notes}. Please coordinate with QA and execute retraining.`,
+        actor_name: operatorName,
+        message: `QA (${operatorName}) flagged a ${priorityLevel}-priority intervention on ${ticketId}: ${notes}. Please coordinate with QA and execute retraining.`,
         is_read: false,
         created_at: now,
       },
@@ -919,7 +919,7 @@ function DashboardIntakePageContent() {
         ticket_id: ticketId,
         coaching_status: `Intervention Required (${priorityLevel})`,
         target_role: "management",
-        actor_name: displayName,
+        actor_name: operatorName,
         message: `QA flagged a ${priorityLevel}-priority intervention on ${ticketId} with Trainer.`,
         is_read: false,
         created_at: now,
@@ -948,10 +948,10 @@ function DashboardIntakePageContent() {
         agentName: ticket.agentName,
         agentId: ticket.agentId,
         priorityLevel,
-        actorName: displayName,
+        actorName: operatorName,
         actorRole: "QA",
         headline: `Priority Intervention Required (${ticketId})`,
-        summary: `QA ${displayName} flagged a ${priorityLevel}-priority intervention for ${ticketId}: ${notes}`,
+        summary: `QA ${operatorName} flagged a ${priorityLevel}-priority intervention for ${ticketId}: ${notes}`,
         details: {
           "Priority": priorityLevel,
           "QA Status": "Intervention Required",
@@ -991,13 +991,13 @@ function DashboardIntakePageContent() {
       )
     );
 
-    const message = `QA ${displayName} marked ${ticket.ticketId} as Intervention Required (${ticket.priorityLevel}). ${interventionNotes.trim()}`;
+    const message = `QA ${operatorName} marked ${ticket.ticketId} as Intervention Required (${ticket.priorityLevel}). ${interventionNotes.trim()}`;
     await supabase.from("qa_notifications").insert([
       {
         ticket_id: ticket.ticketId,
         coaching_status: "Intervention Required",
         target_role: "trainer",
-        actor_name: displayName,
+        actor_name: operatorName,
         message,
         is_read: false,
         created_at: now,
@@ -1006,7 +1006,7 @@ function DashboardIntakePageContent() {
         ticket_id: ticket.ticketId,
         coaching_status: "Intervention Required",
         target_role: "management",
-        actor_name: displayName,
+        actor_name: operatorName,
         message,
         is_read: false,
         created_at: now,
@@ -1020,7 +1020,7 @@ function DashboardIntakePageContent() {
       agentName: ticket.agentName,
       agentId: ticket.agentId,
       priorityLevel: ticket.priorityLevel,
-      actorName: displayName,
+      actorName: operatorName,
       actorRole: "QA",
       headline: `Priority Intervention Required (${ticket.ticketId})`,
       summary: message,
@@ -1089,7 +1089,7 @@ function DashboardIntakePageContent() {
         ack_due_at: ackDueAt,
         intervention_due_at: interventionDueAt,
         operator_profile_id: activeOperator?.id ?? null,
-        logged_by_name: activeOperator?.full_name || displayName,
+        logged_by_name: operatorName,
       });
 
     if (insertError) {
@@ -1103,7 +1103,7 @@ function DashboardIntakePageContent() {
       ackDueAt,
       interventionDueAt,
       operatorProfileId: activeOperator?.id ?? null,
-      loggedByName: activeOperator?.full_name || displayName,
+      loggedByName: operatorName,
     };
 
     await notifyPulseEvent({
@@ -1113,10 +1113,10 @@ function DashboardIntakePageContent() {
       agentName: input.agentName,
       agentId: input.agentId,
       priorityLevel: input.priorityLevel,
-      actorName: activeOperator?.full_name || displayName,
+      actorName: operatorName,
       actorRole: "QA",
       headline: `New QA Ticket Created (${ticketId}) — ${input.account}`,
-      summary: `QA ${displayName} created ticket ${ticketId} for ${input.agentName} (${input.agentId}). Trainer: please acknowledge and submit the coaching log in Pulse.`,
+      summary: `QA ${operatorName} created ticket ${ticketId} for ${input.agentName} (${input.agentId}). Trainer: please acknowledge and submit the coaching log in Pulse.`,
       details: {
         "Audit / Finding": input.qaNotes || "—",
         "Coaching Requirement":
@@ -1141,7 +1141,7 @@ function DashboardIntakePageContent() {
       coaching_status: "Open",
       message: `New QA ticket ${ticketId} created for ${input.agentName} (${input.agentId}). Trainer acknowledgement and coaching are required.`,
       target_role: "trainer",
-      actor_name: displayName,
+      actor_name: operatorName,
       is_read: false,
       created_at: createdAt,
     });
@@ -1189,7 +1189,7 @@ function DashboardIntakePageContent() {
               Active Session
             </p>
             <h2 className="mt-1 text-xl font-bold text-slate-900">
-              Welcome, {activeOperator?.full_name || displayName}
+              Welcome, {operatorName}
             </h2>
             <p className="mt-1 text-sm text-slate-500">
               Log QA audit findings and validate completed coaching interventions.
@@ -1380,8 +1380,6 @@ function DashboardIntakePageContent() {
             </div>
           ))}
         </section>
-        <CoordinatingCountersBar counts={coordinatingCounts} />
-
         <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
           <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4 mb-6">
             <div>
@@ -1801,7 +1799,7 @@ function DashboardIntakePageContent() {
         isOpen={reopenTarget !== null}
         onClose={() => setReopenTarget(null)}
         ticket={reopenTarget}
-        actorName={displayName}
+        actorName={operatorName}
         actorRole="QA"
         onReopened={handleReopened}
       />
