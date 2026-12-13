@@ -88,32 +88,41 @@ export async function POST(req: NextRequest) {
   const actorRole = toStr(body.actorRole);
   const eventType = toStr(body.eventType);
   const statusLabel = toStr(body.statusLabel);
-  const qaNotes = toStr(body.qaNotes);
+  let qaNotes = toStr(body.qaNotes);
+  if (!qaNotes && isPlainObject(body.details)) {
+    const detailEntry = Object.entries(body.details).find(
+      ([key]) => key.toLowerCase() === "qa notes"
+    );
+    qaNotes = detailEntry ? toStr(detailEntry[1]) : "";
+  }
   const actionUrl = resolveTargetUrl(req, body);
 
   const extraFacts: Array<{ title: string; value: string }> = [];
   const remarkChunks: string[] = [];
 
-  for (const field of [body.details, body.comments, body.notes]) {
+  if (isPlainObject(body.details)) {
+    for (const [key, value] of Object.entries(body.details)) {
+      const title = toStr(key);
+      const cleanValue = toStr(value);
+      if (
+        title &&
+        cleanValue &&
+        title.toLowerCase() !== "qa notes" &&
+        title.toLowerCase() !== "status"
+      ) {
+        extraFacts.push({ title, value: cleanValue });
+      }
+    }
+  }
+
+  for (const field of [body.comments, body.notes]) {
     if (typeof field === "string" && field.trim()) {
       remarkChunks.push(field.trim());
-    } else if (isPlainObject(field)) {
-      for (const [k, v] of Object.entries(field)) {
-        const cleanV = toStr(v);
-        if (cleanV) {
-          extraFacts.push({ title: toStr(k), value: cleanV });
-        }
-      }
     }
+  }
 
-    if (qaNotes) {
-      const hasQaNotesFact = extraFacts.some(
-        (fact) => fact.title.toLowerCase() === "qa notes"
-      );
-      if (!hasQaNotesFact) {
-        extraFacts.push({ title: "QA Notes", value: qaNotes });
-      }
-    }
+  if (qaNotes && qaNotes !== "—") {
+    extraFacts.push({ title: "QA Notes", value: qaNotes });
   }
 
   const summaryText = toStr(body.summary);

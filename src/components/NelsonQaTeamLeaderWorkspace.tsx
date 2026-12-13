@@ -454,7 +454,14 @@ export function NelsonQaTeamLeaderWorkspace() {
       const cleanDetail = String(detail ?? "");
       const cleanStatus = String(actionStatus ?? "");
       const cleanPath = String(targetPath ?? "/dashboard/intake");
-      const qaNotesText = String(ticket.qaNotes ?? "").trim();
+      const qaNotesText = String(ticket.qaNotes ?? "").trim() || "—";
+      const structuredDetails: Record<string, string> = {
+        "Trigger Source": String(ticket.triggerSource || "Error"),
+        "Issue Category": String(ticket.issueCategory || "Process Error"),
+        "Priority Level": String(ticket.priorityLevel || "Medium"),
+        Status: cleanStatus,
+        "QA Notes": qaNotesText,
+      };
 
       try {
         await supabase.from("qa_notifications").insert({
@@ -488,6 +495,8 @@ export function NelsonQaTeamLeaderWorkspace() {
             account: ticketAccount,
             targetAccount: ticketAccount,
             agentName: String(ticket.agentName || ""),
+            agentId: String(ticket.agentId || ""),
+            priorityLevel: String(ticket.priorityLevel || "Medium"),
             actorName: String(operatorName),
             actorRole: String(operatorRole),
             recipientRole: String(targetRole),
@@ -496,15 +505,11 @@ export function NelsonQaTeamLeaderWorkspace() {
             statusLabel: cleanStatus,
             headline: cleanTitle,
             summary: cleanDetail,
-            comments: qaNotesText
-              ? `${cleanDetail} · QA Notes: ${qaNotesText}`
-              : cleanDetail,
+            comments: cleanDetail,
             qaNotes: qaNotesText,
-            details: {
-              Remarks: cleanDetail,
-              ...(qaNotesText ? { "QA Notes": qaNotesText } : {}),
-            },
+            details: structuredDetails,
             actionUrl: cleanPath,
+            actionButtonLabel: "Open Audit / Acknowledge Audit",
           }),
         });
       } catch {
@@ -1570,10 +1575,10 @@ export function NelsonQaTeamLeaderWorkspace() {
       await sendAccountNotification({
         ticket: row,
         eventType: "ticket_created",
-        title: `${row.ticketId} · New Audit Ticket (${row.agentName})`,
-        detail: `${row.issueCategory} (${row.priorityLevel}) · Status: ${row.ticketStatus}${row.qaNotes ? ` · QA Notes: ${row.qaNotes}` : ""}`,
+        title: `New QA Ticket Created (${row.ticketId}) — ${row.account}`,
+        detail: `${row.issueCategory} (${row.priorityLevel}) · Status: ${row.ticketStatus}`,
         actionStatus: row.ticketStatus,
-        targetPath: `/dashboard/intake?ticket=${encodeURIComponent(
+        targetPath: `/dashboard/coaching?ticket=${encodeURIComponent(
           row.ticketId
         )}&focus=acknowledge`,
         targetRole: "account_team",
