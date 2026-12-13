@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ACCOUNTS,
   AccountName,
@@ -12,7 +12,7 @@ import {
   TicketStatus,
   TriggerSource,
 } from "@/types/qaTicket";
-import { normalizeAccountName } from "@/lib/accountScope";
+import { canonicalizeAccountName } from "@/lib/accountScope";
 
 const TRIGGER_SOURCES: TriggerSource[] = [
   "Call Out",
@@ -67,7 +67,32 @@ export function QaAuditIntakeForm({
   onSubmitTicket,
   allowedAccounts,
 }: QaAuditIntakeFormProps) {
-  const [account, setAccount] = useState<AccountName>("SPAVI");
+  const availableAccounts = useMemo<AccountName[]>(
+    () => {
+      const source =
+        allowedAccounts && allowedAccounts.length > 0
+          ? allowedAccounts
+          : ACCOUNTS;
+      return source
+        .flatMap((allowed) =>
+          allowed
+            .split(/[;,]/)
+            .map((part) => canonicalizeAccountName(part))
+            .filter((name): name is AccountName =>
+              ACCOUNTS.includes(name as AccountName)
+            )
+        )
+        .filter(
+          (name, index, accounts) =>
+            accounts.findIndex((candidate) => candidate === name) === index
+        );
+    },
+    [allowedAccounts]
+  );
+
+  const [account, setAccount] = useState<AccountName>(
+    () => availableAccounts[0] ?? "SPAVI"
+  );
   const [agentName, setAgentName] = useState("");
   const [agentId, setAgentId] = useState("");
   const [agentTenure, setAgentTenure] = useState<AgentTenure>("Regular");
@@ -83,21 +108,13 @@ export function QaAuditIntakeForm({
   const [submitting, setSubmitting] = useState(false);
 
   const selectedRule = PRIORITY_MATRIX[priorityLevel];
-  const selectableAccounts =
-    allowedAccounts === null || allowedAccounts === undefined
-      ? ACCOUNTS
-      : ACCOUNTS.filter((account) =>
-          allowedAccounts.some(
-            (allowed) =>
-              normalizeAccountName(allowed) === normalizeAccountName(account)
-          )
-        );
-
   useEffect(() => {
-    if (selectableAccounts.length === 1) {
-      setAccount(selectableAccounts[0]);
+    if (!availableAccounts.includes(account)) {
+      // This state must follow asynchronously loaded profile accounts.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setAccount(availableAccounts[0] ?? "SPAVI");
     }
-  }, [allowedAccounts]);
+  }, [availableAccounts, account]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -180,9 +197,9 @@ export function QaAuditIntakeForm({
             onChange={(e) => setAccount(e.target.value as AccountName)}
             className={inputClass}
             required
-            disabled={selectableAccounts.length === 1}
+            disabled={availableAccounts.length === 1}
           >
-            {selectableAccounts.map((acct) => (
+            {availableAccounts.map((acct) => (
               <option key={acct} value={acct}>
                 {acct}
               </option>

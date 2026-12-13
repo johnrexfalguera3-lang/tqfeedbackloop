@@ -25,6 +25,7 @@ import { useActiveOperator } from "@/components/ActiveOperatorProvider";
 import {
   canAccessAccount,
   canUseTestReset,
+  canonicalizeAccountName,
   resolveAllowedAccounts,
 } from "@/lib/accountScope";
 import {
@@ -1107,8 +1108,16 @@ function DashboardIntakePageContent() {
   const handleSubmitTicket = async (
     input: NewQaAuditTicketInput
   ): Promise<QaAuditTicket> => {
+    const canonicalAccount = canonicalizeAccountName(input.account) as AccountName;
+    const normalizedInput =
+      canonicalAccount === input.account
+        ? input
+        : ({ ...input, account: canonicalAccount } as NewQaAuditTicketInput);
     const year = new Date().getFullYear();
-    const prefix = ACCOUNT_CODE[input.account];
+    const prefix = ACCOUNT_CODE[canonicalAccount];
+    if (!prefix) {
+      throw new Error(`Unsupported account: ${canonicalAccount}`);
+    }
     const pattern = `${prefix}-${year}-%`;
 
     const { data: existing, error: seqError } = await supabase
@@ -1129,10 +1138,10 @@ function DashboardIntakePageContent() {
       }
     }
 
-    const ticketId = formatOptionBTicketId(input.account, maxSeq + 1, year);
+    const ticketId = formatOptionBTicketId(canonicalAccount, maxSeq + 1, year);
     const createdAt = new Date().toISOString();
     const { ackDueAt, interventionDueAt } = computePriorityDeadlines(
-      input.priorityLevel,
+      normalizedInput.priorityLevel,
       createdAt
     );
 
@@ -1141,16 +1150,16 @@ function DashboardIntakePageContent() {
       .insert({
         ticket_id: ticketId,
         account_code: prefix,
-        agent_name: input.agentName,
-        agent_id: input.agentId,
-        agent_tenure: input.agentTenure,
-        trigger_source: input.triggerSource,
-        issue_category: input.issueCategory,
-        priority_level: input.priorityLevel,
-        call_reference: input.callReference,
-        qa_notes: input.qaNotes,
-        ticket_status: input.ticketStatus,
-        unclosed_reason: input.unclosedReason || null,
+        agent_name: normalizedInput.agentName,
+        agent_id: normalizedInput.agentId,
+        agent_tenure: normalizedInput.agentTenure,
+        trigger_source: normalizedInput.triggerSource,
+        issue_category: normalizedInput.issueCategory,
+        priority_level: normalizedInput.priorityLevel,
+        call_reference: normalizedInput.callReference,
+        qa_notes: normalizedInput.qaNotes,
+        ticket_status: normalizedInput.ticketStatus,
+        unclosed_reason: normalizedInput.unclosedReason || null,
         created_at: createdAt,
         ack_due_at: ackDueAt,
         intervention_due_at: interventionDueAt,
@@ -1163,7 +1172,8 @@ function DashboardIntakePageContent() {
     }
 
     const createdTicket: QaAuditTicket = {
-      ...input,
+      ...normalizedInput,
+      account: canonicalAccount,
       ticketId,
       createdAt,
       ackDueAt,
@@ -1175,27 +1185,27 @@ function DashboardIntakePageContent() {
     await notifyPulseEvent({
       eventType: "ticket_created",
       ticketId,
-      account: input.account,
-      agentName: input.agentName,
-      agentId: input.agentId,
-      priorityLevel: input.priorityLevel,
+      account: canonicalAccount,
+      agentName: normalizedInput.agentName,
+      agentId: normalizedInput.agentId,
+      priorityLevel: normalizedInput.priorityLevel,
       actorName: operatorName,
       actorRole: "QA",
-      headline: `New QA Ticket Created (${ticketId}) — ${input.account}`,
-      summary: `QA ${operatorName} created ticket ${ticketId} for ${input.agentName} (${input.agentId}). Trainer: please acknowledge and submit the coaching log in Pulse.`,
+      headline: `New QA Ticket Created (${ticketId}) — ${canonicalAccount}`,
+      summary: `QA ${operatorName} created ticket ${ticketId} for ${normalizedInput.agentName} (${normalizedInput.agentId}). Trainer: please acknowledge and submit the coaching log in Pulse.`,
       details: {
-        "Audit / Finding": input.qaNotes || "—",
+        "Audit / Finding": normalizedInput.qaNotes || "—",
         "Coaching Requirement":
-          input.priorityLevel === "High"
+          normalizedInput.priorityLevel === "High"
             ? "Immediate coaching required"
             : "Standard coaching",
-        "Trigger Source": input.triggerSource || "QA Audit",
-        "Issue Category": input.issueCategory,
+        "Trigger Source": normalizedInput.triggerSource || "QA Audit",
+        "Issue Category": normalizedInput.issueCategory,
         "Urgent Coaching":
-          input.priorityLevel === "High"
+          normalizedInput.priorityLevel === "High"
             ? "Yes (Immediate)"
             : "No",
-        "QA Notes": input.qaNotes || "—",
+        "QA Notes": normalizedInput.qaNotes || "—",
       },
       targetPath: "/dashboard/coaching",
       focusAction: "acknowledge",
@@ -1205,7 +1215,7 @@ function DashboardIntakePageContent() {
     await supabase.from("qa_notifications").insert({
       ticket_id: ticketId,
       coaching_status: "Open",
-      message: `New QA ticket ${ticketId} created for ${input.agentName} (${input.agentId}). Trainer acknowledgement and coaching are required.`,
+      message: `New QA ticket ${ticketId} created for ${normalizedInput.agentName} (${normalizedInput.agentId}). Trainer acknowledgement and coaching are required.`,
       target_role: "trainer",
       actor_name: operatorName,
       is_read: false,
@@ -1213,6 +1223,16 @@ function DashboardIntakePageContent() {
     });
 
     setTickets((prev) => [createdTicket, ...prev]);
+    if (
+      activeAccountFilter &&
+      activeAccountFilter.trim().toLowerCase() !==
+        createdTicket.account.trim().toLowerCase()
+    ) {
+      setActiveAccountFilter(createdTicket.account);
+    }
+    if (scopeMode === "mine") {
+      setScopeMode("all");
+    }
     return createdTicket;
   };
 

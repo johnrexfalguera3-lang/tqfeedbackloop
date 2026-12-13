@@ -45,7 +45,7 @@ export const QA_ROSTER: QaRosterEntry[] = [
   { name: "Josette Hangsitang", role: "QA Team Leader", accounts: ["Lazada PSC", "Healthway"], email: "josette.hangsitang@gicf.ph" },
   { name: "Nelson Juanerio", role: "QA Team Leader", accounts: ["PhilCare"], email: "Nelson.Juanerio@gicf.ph" },
   { name: "Jenny May Operario", role: "QA Team Leader", accounts: ["Watsons", "Alaska", "Amber"], email: "jenny.ducut@gicf.ph" },
-  { name: "Nova Jean Acacio", role: "QA Specialist", accounts: ["Lazada PSC"], email: "qa_laz-psc@gicf.ph" },
+  { name: "Nova Jean Acacio", role: "QA Specialist", accounts: ["Lazada"], email: "qa_laz-psc@gicf.ph" },
   { name: "Annalyn Afable", role: "QA Specialist", accounts: ["PhilCare"], email: "qa_philcare@gicf.ph" },
   { name: "Mary Jane Bobis", role: "QA Specialist", accounts: ["PhilCare"], email: "qa_philcare@gicf.ph" },
   { name: "Shane Ann Chenilla", role: "QA Specialist", accounts: ["PhilCare"], email: "qa_philcare@gicf.ph" },

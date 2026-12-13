@@ -1,5 +1,31 @@
+const ACCOUNT_ALIAS_MAP: Record<string, string> = {
+  spavi: "SPAVI",
+  laz: "Lazada",
+  lazada: "Lazada",
+  "lazada psc": "Lazada",
+  wtsn: "Watsons",
+  watsons: "Watsons",
+  "watsons (l4)": "Watsons",
+  hw: "Healthway",
+  healthway: "Healthway",
+  phc: "Philcare",
+  philcare: "Philcare",
+  alk: "Alaska",
+  alaska: "Alaska",
+  amb: "Amber",
+  amber: "Amber",
+  mrv: "Miravia",
+  miravia: "Miravia",
+};
+
+export function canonicalizeAccountName(account?: string | null): string {
+  const trimmed = (account || "").trim();
+  const key = trimmed.toLowerCase();
+  return ACCOUNT_ALIAS_MAP[key] || trimmed;
+}
+
 export function normalizeAccountName(account?: string | null): string {
-  return (account || "").trim().toLowerCase();
+  return canonicalizeAccountName(account).toLowerCase();
 }
 
 export function isManagementRole(role?: string | null): boolean {
@@ -27,23 +53,35 @@ export function resolveAllowedAccounts(params: {
   }
 
   const fromOperator = (params.operatorAccounts || [])
-    .map((a) => a.trim())
-    .filter(Boolean);
+    .flatMap((account) =>
+      account
+        .split(/[;,]/)
+        .map((part) => canonicalizeAccountName(part))
+        .filter(Boolean)
+    )
+    .filter(
+      (account, index, accounts) =>
+        accounts.findIndex(
+          (candidate) => normalizeAccountName(candidate) === normalizeAccountName(account)
+        ) === index
+    );
   if (fromOperator.length > 0) {
     return fromOperator;
   }
 
   if (params.profileAccount?.trim()) {
-    return [params.profileAccount.trim()];
+    return [canonicalizeAccountName(params.profileAccount)];
   }
 
   const email = (params.email || "").trim().toLowerCase();
+  if (email === "qa_laz-psc@gicf.ph") return ["Lazada"];
+  if (email === "qa_wtsn@gicf.ph") return ["Watsons", "Alaska"];
   if (email === "qa_philcare@gicf.ph" || email === "trainer_philcare@gicf.ph") {
-    return ["PhilCare"];
+    return ["Philcare"];
   }
-  if (email === "nelson.juanerio@gicf.ph") return ["PhilCare"];
+  if (email === "nelson.juanerio@gicf.ph") return ["Philcare"];
   if (email === "maryann.magday@gicf.ph") return ["SPAVI"];
-  if (email === "josette.hangsitang@gicf.ph") return ["Lazada PSC", "Healthway"];
+  if (email === "josette.hangsitang@gicf.ph") return ["Lazada", "Healthway"];
   if (email === "jenny.ducut@gicf.ph") return ["Watsons", "Alaska", "Amber"];
 
   return [];
