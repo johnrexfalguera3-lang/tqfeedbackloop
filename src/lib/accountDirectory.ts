@@ -26,6 +26,7 @@ export interface QaRosterEntry {
 }
 
 export const ACCOUNT_DIRECTORY: AccountRouteEntry[] = [
+  { account: "Alaska", trainerEmail: "trainer_alaska@gicf.ph", trainerName: "Alaska Trainer", qaEmails: ["qa_wtsn@gicf.ph", "jenny.ducut@gicf.ph"] },
   { account: "AMC", trainerEmail: "trainer_amc@gicf.ph", trainerName: "AMC Trainer", qaEmails: ["qa_amc@gicf.ph"] },
   { account: "Amber", trainerEmail: "trainer_amber@gicf.ph", trainerName: "Amber Trainer", qaEmails: ["qa_amber@gicf.ph", "jenny.ducut@gicf.ph"] },
   { account: "Collections", trainerEmail: "trainer_collections@gicf.ph", trainerName: "Trainer Collections", qaEmails: [] },

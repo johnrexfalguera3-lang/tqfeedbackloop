@@ -62,6 +62,20 @@ export function isManagementRole(role?: string | null): boolean {
   );
 }
 
+const TRAINER_EMAIL_TO_ACCOUNT: Record<string, string> = {
+  "trainer_alaska@gicf.ph": "Alaska",
+  "trainer_philcare@gicf.ph": "PhilCare",
+  "trainer_amc@gicf.ph": "AMC",
+  "trainer_amber@gicf.ph": "Amber",
+  "trainer_collections@gicf.ph": "Collections",
+  "trainer_healthway@gicf.ph": "Healthway",
+  "trainer_laz-psc@gicf.ph": "Lazada PSC",
+  "trainer_spavi@gicf.ph": "SPAVI",
+  "trainer_sroci@gicf.ph": "Sroci",
+  "trainer_wtsn@gicf.ph": "Watsons",
+  "trainer_yakap@gicf.ph": "Yakap",
+};
+
 /**
  * Returns `null` if the user is in a management role (unrestricted across accounts).
  * Returns an array of allowed account names (e.g., ["PhilCare"]) for QA / Trainer.
@@ -71,6 +85,7 @@ export function resolveAllowedAccounts(params: {
   operatorAccounts?: string[] | null;
   profileAccount?: string | null;
   email?: string | null;
+  fallbackAccount?: string | null;
 }): string[] | null {
   if (isManagementRole(params.role)) {
     return null;
@@ -97,16 +112,24 @@ export function resolveAllowedAccounts(params: {
     return [canonicalizeAccountName(params.profileAccount)];
   }
 
-  const email = (params.email || "").trim().toLowerCase();
-  if (email === "qa_laz-psc@gicf.ph") return ["Lazada"];
-  if (email === "qa_wtsn@gicf.ph") return ["Watsons", "Alaska"];
-  if (email === "qa_philcare@gicf.ph" || email === "trainer_philcare@gicf.ph") {
+  const normalizedEmail = (params.email || "").trim().toLowerCase();
+  if (normalizedEmail && TRAINER_EMAIL_TO_ACCOUNT[normalizedEmail]) {
+    return [canonicalizeAccountName(TRAINER_EMAIL_TO_ACCOUNT[normalizedEmail])];
+  }
+
+  if (normalizedEmail === "qa_laz-psc@gicf.ph") return ["Lazada"];
+  if (normalizedEmail === "qa_wtsn@gicf.ph") return ["Watsons", "Alaska"];
+  if (normalizedEmail === "qa_philcare@gicf.ph") {
     return ["Philcare"];
   }
-  if (email === "nelson.juanerio@gicf.ph") return ["Philcare"];
-  if (email === "maryann.magday@gicf.ph") return ["SPAVI"];
-  if (email === "josette.hangsitang@gicf.ph") return ["Lazada", "Healthway"];
-  if (email === "jenny.ducut@gicf.ph") return ["Watsons", "Alaska", "Amber"];
+  if (normalizedEmail === "nelson.juanerio@gicf.ph") return ["Philcare"];
+  if (normalizedEmail === "maryann.magday@gicf.ph") return ["SPAVI"];
+  if (normalizedEmail === "josette.hangsitang@gicf.ph") return ["Lazada", "Healthway"];
+  if (normalizedEmail === "jenny.ducut@gicf.ph") return ["Watsons", "Alaska", "Amber"];
+
+  if (params.fallbackAccount?.trim()) {
+    return [canonicalizeAccountName(params.fallbackAccount)];
+  }
 
   return [];
 }

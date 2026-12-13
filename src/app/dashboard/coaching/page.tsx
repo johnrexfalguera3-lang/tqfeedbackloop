@@ -311,7 +311,9 @@ function DashboardCoachingPageContent() {
       resolveAllowedAccounts({
         role: rawUserRole,
         operatorAccounts: activeOperator?.accounts,
+        profileAccount: activeOperator?.accounts?.[0] || null,
         email: authEmail,
+        fallbackAccount: activeOperator?.accounts?.[0] || null,
       }),
     [activeOperator?.accounts, authEmail, rawUserRole]
   );
@@ -445,7 +447,9 @@ function DashboardCoachingPageContent() {
     const effectiveAccounts = resolveAllowedAccounts({
       role: normalizedRole,
       operatorAccounts: activeOperator?.accounts,
+      profileAccount: activeOperator?.accounts?.[0] || null,
       email: activeOperator?.email || authEmail || user.email,
+      fallbackAccount: activeOperator?.accounts?.[0] || null,
     });
 
     const fallbackName = user.email ? user.email.split("@")[0] : "Trainer";
