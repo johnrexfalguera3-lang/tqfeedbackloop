@@ -16,28 +16,55 @@ function isPlainObject(val: unknown): val is Record<string, unknown> {
 }
 
 function resolveTargetUrl(req: NextRequest, body: Record<string, unknown>): string {
-  const explicitUrl = toStr(body.actionUrl);
-  if (explicitUrl) return explicitUrl;
-
   const origin =
     process.env.NEXT_PUBLIC_APP_URL?.trim() ||
     req.nextUrl.origin ||
-    "https://tqfeedbackloop-f7iu.vercel.app";
+    "https://tqfeedbackloop.vercel.app";
 
-  const targetPath = toStr(body.targetPath) || "/dashboard/intake";
-  const url = new URL(targetPath, origin);
-
+  const cleanOrigin = origin.replace(/\/+$/, "");
   const ticketId = toStr(body.ticketId);
   const focusAction = toStr(body.focusAction);
 
-  if (ticketId && !url.searchParams.has("ticket")) {
-    url.searchParams.set("ticket", ticketId);
-  }
-  if (focusAction && !url.searchParams.has("focus")) {
-    url.searchParams.set("focus", focusAction);
+  const explicitUrl = toStr(body.actionUrl);
+  let destinationUrl: URL;
+
+  if (explicitUrl) {
+    try {
+      destinationUrl = new URL(explicitUrl, cleanOrigin);
+    } catch {
+      const fallbackPath = toStr(body.targetPath) || "/dashboard/intake";
+      destinationUrl = new URL(fallbackPath, cleanOrigin);
+    }
+  } else {
+    const rawTargetPath = toStr(body.targetPath) || "/dashboard/intake";
+    destinationUrl = new URL(rawTargetPath, cleanOrigin);
   }
 
-  return url.toString();
+  if (destinationUrl.pathname === "/login") {
+    const existingRedirect = destinationUrl.searchParams.get("redirect");
+    if (
+      existingRedirect &&
+      existingRedirect.startsWith("/") &&
+      !existingRedirect.startsWith("//")
+    ) {
+      destinationUrl = new URL(existingRedirect, cleanOrigin);
+    } else {
+      destinationUrl.pathname = toStr(body.targetPath) || "/dashboard/intake";
+    }
+  }
+
+  if (ticketId && !destinationUrl.searchParams.has("ticket")) {
+    destinationUrl.searchParams.set("ticket", ticketId);
+  }
+  if (focusAction && !destinationUrl.searchParams.has("focus")) {
+    destinationUrl.searchParams.set("focus", focusAction);
+  }
+
+  const relativeDestination = `${destinationUrl.pathname}${destinationUrl.search}`;
+  const loginUrl = new URL("/login", cleanOrigin);
+  loginUrl.searchParams.set("redirect", relativeDestination);
+
+  return loginUrl.toString();
 }
 
 export async function POST(req: NextRequest) {

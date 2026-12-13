@@ -50,6 +50,7 @@ import {
   matchesQaSpecialist,
 } from "@/lib/philcareWorkflow";
 import { NelsonQaTeamLeaderWorkspace } from "@/components/NelsonQaTeamLeaderWorkspace";
+import { evaluateOpenInPulseAccess } from "@/lib/openInPulseAccess";
 
 const CODE_TO_ACCOUNT: Record<string, AccountName> = {
   SPAVI: "SPAVI",
@@ -206,6 +207,8 @@ function DashboardIntakePageContent() {
   const [selectedSpecialist, setSelectedSpecialist] =
     useState<QaSpecialistRosterItem | null>(null);
   const [interventionLogs, setInterventionLogs] = useState<InterventionLogEntry[]>([]);
+  const [isReadOnlyTicket, setIsReadOnlyTicket] = useState(false);
+  const [pulseCreatorLabel, setPulseCreatorLabel] = useState("");
   const visibleTickets = useMemo(() => {
     const accountTickets = tickets.filter((ticket) =>
       canAccessAccount(ticket.account, allowedAccounts)
@@ -237,8 +240,57 @@ function DashboardIntakePageContent() {
   const [focusedTicketId, setFocusedTicketId] = useState<string>("");
 
   useEffect(() => {
-    if (!ticketParam) return;
+    if (!ticketParam) {
+      setFocusedTicketId("");
+      setIsReadOnlyTicket(false);
+      setPulseCreatorLabel("");
+      return;
+    }
+    if (loading) return;
+
+    const ticket = tickets.find((item) => item.ticketId === ticketParam);
+    if (!ticket) {
+      setFocusedTicketId("");
+      setIsReadOnlyTicket(false);
+      setPulseCreatorLabel("");
+      router.replace("/dashboard/intake");
+      return;
+    }
+
+    const decision = evaluateOpenInPulseAccess({
+      operator: activeOperator,
+      authEmail,
+      ticket: ticket
+        ? {
+            ticketId: ticket.ticketId,
+            account: ticket.account,
+            createdByName: ticket.loggedByName,
+            actorName: ticket.loggedByName,
+          }
+        : {
+            ticketId: ticketParam,
+            account: null,
+            createdByName: null,
+          },
+      defaultWorkspacePath: "/dashboard/intake",
+    });
+
+    if (decision.mode === "redirect_home") {
+      setFocusedTicketId("");
+      setIsReadOnlyTicket(false);
+      setPulseCreatorLabel("");
+      router.replace(decision.redirectTo);
+      return;
+    }
+
     setFocusedTicketId(ticketParam);
+    setPulseCreatorLabel(decision.creatorLabel);
+    setIsReadOnlyTicket(decision.mode === "view_readonly");
+  }, [ticketParam, loading, activeOperator, authEmail, tickets, router]);
+
+  useEffect(() => {
+    if (!ticketParam || loading || !focusedTicketId) return;
+
     const timer = window.setTimeout(() => {
       const actionEl = focusParam
         ? document.getElementById(`action-${focusParam}-${ticketParam}`)
@@ -260,19 +312,7 @@ function DashboardIntakePageContent() {
       }
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [ticketParam, focusParam, loading]);
-
-  useEffect(() => {
-    const ticketId = new URLSearchParams(window.location.search).get("ticket");
-    if (ticketId) {
-      setFocusedTicketId(ticketId);
-      window.requestAnimationFrame(() => {
-        document
-          .getElementById(`intake-ticket-${ticketId}`)
-          ?.scrollIntoView({ behavior: "smooth", block: "center" });
-      });
-    }
-  }, []);
+  }, [ticketParam, focusParam, loading, focusedTicketId]);
 
   const loadSessionAndTickets = useCallback(async () => {
     setLoading(true);
@@ -1134,6 +1174,8 @@ function DashboardIntakePageContent() {
                     const ticketLog = coachingLogs.find(
                       (log) => log.ticket_id === t.ticketId
                     );
+                    const isFocusedReadOnly =
+                      isReadOnlyTicket && focusedTicketId === t.ticketId;
                     return (
                       <tr
                         key={t.ticketId}
@@ -1153,6 +1195,11 @@ function DashboardIntakePageContent() {
                               {t.correctiveActionFlag ?? "Coaching"}
                             </div>
                           ) : null}
+                          {isFocusedReadOnly && (
+                            <div className="mt-1 whitespace-normal font-sans text-[11px] font-semibold text-slate-600">
+                              Created by: {pulseCreatorLabel}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3.5 font-medium text-slate-800 whitespace-nowrap">
                           {t.account}
@@ -1215,6 +1262,7 @@ function DashboardIntakePageContent() {
                               <button
                                 type="button"
                                 onClick={() => handleValidateTicket(t.ticketId)}
+                                disabled={isFocusedReadOnly}
                                 className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700 transition"
                               >
                                 Validate Coaching
@@ -1236,6 +1284,7 @@ function DashboardIntakePageContent() {
                                   setInterventionTargetId(t.ticketId);
                                   setInterventionNotes(t.interventionNotes || "");
                                 }}
+                                disabled={isFocusedReadOnly}
                                 className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition"
                               >
                                 Intervention Needed
@@ -1259,6 +1308,7 @@ function DashboardIntakePageContent() {
                                           t.ticketId
                                         )
                                       }
+                                      disabled={isFocusedReadOnly}
                                       className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                                     >
                                       Validate (No Additional Action)
@@ -1278,6 +1328,7 @@ function DashboardIntakePageContent() {
                                           );
                                         }
                                       }}
+                                      disabled={isFocusedReadOnly}
                                       className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
                                     >
                                       Require Intervention ({t.priorityLevel})
@@ -1301,6 +1352,7 @@ function DashboardIntakePageContent() {
                                     t.correctiveActionFlag ?? "Coaching",
                                 })
                               }
+                              disabled={isFocusedReadOnly}
                               className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100 transition"
                             >
                               Reopen Thread
@@ -1345,6 +1397,9 @@ function DashboardIntakePageContent() {
                   <textarea
                     rows={3}
                     value={interventionNotes}
+                    disabled={
+                      isReadOnlyTicket && focusedTicketId === targetTicket.ticketId
+                    }
                     onChange={(event) =>
                       setInterventionNotes(event.target.value)
                     }
@@ -1353,7 +1408,10 @@ function DashboardIntakePageContent() {
                   />
                   <button
                     type="button"
-                    disabled={!interventionNotes.trim()}
+                    disabled={
+                      !interventionNotes.trim() ||
+                      (isReadOnlyTicket && focusedTicketId === targetTicket.ticketId)
+                    }
                     onClick={() =>
                       void handleMarkInterventionRequired(targetTicket)
                     }
