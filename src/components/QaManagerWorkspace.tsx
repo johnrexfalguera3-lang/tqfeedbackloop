@@ -8,6 +8,7 @@ import {
   QaAccountsCoverageCard,
   type QaAssignedMember,
 } from "@/components/QaAccountsCoverageCard";
+import { UniversalNotificationBell } from "@/components/UniversalNotificationBell";
 
 function normalizeManagerAccount(raw?: string | null): string {
   const cleaned = (raw || "").trim().toLowerCase();
@@ -601,7 +602,50 @@ export function QaManagerWorkspace({
   };
 
   const handleExportPdf = () => {
-    window.print();
+    const target = document.getElementById("qa-sla-compliance-report-printable");
+    if (!target) {
+      window.print();
+      return;
+    }
+
+    const styleEl = document.createElement("style");
+    styleEl.setAttribute("data-sla-print-only", "true");
+    styleEl.textContent = `
+      @media print {
+        body * {
+          visibility: hidden !important;
+        }
+        #qa-sla-compliance-report-printable,
+        #qa-sla-compliance-report-printable * {
+          visibility: visible !important;
+        }
+        #qa-sla-compliance-report-printable {
+          position: absolute !important;
+          left: 0 !important;
+          top: 0 !important;
+          width: 100% !important;
+          margin: 0 !important;
+          padding: 16px !important;
+          box-shadow: none !important;
+          border: none !important;
+        }
+        .no-print-in-report {
+          display: none !important;
+        }
+      }
+    `;
+    document.head.appendChild(styleEl);
+
+    const cleanup = () => {
+      styleEl.remove();
+      window.removeEventListener("afterprint", cleanup);
+    };
+
+    window.addEventListener("afterprint", cleanup);
+    window.requestAnimationFrame(() => {
+      window.print();
+      window.setTimeout(cleanup, 1500);
+    });
   };
 
   const toggleLeaderRoster = (email: string) => {
@@ -625,6 +669,9 @@ export function QaManagerWorkspace({
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
             Use the side panel to switch between Audits, QA Team Leaders &amp; Specialists, and the QA SLA Compliance Report.
           </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <UniversalNotificationBell />
         </div>
       </section>
 
@@ -1248,7 +1295,10 @@ export function QaManagerWorkspace({
       {/* SECTION 3: QA SLA COMPLIANCE REPORT & EXPORT */}
       {activeSection === "sla_report" && (
         <div id="qa-manager-sla" className="space-y-6 scroll-mt-6">
-          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-5">
+          <section
+            id="qa-sla-compliance-report-printable"
+            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-5"
+          >
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
               <div>
                 <p className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
@@ -1262,7 +1312,7 @@ export function QaManagerWorkspace({
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="no-print-in-report flex flex-wrap items-center gap-2">
                 <select
                   value={priorityFilter}
                   onChange={(e) =>
