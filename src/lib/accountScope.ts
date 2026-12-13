@@ -24,6 +24,30 @@ export function canonicalizeAccountName(account?: string | null): string {
   return ACCOUNT_ALIAS_MAP[key] || trimmed;
 }
 
+export function normalizeTeamLeaderAccountKey(account?: string | null): string {
+  const cleaned = (account || "").trim().toLowerCase();
+  if (cleaned === "lazada psc" || cleaned === "lazada" || cleaned === "laz") {
+    return "lazada_psc";
+  }
+  if (cleaned === "watsons (l4)" || cleaned === "watsons" || cleaned === "wtsn") {
+    return "watsons";
+  }
+  if (cleaned === "philcare" || cleaned === "phc") {
+    return "philcare";
+  }
+  if (cleaned === "spavi") return "spavi";
+  if (cleaned === "healthway" || cleaned === "hw") return "healthway";
+  if (cleaned === "alaska" || cleaned === "alk") return "alaska";
+  if (cleaned === "amber" || cleaned === "amb") return "amber";
+  if (cleaned === "miravia" || cleaned === "mrv") return "miravia";
+  if (cleaned === "yakap") return "yakap";
+  return cleaned;
+}
+
+export function normalizeSpecialistName(name?: string | null): string {
+  return (name || "").trim().toLowerCase();
+}
+
 export function normalizeAccountName(account?: string | null): string {
   return canonicalizeAccountName(account).toLowerCase();
 }

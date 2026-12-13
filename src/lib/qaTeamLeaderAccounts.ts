@@ -56,6 +56,7 @@ export function resolveTrainerForAccount(
 
   const knownEmails: Record<string, string> = {
     philcare: "trainer_philcare@gicf.ph",
+    lazada: "trainer_laz-psc@gicf.ph",
     "lazada psc": "trainer_laz-psc@gicf.ph",
     healthway: "trainer_healthway@gicf.ph",
     yakap: "trainer_yakap@gicf.ph",

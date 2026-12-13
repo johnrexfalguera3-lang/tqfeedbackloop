@@ -1,6 +1,10 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import {
+  normalizeSpecialistName,
+  normalizeTeamLeaderAccountKey,
+} from "@/lib/accountScope";
 
 export interface QaRosterTicketSummary {
   ticketId?: string;
@@ -146,7 +150,8 @@ export function QaRosterDrillDown({
         accounts: group.accounts.filter((account) =>
           allowedAccounts.some(
             (allowed) =>
-              allowed.trim().toLowerCase() === account.trim().toLowerCase()
+              normalizeTeamLeaderAccountKey(allowed) ===
+              normalizeTeamLeaderAccountKey(account)
           )
         ),
       })).filter((group) => group.accounts.length > 0);
@@ -161,10 +166,10 @@ export function QaRosterDrillDown({
     useState<string | null>(null);
 
   const getSpecialistMetrics = (specialistName: string) => {
-    const lower = specialistName.trim().toLowerCase();
+    const lower = normalizeSpecialistName(specialistName);
     const matched = tickets.filter((ticket) => {
-      const loggedBy = (ticket.loggedByName || "").trim().toLowerCase();
-      const agent = (ticket.agentName || "").trim().toLowerCase();
+      const loggedBy = normalizeSpecialistName(ticket.loggedByName);
+      const agent = normalizeSpecialistName(ticket.agentName);
       return loggedBy === lower || agent === lower;
     });
 
@@ -222,10 +227,10 @@ export function QaRosterDrillDown({
   const visibleSpecialists = activeGroup.specialists.filter((specialist) => {
     const specialistAccounts = specialist.account
       .split(/[;,|]/)
-      .map((account) => account.trim().toLowerCase())
+      .map((account) => normalizeTeamLeaderAccountKey(account))
       .filter(Boolean);
     return activeGroup.accounts.some((account) =>
-      specialistAccounts.includes(account.trim().toLowerCase())
+      specialistAccounts.includes(normalizeTeamLeaderAccountKey(account))
     );
   });
 

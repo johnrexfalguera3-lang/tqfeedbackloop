@@ -23,6 +23,10 @@ import {
   parseAssignedAccounts,
   resolveTrainerForAccount,
 } from "@/lib/qaTeamLeaderAccounts";
+import {
+  normalizeSpecialistName,
+  normalizeTeamLeaderAccountKey,
+} from "@/lib/accountScope";
 import { ACCOUNT_CODE, formatOptionBTicketId, type AccountName } from "@/types/qaTicket";
 
 const CODE_TO_ACCOUNT_MAP: Record<string, AccountName> = {
@@ -339,9 +343,13 @@ export function NelsonQaTeamLeaderWorkspace() {
 
   const activeAccountSet = useMemo(() => {
     if (selectedAccountFilter !== "ALL") {
-      return new Set([selectedAccountFilter.toLowerCase()]);
+      return new Set([normalizeTeamLeaderAccountKey(selectedAccountFilter)]);
     }
-    return new Set(assignedAccounts.map((a) => a.toLowerCase()));
+    return new Set(
+      assignedAccounts.map((account) =>
+        normalizeTeamLeaderAccountKey(account)
+      )
+    );
   }, [assignedAccounts, selectedAccountFilter]);
 
   const activeAccount = useMemo(() => {
@@ -599,7 +607,7 @@ export function NelsonQaTeamLeaderWorkspace() {
             return { r, tAccount };
           })
           .filter(({ tAccount }) =>
-            activeAccountSet.has(tAccount.trim().toLowerCase())
+            activeAccountSet.has(normalizeTeamLeaderAccountKey(tAccount))
           )
           .map(({ r, tAccount }, idx) => {
             const occ = Number(r.occurrence_number ?? r.reopened_count ?? 1);
@@ -668,7 +676,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         const filteredLogs = (intRows as InterventionLogEntry[]).filter(
           (l) =>
             Boolean(l.account) &&
-            activeAccountSet.has(String(l.account).trim().toLowerCase())
+            activeAccountSet.has(normalizeTeamLeaderAccountKey(l.account))
         );
         setInterventionLogs(filteredLogs);
       }
@@ -682,9 +690,11 @@ export function NelsonQaTeamLeaderWorkspace() {
           const mappedNotifs: UniversalActivityNotification[] = notifRows
             .filter((n) => {
               const nAcc = String(n.target_account || n.account || "")
-                .trim()
-                .toLowerCase();
-              return Boolean(nAcc) && activeAccountSet.has(nAcc);
+                .trim();
+              return (
+                Boolean(nAcc) &&
+                activeAccountSet.has(normalizeTeamLeaderAccountKey(nAcc))
+              );
             })
             .map((n, idx): UniversalActivityNotification => {
               const ev = String(n.event_type || "").toLowerCase();
@@ -760,6 +770,8 @@ export function NelsonQaTeamLeaderWorkspace() {
   }, [supabase, operatorName, activeAccount, activeAccountSet]);
 
   useEffect(() => {
+    // The async loader updates workspace state after Supabase responds.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadData();
   }, [loadData]);
 
@@ -886,7 +898,9 @@ export function NelsonQaTeamLeaderWorkspace() {
   const accountTickets = useMemo(
     () =>
       tickets.filter((t) =>
-        activeAccountSet.has((t.account || activeAccount).trim().toLowerCase())
+        activeAccountSet.has(
+          normalizeTeamLeaderAccountKey(t.account || activeAccount)
+        )
       ),
     [tickets, activeAccountSet, activeAccount]
   );
@@ -944,7 +958,7 @@ export function NelsonQaTeamLeaderWorkspace() {
     const accountLogs = interventionLogs.filter(
       (log) =>
         Boolean(log.account) &&
-        activeAccountSet.has(String(log.account).trim().toLowerCase())
+        activeAccountSet.has(normalizeTeamLeaderAccountKey(log.account))
     );
 
     const logActivities: UniversalActivityNotification[] = accountLogs.map(
@@ -1034,18 +1048,18 @@ export function NelsonQaTeamLeaderWorkspace() {
   const visibleTickets = useMemo(() => {
     let list = accountTickets;
     if (scopeMode === "mine") {
-      const lower = operatorName.trim().toLowerCase();
+      const lower = normalizeSpecialistName(operatorName);
       const opId = activeOperator?.id ?? null;
       list = list.filter(
         (t) =>
           (opId != null && t.operatorProfileId === opId) ||
-          (t.loggedByName || "").trim().toLowerCase() === lower
+          normalizeSpecialistName(t.loggedByName) === lower
       );
     }
     if (selectedSpecialist) {
-      const specLower = selectedSpecialist.trim().toLowerCase();
+      const specLower = normalizeSpecialistName(selectedSpecialist);
       list = list.filter(
-        (t) => (t.loggedByName || "").trim().toLowerCase() === specLower
+        (t) => normalizeSpecialistName(t.loggedByName) === specLower
       );
     }
     return list;
