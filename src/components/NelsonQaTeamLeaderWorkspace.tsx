@@ -25,6 +25,18 @@ import {
 } from "@/lib/qaTeamLeaderAccounts";
 import { ACCOUNT_CODE, formatOptionBTicketId, type AccountName } from "@/types/qaTicket";
 
+const CODE_TO_ACCOUNT_MAP: Record<string, AccountName> = {
+  SPAVI: "SPAVI",
+  LAZ: "Lazada",
+  "LAZADA PSC": "Lazada",
+  WTSN: "Watsons",
+  HW: "Healthway",
+  PHC: "Philcare",
+  ALK: "Alaska",
+  AMB: "Amber",
+  MRV: "Miravia",
+};
+
 type ReasonIconCode =
   | "PENDING_ACK"
   | "ACKNOWLEDGED"
@@ -565,16 +577,20 @@ export function NelsonQaTeamLeaderWorkspace() {
       } else if (Array.isArray(rows)) {
         setErrorFeedback(null);
         const mapped: QaSavedTicketRow[] = rows
-          .filter(
-            (r) =>
-              Boolean(r.account) &&
-              activeAccountSet.has(String(r.account).trim().toLowerCase())
+          .map((r) => {
+            const rawCode = String(r.account_code ?? "").trim().toUpperCase();
+            const tAccount = String(
+              CODE_TO_ACCOUNT_MAP[rawCode] ?? r.account ?? activeAccount
+            ).trim();
+            return { r, tAccount };
+          })
+          .filter(({ tAccount }) =>
+            activeAccountSet.has(tAccount.trim().toLowerCase())
           )
-          .map((r, idx) => {
+          .map(({ r, tAccount }, idx) => {
             const occ = Number(r.occurrence_number ?? r.reopened_count ?? 1);
             const tStatus = String(r.ticket_status ?? "Open");
             const tAgentName = String(r.agent_name ?? "Agent");
-            const tAccount = String(r.account ?? activeAccount);
             const tCreatedAt = String(r.created_at ?? new Date().toISOString());
             const ackAt = r.agent_acknowledged_at ?? null;
             const resolvedTrainer = resolveTrainerForAccount(
@@ -1491,7 +1507,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         .from("qa_audit_tickets")
         .insert({
           ticket_id: newId,
-          account,
+          account_code: prefix,
           agent_name: agentName.trim(),
           agent_id: agentId.trim() || `${prefix}-AGENT`,
           agent_tenure: agentTenure,
