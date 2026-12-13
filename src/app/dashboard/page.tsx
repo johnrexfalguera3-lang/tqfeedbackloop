@@ -108,6 +108,10 @@ export default function DashboardPage() {
             qa_name: String(
               row.logged_by_name || row.qa_name || row.created_by_name || "QA Specialist"
             ),
+            loggedByName: row.logged_by_name ? String(row.logged_by_name) : null,
+            actorName: row.actor_name ? String(row.actor_name) : null,
+            submittedBy: row.submitted_by ? String(row.submitted_by) : null,
+            createdByName: row.created_by_name ? String(row.created_by_name) : null,
             qa_role: row.qa_role ? String(row.qa_role) : "QA",
             priority_level: priorityLevel,
             finding_category: String(
@@ -140,8 +144,17 @@ export default function DashboardPage() {
           : row.logged_by_name
             ? String(row.logged_by_name)
             : undefined,
+        trainerName: row.trainer_name
+          ? String(row.trainer_name)
+          : row.logged_by_name
+            ? String(row.logged_by_name)
+            : null,
         qa_name: row.qa_name ? String(row.qa_name) : undefined,
         qa_email: row.qa_email ? String(row.qa_email) : undefined,
+        loggedByName: row.logged_by_name ? String(row.logged_by_name) : null,
+        actorName: row.actor_name ? String(row.actor_name) : null,
+        submittedBy: row.submitted_by ? String(row.submitted_by) : null,
+        createdByName: row.created_by_name ? String(row.created_by_name) : null,
         coaching_status: row.coaching_status
           ? String(row.coaching_status)
           : undefined,

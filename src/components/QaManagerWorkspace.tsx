@@ -4,9 +4,122 @@ import React, { useEffect, useMemo, useState } from "react";
 import { QA_TEAM_LEADER_ROSTERS, QaTeamLeaderGroup } from "@/components/QaRosterDrillDown";
 import { QaManagerSection } from "@/components/PulseSidePanel";
 import {
+  QA_ACCOUNTS_COVERAGE,
   QaAccountsCoverageCard,
   type QaAssignedMember,
 } from "@/components/QaAccountsCoverageCard";
+
+function normalizeManagerAccount(raw?: string | null): string {
+  const cleaned = (raw || "").trim().toLowerCase();
+  if (!cleaned) return "";
+  if (cleaned.includes("lazada")) return "lazada_psc";
+  if (cleaned.includes("watsons") || cleaned === "wtsn") return "watsons";
+  if (cleaned.includes("philcare") || cleaned === "phc") return "philcare";
+  if (cleaned.includes("spavi")) return "spavi";
+  if (cleaned.includes("healthway") || cleaned === "hw") return "healthway";
+  if (cleaned.includes("alaska") || cleaned === "alk") return "alaska";
+  if (cleaned.includes("amber") || cleaned === "amb") return "amber";
+  if (cleaned.includes("miravia") || cleaned === "mrv") return "miravia";
+  if (cleaned.includes("yakap")) return "yakap";
+  if (cleaned === "amc") return "amc";
+  return cleaned;
+}
+
+function normalizePersonName(raw?: string | null): string {
+  return (raw || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function matchesSelectedQaMember(
+  record: {
+    account?: string | null;
+    loggedByName?: string | null;
+    actorName?: string | null;
+    submittedBy?: string | null;
+    createdByName?: string | null;
+    trainerName?: string | null;
+    qaEmail?: string | null;
+  },
+  member: QaAssignedMember
+): boolean {
+  const targetName = normalizePersonName(member.name);
+  if (!targetName) return false;
+
+  const candidateNames = [
+    record.loggedByName,
+    record.actorName,
+    record.submittedBy,
+    record.createdByName,
+    record.trainerName,
+  ]
+    .map(normalizePersonName)
+    .filter(Boolean);
+
+  for (const candidate of candidateNames) {
+    if (
+      candidate === targetName ||
+      candidate.includes(targetName) ||
+      targetName.includes(candidate)
+    ) {
+      return true;
+    }
+
+    const candidateTokens = new Set(candidate.split(" "));
+    const targetTokens = new Set(targetName.split(" "));
+    if (
+      candidateTokens.size >= 2 &&
+      targetTokens.size >= 2 &&
+      [...targetTokens].every((token) => candidateTokens.has(token))
+    ) {
+      return true;
+    }
+  }
+
+  const memberEmail = member.email.trim().toLowerCase();
+  const emailLocal = memberEmail.split("@")[0] || "";
+  const recordEmail = normalizePersonName(record.qaEmail);
+  if (
+    recordEmail &&
+    (recordEmail.includes(normalizePersonName(emailLocal)) ||
+      normalizePersonName(emailLocal).includes(recordEmail))
+  ) {
+    return true;
+  }
+  if (
+    emailLocal &&
+    candidateNames.some((candidate) =>
+      normalizePersonName(candidate).includes(normalizePersonName(emailLocal))
+    )
+  ) {
+    return true;
+  }
+
+  const normalizedRecordAccount = normalizeManagerAccount(record.account);
+  const memberAccounts = (member as QaAssignedMember & { accounts?: string[] }).accounts;
+  if (
+    memberEmail.startsWith("qa_") &&
+    normalizedRecordAccount &&
+    (!memberAccounts?.length ||
+      memberAccounts.some(
+        (account) =>
+          normalizeManagerAccount(account) === normalizedRecordAccount
+      ))
+  ) {
+    const hasIndividualAttribution = candidateNames.some(
+      (candidate) =>
+        candidate &&
+        candidate !== "qa specialist" &&
+        candidate !== "qa" &&
+        candidate !== "qa manager"
+    );
+    if (!hasIndividualAttribution) return true;
+  }
+
+  return false;
+}
 
 export const ALL_QA_ACCOUNTS = [
   "AMC",
@@ -27,6 +140,10 @@ export interface QaAuditRecordItem {
   agent_name: string;
   agent_id?: string;
   qa_name: string;
+  loggedByName?: string | null;
+  actorName?: string | null;
+  submittedBy?: string | null;
+  createdByName?: string | null;
   qa_role?: string;
   priority_level: "Low" | "Medium" | "High";
   finding_category: string;
@@ -47,6 +164,13 @@ export interface QaCoachingLogItem {
   agent_name?: string;
   trainer_name?: string;
   qa_name?: string;
+  qa_name_alt?: string;
+  trainerName?: string | null;
+  qaEmail?: string | null;
+  loggedByName?: string | null;
+  actorName?: string | null;
+  submittedBy?: string | null;
+  createdByName?: string | null;
   qa_email?: string;
   coaching_status?: string;
   summary?: string;
@@ -80,6 +204,7 @@ export function QaManagerWorkspace({
   const [auditSubTab, setAuditSubTab] = useState<"conduct" | "all_logs">("all_logs");
   const [selectedQaProfileName, setSelectedQaProfileName] = useState<string | null>(null);
   const [selectedQaAccount, setSelectedQaAccount] = useState<string | null>(null);
+  const [selectedQaMember, setSelectedQaMember] = useState<QaAssignedMember | null>(null);
   const [expandedLeaderEmails, setExpandedLeaderEmails] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
     for (const group of QA_TEAM_LEADER_ROSTERS) {
@@ -163,32 +288,53 @@ export function QaManagerWorkspace({
   }, [sortedAudits, displayName, privateManagerLogs]);
 
   const selectedQaAudits = useMemo(() => {
-    if (!selectedQaProfileName) return [];
-    const target = selectedQaProfileName.trim().toLowerCase();
+    if (!selectedQaMember) return [];
+    const selectedAccountKey = selectedQaAccount
+      ? normalizeManagerAccount(selectedQaAccount)
+      : "";
     return sortedAudits.filter((item) => {
-      const nameMatches = item.qa_name.trim().toLowerCase() === target;
-      const accountMatches =
-        !selectedQaAccount ||
-        item.account.toLowerCase().includes(selectedQaAccount.toLowerCase()) ||
-        selectedQaAccount.toLowerCase().includes(item.account.toLowerCase());
-      return nameMatches && accountMatches;
+      const matchesMember = matchesSelectedQaMember(
+        {
+          account: item.account,
+          loggedByName: item.loggedByName || item.qa_name,
+          actorName: item.actorName,
+          submittedBy: item.submittedBy,
+          createdByName: item.createdByName,
+        },
+        selectedQaMember
+      );
+      if (!matchesMember) return false;
+      return (
+        !selectedAccountKey ||
+        normalizeManagerAccount(item.account) === selectedAccountKey
+      );
     });
-  }, [sortedAudits, selectedQaProfileName, selectedQaAccount]);
+  }, [sortedAudits, selectedQaMember, selectedQaAccount]);
 
   const selectedQaLogs = useMemo(() => {
-    if (!selectedQaProfileName) return [];
-    const target = selectedQaProfileName.trim().toLowerCase();
+    if (!selectedQaMember) return [];
+    const selectedAccountKey = selectedQaAccount
+      ? normalizeManagerAccount(selectedQaAccount)
+      : "";
     return coachingLogs.filter((item) => {
-      const nameMatches =
-        item.qa_name?.trim().toLowerCase() === target ||
-        item.trainer_name?.trim().toLowerCase() === target;
-      const accountMatches =
-        !selectedQaAccount ||
-        item.account?.toLowerCase().includes(selectedQaAccount.toLowerCase()) ||
-        selectedQaAccount.toLowerCase().includes(item.account?.toLowerCase() || "");
-      return nameMatches && accountMatches;
+      const matchesMember = matchesSelectedQaMember(
+        {
+          account: item.account,
+          loggedByName:
+            item.loggedByName || item.qa_name || item.qa_name_alt,
+          actorName: item.actorName,
+          submittedBy: item.submittedBy,
+          createdByName: item.createdByName,
+        },
+        selectedQaMember
+      );
+      if (!matchesMember) return false;
+      return (
+        !selectedAccountKey ||
+        normalizeManagerAccount(item.account) === selectedAccountKey
+      );
     });
-  }, [coachingLogs, selectedQaProfileName, selectedQaAccount]);
+  }, [coachingLogs, selectedQaMember, selectedQaAccount]);
 
   const handleSelectQaMember = (
     member: QaAssignedMember,
@@ -197,6 +343,7 @@ export function QaManagerWorkspace({
     setAuditSubTab("all_logs");
     setSelectedQaProfileName(member.name);
     setSelectedQaAccount(accountName);
+    setSelectedQaMember(member);
     window.requestAnimationFrame(() => {
       document
         .getElementById("qa-manager-audits")
@@ -424,6 +571,7 @@ export function QaManagerWorkspace({
                 setAuditSubTab("conduct");
                 setSelectedQaProfileName(null);
                 setSelectedQaAccount(null);
+                setSelectedQaMember(null);
               }}
               className={`rounded-xl px-4 py-2 text-xs font-semibold border transition ${
                 auditSubTab === "conduct" && !selectedQaProfileName
@@ -439,6 +587,7 @@ export function QaManagerWorkspace({
                 setAuditSubTab("all_logs");
                 setSelectedQaProfileName(null);
                 setSelectedQaAccount(null);
+                setSelectedQaMember(null);
               }}
               className={`rounded-xl px-4 py-2 text-xs font-semibold border transition ${
                 auditSubTab === "all_logs" && !selectedQaProfileName
@@ -469,6 +618,7 @@ export function QaManagerWorkspace({
                   onClick={() => {
                     setSelectedQaProfileName(null);
                     setSelectedQaAccount(null);
+                    setSelectedQaMember(null);
                   }}
                   className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
                 >
@@ -827,7 +977,30 @@ export function QaManagerWorkspace({
                         <td className="px-3 py-3 whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => setSelectedQaProfileName(item.qa_name)}
+                            onClick={() => {
+                              const coverageMember =
+                                QA_ACCOUNTS_COVERAGE.flatMap((coverage) =>
+                                  coverage.members
+                                ).find(
+                                  (member) =>
+                                    normalizePersonName(member.name) ===
+                                      normalizePersonName(item.qa_name) ||
+                                    normalizePersonName(member.name).includes(
+                                      normalizePersonName(item.qa_name)
+                                    ) ||
+                                    normalizePersonName(item.qa_name).includes(
+                                      normalizePersonName(member.name)
+                                    )
+                                ) || {
+                                  name: item.qa_name,
+                                  email: "",
+                                  role: "QA Specialist" as const,
+                                };
+                              setSelectedQaProfileName(item.qa_name);
+                              setSelectedQaAccount(item.account);
+                              setSelectedQaMember(coverageMember);
+                              setAuditSubTab("all_logs");
+                            }}
                             title={`View ${item.qa_name}'s audits & trainer responses`}
                             className="group inline-flex flex-col items-start text-left rounded-lg px-2 py-1 -mx-2 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 hover:ring-1 hover:ring-indigo-300 dark:hover:ring-indigo-700 transition cursor-pointer"
                           >
@@ -932,6 +1105,13 @@ export function QaManagerWorkspace({
                           type="button"
                           onClick={() => {
                             setSelectedQaProfileName(spec.name);
+                            setSelectedQaAccount(spec.account);
+                            setSelectedQaMember({
+                              name: spec.name,
+                              email: spec.email,
+                              role: "QA Specialist",
+                              subScope: spec.subScope,
+                            });
                             setAuditSubTab("all_logs");
                           }}
                           className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/50 p-3 text-left hover:border-indigo-500 hover:bg-indigo-50/70 dark:hover:bg-indigo-950/50 transition"
