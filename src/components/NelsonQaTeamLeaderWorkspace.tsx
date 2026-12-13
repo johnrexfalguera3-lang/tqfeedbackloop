@@ -23,6 +23,7 @@ import {
   parseAssignedAccounts,
   resolveTrainerForAccount,
 } from "@/lib/qaTeamLeaderAccounts";
+import { ACCOUNT_CODE, formatOptionBTicketId, type AccountName } from "@/types/qaTicket";
 
 type ReasonIconCode =
   | "PENDING_ACK"
@@ -188,6 +189,7 @@ interface QaSavedTicketRow {
   qaNotes: string;
   loggedByName: string;
   loggedByRole?: string;
+  operatorProfileId?: number | null;
   createdAt: string;
   occurrenceNumber: number;
   correctiveActionFlag: string;
@@ -348,6 +350,9 @@ export function NelsonQaTeamLeaderWorkspace() {
     useState<boolean>(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
 
+  const [confirmReset, setConfirmReset] = useState<boolean>(false);
+  const [resetting, setResetting] = useState<boolean>(false);
+
   const [reopenTarget, setReopenTarget] = useState<QaSavedTicketRow | null>(
     null
   );
@@ -392,6 +397,7 @@ export function NelsonQaTeamLeaderWorkspace() {
   >({});
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [errorFeedback, setErrorFeedback] = useState<string | null>(null);
 
   const [account, setAccount] = useState<string>(
     assignedAccounts[0] || "Philcare"
@@ -554,7 +560,10 @@ export function NelsonQaTeamLeaderWorkspace() {
         .select("*")
         .order("created_at", { ascending: false });
 
-      if (!error && Array.isArray(rows)) {
+      if (error) {
+        setErrorFeedback(`Could not load tickets from Supabase: ${error.message}`);
+      } else if (Array.isArray(rows)) {
+        setErrorFeedback(null);
         const mapped: QaSavedTicketRow[] = rows
           .filter(
             (r) =>
@@ -588,6 +597,8 @@ export function NelsonQaTeamLeaderWorkspace() {
               qaNotes: String(r.qa_notes ?? ""),
               loggedByName: String(r.logged_by_name ?? operatorName),
               loggedByRole: String(r.logged_by_role ?? "QA"),
+              operatorProfileId:
+                r.operator_profile_id != null ? Number(r.operator_profile_id) : null,
               createdAt: tCreatedAt,
               occurrenceNumber: occ,
               correctiveActionFlag: String(
@@ -711,14 +722,63 @@ export function NelsonQaTeamLeaderWorkspace() {
       } catch {
         // Optional table
       }
-    } catch {
-      // Keep current state if offline or table empty
+    } catch (err) {
+      setErrorFeedback(
+        err instanceof Error ? err.message : "Failed to load workspace records."
+      );
     }
   }, [supabase, operatorName, activeAccount, activeAccountSet]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  const handleConfirmResetRecords = async () => {
+    setResetting(true);
+    setFeedback(null);
+    setErrorFeedback(null);
+
+    try {
+      const targetTicketIds = tickets.map((t) => t.ticketId);
+      if (targetTicketIds.length > 0) {
+        await supabase
+          .from("ticket_thread_entries")
+          .delete()
+          .in("ticket_id", targetTicketIds);
+        await supabase
+          .from("trainer_coaching_logs")
+          .delete()
+          .in("ticket_id", targetTicketIds);
+        await supabase
+          .from("qa_intervention_logs")
+          .delete()
+          .in("ticket_id", targetTicketIds);
+        await supabase
+          .from("qa_notifications")
+          .delete()
+          .in("ticket_id", targetTicketIds);
+        const { error: delError } = await supabase
+          .from("qa_audit_tickets")
+          .delete()
+          .in("ticket_id", targetTicketIds);
+        if (delError) {
+          throw new Error(delError.message);
+        }
+      }
+
+      setConfirmReset(false);
+      setSelectedSpecialist(null);
+      setHighlightedTicketId(null);
+      setFeedback("Test records cleared for your scoped account(s).");
+      await loadData();
+    } catch (err) {
+      setErrorFeedback(
+        err instanceof Error ? err.message : "Failed to reset test records."
+      );
+    } finally {
+      setResetting(false);
+    }
+  };
 
   const openWorkflowForTicket = useCallback(
     (matched: QaSavedTicketRow, focusRaw: string) => {
@@ -793,12 +853,15 @@ export function NelsonQaTeamLeaderWorkspace() {
     };
   }, [tickets]);
 
-  const universalActivities = useMemo<UniversalActivityNotification[]>(() => {
-    const accountTickets = tickets.filter(
-      (t) =>
+  const accountTickets = useMemo(
+    () =>
+      tickets.filter((t) =>
         activeAccountSet.has((t.account || activeAccount).trim().toLowerCase())
-    );
+      ),
+    [tickets, activeAccountSet, activeAccount]
+  );
 
+  const universalActivities = useMemo<UniversalActivityNotification[]>(() => {
     const ticketActivities: UniversalActivityNotification[] = accountTickets.map(
       (t) => {
         const isReopen =
@@ -899,7 +962,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
   }, [
-    tickets,
+    accountTickets,
     interventionLogs,
     accountDbNotifications,
     operatorName,
@@ -939,13 +1002,14 @@ export function NelsonQaTeamLeaderWorkspace() {
   );
 
   const visibleTickets = useMemo(() => {
-    let list = tickets.filter((ticket) =>
-      activeAccountSet.has((ticket.account || activeAccount).trim().toLowerCase())
-    );
+    let list = accountTickets;
     if (scopeMode === "mine") {
-      const lower = operatorName.toLowerCase();
+      const lower = operatorName.trim().toLowerCase();
+      const opId = activeOperator?.id ?? null;
       list = list.filter(
-        (t) => (t.loggedByName || "").trim().toLowerCase() === lower
+        (t) =>
+          (opId != null && t.operatorProfileId === opId) ||
+          (t.loggedByName || "").trim().toLowerCase() === lower
       );
     }
     if (selectedSpecialist) {
@@ -955,22 +1019,16 @@ export function NelsonQaTeamLeaderWorkspace() {
       );
     }
     return list;
-  }, [
-    tickets,
-    scopeMode,
-    operatorName,
-    selectedSpecialist,
-    activeAccountSet,
-    activeAccount,
-  ]);
+  }, [accountTickets, scopeMode, operatorName, activeOperator?.id, selectedSpecialist]);
 
+  // Summary counters reflect all tickets/logs on the Team Leader's active account(s)
   const summary = useMemo(() => {
     let open = 0;
     let inProgress = 0;
     let closed = 0;
     let reopenedTickets = 0;
 
-    for (const t of visibleTickets) {
+    for (const t of accountTickets) {
       const s = (t.ticketStatus || "").toLowerCase();
       if (s === "closed" || s === "validated") closed += 1;
       else if (
@@ -986,14 +1044,14 @@ export function NelsonQaTeamLeaderWorkspace() {
       if (s === "reopened" || t.occurrenceNumber > 1) reopenedTickets += 1;
     }
 
-    const visibleIds = new Set(visibleTickets.map((t) => t.ticketId));
+    const accountTicketIds = new Set(accountTickets.map((t) => t.ticketId));
     const scopedLogs = interventionLogs.filter((l) =>
-      visibleIds.has(l.ticket_id)
+      accountTicketIds.has(l.ticket_id)
     );
     const coord = computeCoordinatingCounts(reopenedTickets, scopedLogs);
 
     return {
-      totalTickets: visibleTickets.length,
+      totalTickets: accountTickets.length,
       open,
       inProgress,
       closed,
@@ -1001,7 +1059,7 @@ export function NelsonQaTeamLeaderWorkspace() {
       interventionCount: coord.interventionCount,
       followUpCount: coord.followUpCount,
     };
-  }, [visibleTickets, interventionLogs]);
+  }, [accountTickets, interventionLogs]);
 
   const profileTickets = useMemo<AgentTicketSummary[]>(
     () =>
@@ -1077,20 +1135,22 @@ export function NelsonQaTeamLeaderWorkspace() {
         ? "Validated — Follow-Up Intervention Required"
         : "Validated — Kept Open for Monitoring";
 
-    try {
-      await supabase
-        .from("qa_audit_tickets")
-        .update({
-          ticket_status: nextTicketStatus,
-          coaching_validated_at: nowIso,
-          coaching_validated_by: operatorName,
-          coaching_validation_status: actionSummaryLabel,
-          coaching_validation_notes: cleanedComment,
-          intervention_required: postValidationAction === "REQUIRE_INTERVENTION",
-        })
-        .eq("ticket_id", validateTarget.ticketId);
-    } catch {
-      // Keep local state updated
+    const { error: updateErr } = await supabase
+      .from("qa_audit_tickets")
+      .update({
+        ticket_status: nextTicketStatus,
+        coaching_validated_at: nowIso,
+        coaching_validated_by: operatorName,
+        coaching_validation_status: actionSummaryLabel,
+        coaching_validation_notes: cleanedComment,
+        intervention_required: postValidationAction === "REQUIRE_INTERVENTION",
+      })
+      .eq("ticket_id", validateTarget.ticketId);
+
+    if (updateErr) {
+      setErrorFeedback(`Failed to save coaching validation: ${updateErr.message}`);
+      setValidateSubmitting(false);
+      return;
     }
 
     try {
@@ -1190,39 +1250,36 @@ export function NelsonQaTeamLeaderWorkspace() {
       `Follow-up audit #${nextOccurrence} for repeat ${reopenTarget.issueCategory} infraction.`;
     const nowIso = new Date().toISOString();
 
-    try {
-      await supabase
-        .from("qa_audit_tickets")
-        .update({
-          ticket_status: "Reopened",
-          occurrence_number: nextOccurrence,
-          reopened_count: nextOccurrence - 1,
-          corrective_action_flag: reopenActionFlag,
-          reopen_reason: cleanedReason,
-          reopened_at: nowIso,
-          reopened_by: operatorName,
-        })
-        .eq("ticket_id", reopenTarget.ticketId);
-    } catch {
-      // Keep local state updated
+    const { error: reopenErr } = await supabase
+      .from("qa_audit_tickets")
+      .update({
+        ticket_status: "Reopened",
+        occurrence_number: nextOccurrence,
+        reopened_count: nextOccurrence - 1,
+        corrective_action_flag: reopenActionFlag,
+        reopen_reason: cleanedReason,
+        reopened_at: nowIso,
+        reopened_by: operatorName,
+      })
+      .eq("ticket_id", reopenTarget.ticketId);
+
+    if (reopenErr) {
+      setErrorFeedback(`Failed to save reopened ticket: ${reopenErr.message}`);
+      setReopenSubmitting(false);
+      return;
     }
 
     try {
-      const { error: threadError } = await supabase
-        .from("ticket_thread_entries")
-        .insert({
-          ticket_id: reopenTarget.ticketId,
-          entry_type: `Follow-Up Audit (#${nextOccurrence})`,
-          occurrence_number: nextOccurrence,
-          actor_name: operatorName,
-          actor_role: operatorRole,
-          summary: `${cleanedReason} [Action: ${reopenActionFlag}]`,
-          corrective_action_flag: reopenActionFlag,
-          created_at: nowIso,
-        });
-      if (threadError) {
-        console.warn("ticket_thread_entries insert warning:", threadError.message);
-      }
+      await supabase.from("ticket_thread_entries").insert({
+        ticket_id: reopenTarget.ticketId,
+        entry_type: `Follow-Up Audit (#${nextOccurrence})`,
+        occurrence_number: nextOccurrence,
+        actor_name: operatorName,
+        actor_role: operatorRole,
+        summary: `${cleanedReason} [Action: ${reopenActionFlag}]`,
+        corrective_action_flag: reopenActionFlag,
+        created_at: nowIso,
+      });
     } catch {
       // Optional table
     }
@@ -1325,8 +1382,9 @@ export function NelsonQaTeamLeaderWorkspace() {
       created_at: nowIso,
     } as InterventionLogEntry;
 
-    try {
-      await supabase.from("qa_intervention_logs").insert({
+    const { error: intErr } = await supabase
+      .from("qa_intervention_logs")
+      .insert({
         ticket_id: interventionTarget.ticketId,
         account: interventionTarget.account,
         entry_type: entryType,
@@ -1335,22 +1393,21 @@ export function NelsonQaTeamLeaderWorkspace() {
         notes: summaryText,
         created_at: nowIso,
       });
-    } catch {
-      // Keep local state updated
+
+    if (intErr) {
+      setErrorFeedback(`Failed to save intervention log: ${intErr.message}`);
+      setInterventionSubmitting(false);
+      return;
     }
 
     if (isTrainingRequired) {
-      try {
-        await supabase
-          .from("qa_audit_tickets")
-          .update({
-            ticket_status: "Intervention Needed",
-            intervention_required: true,
-          })
-          .eq("ticket_id", interventionTarget.ticketId);
-      } catch {
-        // Safe fallback
-      }
+      await supabase
+        .from("qa_audit_tickets")
+        .update({
+          ticket_status: "Intervention Needed",
+          intervention_required: true,
+        })
+        .eq("ticket_id", interventionTarget.ticketId);
     }
 
     setInterventionLogs((prev) => [newLog, ...prev]);
@@ -1398,81 +1455,121 @@ export function NelsonQaTeamLeaderWorkspace() {
     if (!agentName.trim()) return;
     setSubmitting(true);
     setFeedback(null);
-
-    const nowIso = new Date().toISOString();
-    const seq = String(tickets.length + 1).padStart(4, "0");
-    const newId = `PHC-${new Date().getFullYear()}-${seq}`;
-    const resolvedTrainer = resolveTrainerForAccount(account);
-
-    const row: QaSavedTicketRow = {
-      id: `${Date.now()}`,
-      ticketId: newId,
-      account,
-      agentName: agentName.trim(),
-      agentId: agentId.trim() || "PHC-AGENT",
-      agentTenure,
-      triggerSource,
-      issueCategory,
-      priorityLevel,
-      ticketStatus,
-      callReference: callReference.trim() || "N/A",
-      qaNotes: qaNotes.trim(),
-      loggedByName: operatorName,
-      loggedByRole: operatorRole,
-      createdAt: nowIso,
-      occurrenceNumber: 1,
-      correctiveActionFlag: "Coaching",
-      assignedTrainer: resolvedTrainer.name,
-      reasonCode: inferReasonCodeFromTicket({
-        ticketStatus,
-        createdAt: nowIso,
-        agentAcknowledgedAt: null,
-        trainerStatusMap,
-        trainerCandidates: [resolvedTrainer.name, resolvedTrainer.email],
-      }),
-    };
+    setErrorFeedback(null);
 
     try {
-      await supabase.from("qa_audit_tickets").insert({
-        ticket_id: row.ticketId,
-        account: row.account,
-        agent_name: row.agentName,
-        agent_id: row.agentId,
-        agent_tenure: row.agentTenure,
-        trigger_source: row.triggerSource,
-        issue_category: row.issueCategory,
-        priority_level: row.priorityLevel,
-        ticket_status: row.ticketStatus,
-        call_reference: row.callReference,
-        qa_notes: row.qaNotes,
-        logged_by_name: operatorName,
-        logged_by_role: operatorRole,
-        created_at: nowIso,
+      const year = new Date().getFullYear();
+      const accountKey = (account as AccountName) in ACCOUNT_CODE
+        ? (account as AccountName)
+        : "Philcare";
+      const prefix = ACCOUNT_CODE[accountKey] || "PHC";
+      const pattern = `${prefix}-${year}-%`;
+
+      const { data: existingRows, error: seqErr } = await supabase
+        .from("qa_audit_tickets")
+        .select("ticket_id")
+        .like("ticket_id", pattern);
+
+      if (seqErr) {
+        throw new Error(seqErr.message);
+      }
+
+      let maxSeq = 0;
+      for (const item of existingRows ?? []) {
+        const parts = String(item.ticket_id ?? "").split("-");
+        const num = parseInt(parts[2] || "0", 10);
+        if (!Number.isNaN(num) && num > maxSeq) {
+          maxSeq = num;
+        }
+      }
+
+      const newId = formatOptionBTicketId(accountKey, maxSeq + 1, year);
+      const nowIso = new Date().toISOString();
+      const resolvedTrainer = resolveTrainerForAccount(account);
+
+      const { data: insertedRow, error: insertError } = await supabase
+        .from("qa_audit_tickets")
+        .insert({
+          ticket_id: newId,
+          account,
+          agent_name: agentName.trim(),
+          agent_id: agentId.trim() || `${prefix}-AGENT`,
+          agent_tenure: agentTenure,
+          trigger_source: triggerSource,
+          issue_category: issueCategory,
+          priority_level: priorityLevel,
+          ticket_status: ticketStatus,
+          call_reference: callReference.trim() || "N/A",
+          qa_notes: qaNotes.trim(),
+          logged_by_name: operatorName,
+          logged_by_role: operatorRole,
+          operator_profile_id: activeOperator?.id ?? null,
+          created_at: nowIso,
+        })
+        .select("*")
+        .maybeSingle();
+
+      if (insertError) {
+        throw new Error(insertError.message);
+      }
+
+      const row: QaSavedTicketRow = {
+        id: String(insertedRow?.id ?? `${Date.now()}`),
+        ticketId: newId,
+        account,
+        agentName: agentName.trim(),
+        agentId: agentId.trim() || `${prefix}-AGENT`,
+        agentTenure,
+        triggerSource,
+        issueCategory,
+        priorityLevel,
+        ticketStatus,
+        callReference: callReference.trim() || "N/A",
+        qaNotes: qaNotes.trim(),
+        loggedByName: operatorName,
+        loggedByRole: operatorRole,
+        operatorProfileId: activeOperator?.id ?? null,
+        createdAt: String(insertedRow?.created_at ?? nowIso),
+        occurrenceNumber: 1,
+        correctiveActionFlag: "Coaching",
+        assignedTrainer: resolvedTrainer.name,
+        reasonCode: inferReasonCodeFromTicket({
+          ticketStatus,
+          createdAt: nowIso,
+          agentAcknowledgedAt: null,
+          trainerStatusMap,
+          trainerCandidates: [resolvedTrainer.name, resolvedTrainer.email],
+        }),
+      };
+
+      await sendAccountNotification({
+        ticket: row,
+        eventType: "ticket_created",
+        title: `${row.ticketId} · New Audit Ticket (${row.agentName})`,
+        detail: `${row.issueCategory} (${row.priorityLevel}) · Status: ${row.ticketStatus}`,
+        actionStatus: row.ticketStatus,
+        targetPath: `/dashboard/intake?ticket=${encodeURIComponent(
+          row.ticketId
+        )}&focus=acknowledge`,
+        targetRole: "account_team",
       });
-    } catch {
-      // Keep local state if insert fails
+
+      setTickets((prev) => [row, ...prev]);
+      setAgentName("");
+      setAgentId("");
+      setCallReference("");
+      setQaNotes("");
+      setIntakeModalOpen(false);
+      setFeedback(`Created & saved ${row.ticketId} for ${row.agentName}.`);
+    } catch (err) {
+      setErrorFeedback(
+        err instanceof Error
+          ? `Could not save ticket to Supabase: ${err.message}`
+          : "Could not save ticket to Supabase."
+      );
+    } finally {
+      setSubmitting(false);
     }
-
-    await sendAccountNotification({
-      ticket: row,
-      eventType: "ticket_created",
-      title: `${row.ticketId} · New Audit Ticket (${row.agentName})`,
-      detail: `${row.issueCategory} (${row.priorityLevel}) · Status: ${row.ticketStatus}`,
-      actionStatus: row.ticketStatus,
-      targetPath: `/dashboard/intake?ticket=${encodeURIComponent(
-        row.ticketId
-      )}&focus=acknowledge`,
-      targetRole: "account_team",
-    });
-
-    setTickets((prev) => [row, ...prev]);
-    setAgentName("");
-    setAgentId("");
-    setCallReference("");
-    setQaNotes("");
-    setSubmitting(false);
-    setIntakeModalOpen(false);
-    setFeedback(`Created ${row.ticketId} for ${row.agentName}.`);
   };
 
   const intakeGuide = PRIORITY_GUIDE[priorityLevel] ?? PRIORITY_GUIDE.Medium;
@@ -1497,18 +1594,34 @@ export function NelsonQaTeamLeaderWorkspace() {
           </div>
 
           <div className="flex flex-col items-end gap-2 self-start">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedSpecialist(null);
-                setHighlightedTicketId(null);
-                setScopeMode("all");
-                void loadData();
-              }}
-              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-            >
-              Reset Test Records
-            </button>
+            {!confirmReset ? (
+              <button
+                type="button"
+                onClick={() => setConfirmReset(true)}
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+              >
+                Reset Test Records
+              </button>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => void handleConfirmResetRecords()}
+                  className="rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                >
+                  {resetting ? "Clearing..." : "Confirm Clear"}
+                </button>
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => setConfirmReset(false)}
+                  className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
 
             <UniversalNotificationBell
               activities={universalActivities}
@@ -1589,7 +1702,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         </div>
       </section>
 
-      {/* Account Summary Counters (directly below My Logs & All Account Logs) */}
+      {/* Account Summary Counters (always reflects full account scope) */}
       <section
         aria-label="Account Ticket Summary"
         className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7"
@@ -1646,10 +1759,16 @@ export function NelsonQaTeamLeaderWorkspace() {
             ? assignedAccounts
             : [selectedAccountFilter]
         }
-        tickets={visibleTickets}
+        tickets={accountTickets}
         selectedSpecialistName={selectedSpecialist}
         onSelectSpecialist={(specName) => setSelectedSpecialist(specName)}
       />
+
+      {errorFeedback && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800">
+          {errorFeedback}
+        </div>
+      )}
 
       {feedback && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
@@ -2220,7 +2339,7 @@ export function NelsonQaTeamLeaderWorkspace() {
                   QA Audit Intake Form
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Log a PhilCare QA audit ticket (&lt;ACCT&gt;-YYYY-NNNN).
+                  Log a {activeAccount} QA audit ticket (&lt;ACCT&gt;-YYYY-NNNN).
                 </p>
               </div>
               <button
