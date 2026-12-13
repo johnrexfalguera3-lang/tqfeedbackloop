@@ -76,6 +76,12 @@ const TRAINER_EMAIL_TO_ACCOUNT: Record<string, string> = {
   "trainer_yakap@gicf.ph": "Yakap",
 };
 
+const QA_EMAIL_TO_ACCOUNT: Record<string, string> = {
+  "qa_miravia@gicf.ph": "Miravia",
+  "qa_philcare@gicf.ph": "PhilCare",
+  "nelson.juanerio@gicf.ph": "PhilCare",
+};
+
 /**
  * Returns `null` if the user is in a management role (unrestricted across accounts).
  * Returns an array of allowed account names (e.g., ["PhilCare"]) for QA / Trainer.
@@ -115,6 +121,10 @@ export function resolveAllowedAccounts(params: {
   const normalizedEmail = (params.email || "").trim().toLowerCase();
   if (normalizedEmail && TRAINER_EMAIL_TO_ACCOUNT[normalizedEmail]) {
     return [canonicalizeAccountName(TRAINER_EMAIL_TO_ACCOUNT[normalizedEmail])];
+  }
+
+  if (normalizedEmail && QA_EMAIL_TO_ACCOUNT[normalizedEmail]) {
+    return [canonicalizeAccountName(QA_EMAIL_TO_ACCOUNT[normalizedEmail])];
   }
 
   if (normalizedEmail === "qa_laz-psc@gicf.ph") return ["Lazada"];
