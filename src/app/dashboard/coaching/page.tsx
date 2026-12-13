@@ -34,14 +34,10 @@ import {
   PriorityLevel,
   computePriorityDeadlines,
 } from "@/types/qaTicket";
-import {
-  QaRosterDrillDown,
-  CoordinatingCountersBar,
-} from "@/components/QaRosterDrillDown";
+import { QaRosterDrillDown } from "@/components/QaRosterDrillDown";
 import {
   InterventionLogEntry,
   QaSpecialistRosterItem,
-  computeCoordinatingCounts,
   matchesQaSpecialist,
 } from "@/lib/philcareWorkflow";
 import {
@@ -253,6 +249,35 @@ function computeTatAndEscalation(
   };
 }
 
+type CounterPeriodFilter = "all" | "week" | "month" | "year";
+
+function isWithinCounterPeriod(
+  dateInput: string | null | undefined,
+  period: CounterPeriodFilter
+): boolean {
+  if (period === "all") return true;
+  if (!dateInput) return false;
+  const parsed = new Date(dateInput);
+  if (Number.isNaN(parsed.getTime())) return false;
+
+  const now = new Date();
+  if (period === "week") {
+    const sevenDaysAgo = new Date(now);
+    sevenDaysAgo.setDate(now.getDate() - 7);
+    return parsed >= sevenDaysAgo;
+  }
+  if (period === "month") {
+    return (
+      parsed.getFullYear() === now.getFullYear() &&
+      parsed.getMonth() === now.getMonth()
+    );
+  }
+  if (period === "year") {
+    return parsed.getFullYear() === now.getFullYear();
+  }
+  return true;
+}
+
 function DashboardCoachingPageContent() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
@@ -263,7 +288,6 @@ function DashboardCoachingPageContent() {
   const focusParam = searchParams.get("focus");
 
   const [displayName, setDisplayName] = useState<string>("Trainer");
-  const [roleLabel, setRoleLabel] = useState<string>("TRAINER");
   const [rawUserRole, setRawUserRole] = useState<string>("trainer");
   const [tickets, setTickets] = useState<TicketWithTat[]>([]);
   const [logs, setLogs] = useState<CoachingLogRecord[]>([]);
@@ -279,6 +303,8 @@ function DashboardCoachingPageContent() {
   const [notificationRows, setNotificationRows] = useState<QaNotificationRow[]>(
     []
   );
+  const [counterPeriod, setCounterPeriod] =
+    useState<CounterPeriodFilter>("all");
 
   const allowedAccounts = useMemo(
     () =>
@@ -424,18 +450,6 @@ function DashboardCoachingPageContent() {
 
     const fallbackName = user.email ? user.email.split("@")[0] : "Trainer";
     setDisplayName(profile?.full_name || fallbackName);
-    if (profile?.role) {
-      const r = profile.role.toLowerCase().trim();
-      setRoleLabel(
-        r === "qa_team_leader"
-          ? "QA Team Leader"
-          : r === "qa_specialist"
-            ? "QA Specialist"
-            : r === "qa"
-              ? "QA"
-              : profile.role.toUpperCase()
-      );
-    }
 
     const { data: ticketRowsRaw } = await supabase
       .from("qa_audit_tickets")
@@ -869,14 +883,78 @@ function DashboardCoachingPageContent() {
     );
   }, [activeOperator, scopeMode, showArchived, tickets, selectedSpecialist]);
 
-  const coordinatingCounts = useMemo(() => {
-    const visibleIds = new Set(visibleTickets.map((ticket) => ticket.ticketId));
-    const scopedLogs = interventionLogs.filter((log) => visibleIds.has(log.ticket_id));
-    const reopenedCount = visibleTickets
-      .filter((ticket) => ticket.ticketStatus === "Reopened")
-      .reduce((sum, ticket) => sum + (ticket.occurrenceNumber ?? 1), 0);
-    return computeCoordinatingCounts(reopenedCount, scopedLogs);
-  }, [interventionLogs, visibleTickets]);
+  const filteredCounterStats = useMemo(() => {
+    const periodTickets = visibleTickets.filter((t) =>
+      isWithinCounterPeriod(t.createdAt, counterPeriod)
+    );
+    const periodTicketIds = new Set(
+      periodTickets.map((ticket) => ticket.ticketId)
+    );
+
+    const periodCoachingLogs = visibleLogs.filter((log) =>
+      isWithinCounterPeriod(log.createdAt || log.coachingDate, counterPeriod)
+    );
+
+    const periodInterventionLogs = interventionLogs.filter(
+      (log) =>
+        periodTicketIds.has(log.ticket_id) &&
+        isWithinCounterPeriod(log.created_at, counterPeriod)
+    );
+
+    const totalTickets = periodTickets.length;
+
+    const openCount = periodTickets.filter((t) => {
+      const status = (t.ticketStatus || "").trim().toLowerCase();
+      return status === "open";
+    }).length;
+
+    const inProgressCount = periodTickets.filter((t) => {
+      const status = (t.ticketStatus || "").trim().toLowerCase();
+      return (
+        status === "ticket acknowledged" ||
+        status === "acknowledged" ||
+        status === "ticket in progress" ||
+        status === "in progress" ||
+        status === "coaching in progress"
+      );
+    }).length;
+
+    const closedCount = periodTickets.filter((t) => {
+      const status = (t.ticketStatus || "").trim().toLowerCase();
+      return status === "closed" || status === "validated";
+    }).length;
+
+    const reopenCount = periodTickets.reduce((sum, t) => {
+      const status = (t.ticketStatus || "").trim().toLowerCase();
+      const explicitReopens =
+        typeof (t as { reopenCount?: number }).reopenCount === "number"
+          ? (t as { reopenCount?: number }).reopenCount || 0
+          : status === "reopened"
+            ? t.occurrenceNumber ?? 1
+            : 0;
+      return sum + explicitReopens;
+    }, 0);
+
+    const interventionCount = periodInterventionLogs.length;
+    const followUpCount = periodCoachingLogs.filter((log) =>
+      Boolean(log.nextCoachingSession)
+    ).length;
+
+    return {
+      totalTickets,
+      openCount,
+      inProgressCount,
+      closedCount,
+      reopenCount,
+      interventionCount,
+      followUpCount,
+    };
+  }, [
+    counterPeriod,
+    interventionLogs,
+    visibleLogs,
+    visibleTickets,
+  ]);
 
   const universalActivities = useMemo<UniversalActivityNotification[]>(() => {
     const ticketLookup = new Map(
@@ -1050,10 +1128,6 @@ function DashboardCoachingPageContent() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-            <span className="text-xs font-medium text-slate-500">Role:</span>
-            <span className="inline-flex items-center rounded-md bg-indigo-50 border border-indigo-200 px-2.5 py-1 text-xs font-semibold uppercase tracking-wide text-indigo-700">
-              {roleLabel}
-            </span>
             {resetAllowed && !confirmReset && (
               <button
                 type="button"
@@ -1146,7 +1220,66 @@ function DashboardCoachingPageContent() {
             setSelectedSpecialist(buildSpecialistRosterItem(specialistName))
           }
         />
-        <CoordinatingCountersBar counts={coordinatingCounts} />
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Counter Summary (
+              {scopeMode === "mine" ? "My Logs & Activities" : "All Account Logs"}
+              )
+            </div>
+
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs font-semibold">
+              {(
+                [
+                  { key: "all", label: "All Time" },
+                  { key: "week", label: "This Week" },
+                  { key: "month", label: "This Month" },
+                  { key: "year", label: "This Year" },
+                ] as const
+              ).map((option) => {
+                const active = counterPeriod === option.key;
+                return (
+                  <button
+                    key={option.key}
+                    type="button"
+                    onClick={() => setCounterPeriod(option.key)}
+                    className={`rounded-lg px-2.5 py-1 transition ${
+                      active
+                        ? "bg-indigo-600 text-white shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+            {[
+              { label: "Total Tickets", value: filteredCounterStats.totalTickets },
+              { label: "Open", value: filteredCounterStats.openCount },
+              { label: "In Progress", value: filteredCounterStats.inProgressCount },
+              { label: "Closed", value: filteredCounterStats.closedCount },
+              { label: "Reopen #", value: filteredCounterStats.reopenCount },
+              { label: "Intervention #", value: filteredCounterStats.interventionCount },
+              { label: "Follow-Up #", value: filteredCounterStats.followUpCount },
+            ].map((card) => (
+              <div
+                key={card.label}
+                className="rounded-xl border border-slate-100 bg-slate-50/80 px-3 py-2"
+              >
+                <div className="text-[11px] font-medium text-slate-500">
+                  {card.label}
+                </div>
+                <div className="mt-0.5 text-lg font-bold text-slate-900">
+                  {card.value}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
 
         {/* Assigned QA Tickets Queue */}
         <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
