@@ -114,6 +114,22 @@ interface ForwardedCoachingLog {
   intervention_notes?: string | null;
 }
 
+function hasTrainerResponseForTicket(
+  ticket: QaAuditTicket,
+  ticketLog?: ForwardedCoachingLog
+): boolean {
+  const statusLower = (ticket.ticketStatus || "").toLowerCase();
+  return Boolean(
+    ticket.agentAcknowledgedAt ||
+      ticketLog ||
+      statusLower.includes("acknowledged") ||
+      statusLower.includes("progress") ||
+      statusLower.includes("coaching") ||
+      statusLower === "closed" ||
+      statusLower === "validated"
+  );
+}
+
 function buildSpecialistRosterItem(
   specialistName: string | null
 ): QaSpecialistRosterItem | null {
@@ -213,6 +229,12 @@ function DashboardIntakePageContent() {
     useState<string | null>(null);
   const [reopenTarget, setReopenTarget] =
     useState<ReopenableTicket | null>(null);
+  const [validationTargetTicket, setValidationTargetTicket] =
+    useState<QaAuditTicket | null>(null);
+  const [validationClosureMode, setValidationClosureMode] = useState<
+    "close_ticket" | "keep_open" | "require_intervention"
+  >("close_ticket");
+  const [validationComments, setValidationComments] = useState("");
   const [interventionTargetId, setInterventionTargetId] =
     useState<string | null>(null);
   const [interventionNotes, setInterventionNotes] = useState("");
@@ -757,96 +779,170 @@ function DashboardIntakePageContent() {
     }
   };
 
-  const handleValidateCoaching = async (
-    logId: number,
-    ticketId: string
+  const handleConfirmCoachingValidation = async (
+    ticket: QaAuditTicket,
+    mode: "close_ticket" | "keep_open" | "require_intervention",
+    comments: string
   ) => {
-    const { error: logError } = await supabase
-      .from("trainer_coaching_logs")
-      .update({
-        qa_validation_status: "Validated by QA",
-        intervention_required: false,
-        intervention_notes: null,
-      })
-      .eq("id", logId);
-    if (logError) return;
+    const trimmedComments = comments.trim();
+    const nextTicketStatus: TicketStatus =
+      mode === "close_ticket"
+        ? "Closed"
+        : mode === "require_intervention"
+          ? "Ticket In Progress"
+          : "Validated";
+    const qaValidationStatus =
+      mode === "require_intervention"
+        ? "Intervention Required"
+        : mode === "close_ticket"
+          ? "Validated & Closed"
+          : "Validated";
+    const interventionRequired = mode === "require_intervention";
 
-    await supabase
+    const { error } = await supabase
       .from("qa_audit_tickets")
       .update({
-        ticket_status: "Closed",
-        qa_validation_status: "Validated",
-        intervention_required: false,
+        ticket_status: nextTicketStatus,
+        qa_validation_status: qaValidationStatus,
+        intervention_required: interventionRequired,
+        intervention_notes: interventionRequired
+          ? trimmedComments || "Follow-up intervention required by QA."
+          : null,
       })
-      .eq("ticket_id", ticketId);
+      .eq("ticket_id", ticket.ticketId);
+    if (error) return;
 
-    await supabase.from("qa_notifications").insert({
-      ticket_id: ticketId,
-      coaching_status: "Validated by QA",
-      target_role: "trainer",
-      actor_name: operatorName,
-      message: `QA (${operatorName}) validated the coaching log for ${ticketId}. No additional intervention required.`,
-      is_read: false,
-      created_at: new Date().toISOString(),
-    });
-
-    setCoachingLogs((previous) =>
-      previous.map((log) =>
-        log.id === logId
-          ? {
-              ...log,
-              qa_validation_status: "Validated by QA",
-              intervention_required: false,
-              intervention_notes: null,
-            }
-          : log
-      )
+    const matchingLog = coachingLogs.find(
+      (log) => log.ticket_id === ticket.ticketId
     );
-    setTickets((previous) =>
-      previous.map((ticket) =>
-        ticket.ticketId === ticketId
-          ? {
-              ...ticket,
-              ticketStatus: "Closed",
-              qaValidationStatus: "Validated",
-              interventionRequired: false,
-            }
-          : ticket
-      )
-    );
+    if (matchingLog) {
+      await supabase
+        .from("trainer_coaching_logs")
+        .update({
+          qa_validation_status:
+            mode === "require_intervention"
+              ? "Intervention Required"
+              : "Validated by QA",
+          intervention_required: interventionRequired,
+          intervention_notes: interventionRequired
+            ? trimmedComments || "Follow-up intervention required by QA."
+            : null,
+        })
+        .eq("id", matchingLog.id);
 
-    const ticket = tickets.find((item) => item.ticketId === ticketId);
-    await supabase.from("qa_notifications").insert({
-      ticket_id: ticketId,
-      coaching_status: "Closed",
-      target_role: "management",
-      actor_name: operatorName,
-      message: `QA ${operatorName} closed and validated ticket ${ticketId}.`,
-      is_read: false,
-      created_at: new Date().toISOString(),
-    });
-    if (ticket) {
-      await notifyPulseEvent({
-        eventType: "ticket_closed",
-        ticketId,
-        account: ticket.account,
-        agentName: ticket.agentName,
-        agentId: ticket.agentId,
-        priorityLevel: ticket.priorityLevel,
-        actorName: operatorName,
-        actorRole: "QA",
-        headline: `Ticket Closed & Validated (${ticketId}) — ${ticket.account}`,
-        summary: `Ticket ${ticketId} for ${ticket.agentName} is now Closed. Assigned QA and Assigned Trainer have been notified, and a closure summary has been sent to Management.`,
-        details: {
-          "Final Status": "Closed / Validated",
-          "Management Review": "Reviewed",
-          "Intervention Required": "No additional action needed",
-        },
-        targetPath: "/dashboard/intake",
-        focusAction: "ticket",
-        actionButtonLabel: "View Closed Ticket in Pulse",
-      });
+      setCoachingLogs((previous) =>
+        previous.map((log) =>
+          log.id === matchingLog.id
+            ? {
+                ...log,
+                qa_validation_status:
+                  mode === "require_intervention"
+                    ? "Intervention Required"
+                    : "Validated by QA",
+                intervention_required: interventionRequired,
+                intervention_notes: interventionRequired
+                  ? trimmedComments || "Follow-up intervention required by QA."
+                  : null,
+              }
+            : log
+        )
+      );
     }
+
+    setTickets((previous) =>
+      previous.map((item) =>
+        item.ticketId === ticket.ticketId
+          ? {
+              ...item,
+              ticketStatus: nextTicketStatus,
+              qaValidationStatus,
+              interventionRequired,
+              interventionNotes: interventionRequired
+                ? trimmedComments || "Follow-up intervention required by QA."
+                : null,
+            }
+          : item
+      )
+    );
+
+    const actionSummary =
+      mode === "close_ticket"
+        ? `validated the coaching log and closed ticket ${ticket.ticketId}`
+        : mode === "require_intervention"
+          ? `validated the coaching log for ${ticket.ticketId} and flagged follow-up intervention`
+          : `validated the coaching log for ${ticket.ticketId} (kept open)`;
+    const commentSuffix = trimmedComments
+      ? ` QA Comments: ${trimmedComments}`
+      : "";
+    const trainerMessage = `QA ${operatorName} ${actionSummary}.${commentSuffix}`;
+    const nowIso = new Date().toISOString();
+
+    await supabase.from("qa_notifications").insert([
+      {
+        ticket_id: ticket.ticketId,
+        coaching_status: nextTicketStatus,
+        target_role: "trainer",
+        actor_name: operatorName,
+        message: trainerMessage,
+        is_read: false,
+        created_at: nowIso,
+      },
+      ...(mode === "close_ticket"
+        ? [
+            {
+              ticket_id: ticket.ticketId,
+              coaching_status: "Closed",
+              target_role: "management",
+              actor_name: operatorName,
+              message: `QA ${operatorName} closed and validated ticket ${ticket.ticketId}.${commentSuffix}`,
+              is_read: false,
+              created_at: nowIso,
+            },
+          ]
+        : []),
+    ]);
+
+    await notifyPulseEvent({
+      eventType:
+        mode === "require_intervention"
+          ? "intervention_required"
+          : mode === "close_ticket"
+            ? "ticket_closed"
+            : "coaching_forwarded_to_qa",
+      ticketId: ticket.ticketId,
+      account: ticket.account,
+      agentName: ticket.agentName,
+      agentId: ticket.agentId,
+      priorityLevel: ticket.priorityLevel,
+      actorName: operatorName,
+      actorRole: "QA",
+      headline:
+        mode === "close_ticket"
+          ? `Ticket Validated & Closed (${ticket.ticketId}) — ${ticket.account}`
+          : mode === "require_intervention"
+            ? `Coaching Validated · Follow-Up Intervention (${ticket.ticketId})`
+            : `Coaching Log Validated (${ticket.ticketId}) — ${ticket.account}`,
+      summary: trainerMessage,
+      details: {
+        "QA Validation": qaValidationStatus,
+        "Ticket Status": nextTicketStatus,
+        "QA Comments": trimmedComments || "None provided",
+      },
+      targetPath:
+        mode === "require_intervention"
+          ? "/dashboard/coaching"
+          : "/dashboard/intake",
+      focusAction:
+        mode === "require_intervention" ? "intervention" : "validate",
+      actionButtonLabel:
+        mode === "require_intervention"
+          ? "Coordinate Intervention in Pulse"
+          : "View Validated Ticket in Pulse",
+    });
+
+    setValidationTargetTicket(null);
+    setValidationComments("");
+    setValidationClosureMode("close_ticket");
   };
 
   const handleRequestIntervention = async (
@@ -1451,6 +1547,12 @@ function DashboardIntakePageContent() {
                       roleCategory: activeOperator?.role_category,
                       jobTitle: activeOperator?.job_title,
                     });
+                    const hasTrainerResponse = hasTrainerResponseForTicket(
+                      t,
+                      ticketLog
+                    );
+                    const canValidateCoachingLog =
+                      qaMutationAllowed && hasTrainerResponse;
                     const reasonCode: ReasonIconCode =
                       inferReasonCodeFromTicket({
                         ticketStatus: t.ticketStatus,
@@ -1587,52 +1689,30 @@ function DashboardIntakePageContent() {
                                 Intervention Needed
                               </button>
                             )}
-                            {ticketLog?.forwarded_to_qa &&
-                              ticketLog.qa_validation_status !==
-                                "Validated by QA" && (
-                                <div className="mt-3 max-w-xs rounded-xl border border-indigo-200 bg-indigo-50/40 p-3">
-                                  <p className="text-xs font-semibold text-slate-800">
-                                    QA Validation &amp; Priority Check (
-                                    {t.priorityLevel} Priority)
-                                  </p>
-                                  <div className="mt-2 flex flex-wrap gap-2">
-                                    <button
-                                      type="button"
-                                      id={`action-validate-${t.ticketId}`}
-                                      onClick={() =>
-                                        void handleValidateCoaching(
-                                          ticketLog.id,
-                                          t.ticketId
-                                        )
-                                      }
-                                      disabled={!qaMutationAllowed}
-                                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                                    >
-                                      Validate (No Additional Action)
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const notes = window.prompt(
-                                          `Enter ${t.priorityLevel}-priority intervention instructions for Trainer & QA:`
-                                        );
-                                        if (notes?.trim()) {
-                                          void handleRequestIntervention(
-                                            ticketLog.id,
-                                            t.ticketId,
-                                            t.priorityLevel,
-                                            notes.trim()
-                                          );
-                                        }
-                                      }}
-                                      disabled={!qaMutationAllowed}
-                                      className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
-                                    >
-                                      Require Intervention ({t.priorityLevel})
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
+                            <button
+                              type="button"
+                              id={`action-validate-${t.ticketId}`}
+                              disabled={!canValidateCoachingLog}
+                              title={
+                                hasTrainerResponse
+                                  ? "Validate coaching log submitted or acknowledged by Trainer"
+                                  : "Available once Trainer acknowledges or submits a coaching log"
+                              }
+                              onClick={() => {
+                                setValidationTargetTicket(t);
+                                setValidationClosureMode(
+                                  t.ticketStatus === "Closed"
+                                    ? "close_ticket"
+                                    : "keep_open"
+                                );
+                                setValidationComments(
+                                  t.interventionNotes || ""
+                                );
+                              }}
+                              className="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 transition disabled:cursor-not-allowed disabled:opacity-45"
+                            >
+                              Validate Coaching Log
+                            </button>
                             <button
                               type="button"
                               id={`action-reopen-${t.ticketId}`}
@@ -1662,6 +1742,79 @@ function DashboardIntakePageContent() {
                   })}
                 </tbody>
               </table>
+            </div>
+          )}
+          {validationTargetTicket && (
+            <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-bold text-slate-900">
+                    Validate Coaching Log — {validationTargetTicket.ticketId}
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Choose post-validation action and notify the assigned Trainer.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setValidationTargetTicket(null);
+                    setValidationComments("");
+                  }}
+                  className="text-xs font-semibold text-slate-600 hover:text-slate-900"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {[
+                  ["close_ticket", "Close & Validate Ticket"],
+                  ["keep_open", "Mark Validated (Keep Open)"],
+                  ["require_intervention", "Require Follow-Up Intervention"],
+                ].map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() =>
+                      setValidationClosureMode(
+                        value as
+                          | "close_ticket"
+                          | "keep_open"
+                          | "require_intervention"
+                      )
+                    }
+                    className={`rounded-xl border px-3 py-2 text-left text-xs font-semibold transition ${
+                      validationClosureMode === value
+                        ? "border-emerald-600 bg-emerald-600 text-white"
+                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <textarea
+                rows={3}
+                value={validationComments}
+                onChange={(event) =>
+                  setValidationComments(event.target.value)
+                }
+                placeholder="Add QA validation notes or comments for the assigned Trainer..."
+                className="mt-3 block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  void handleConfirmCoachingValidation(
+                    validationTargetTicket,
+                    validationClosureMode,
+                    validationComments
+                  )
+                }
+                className="mt-3 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+              >
+                Confirm Coaching Validation
+              </button>
             </div>
           )}
           {interventionTargetId &&
