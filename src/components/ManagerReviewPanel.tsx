@@ -305,9 +305,31 @@ function SingleLogReviewCard({
       )}
 
       <div className="flex items-center justify-between pt-1">
-        <span className="text-[11px] text-slate-400">
-          {log.reviewed_by ? `Last reviewed by ${log.reviewed_by}` : "Awaiting management sign-off"}
-        </span>
+        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          <span
+            className={`inline-flex items-center rounded-md border px-2 py-0.5 font-semibold ${
+              log.review_status === "Approved"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                : log.review_status === "Update Requested"
+                  ? "border-amber-200 bg-amber-50 text-amber-800"
+                  : log.review_status === "Declined"
+                    ? "border-rose-200 bg-rose-50 text-rose-700"
+                    : "border-slate-200 bg-slate-100 text-slate-700"
+            }`}
+          >
+            {log.review_status || "Pending Review"}
+          </span>
+          {log.reviewed_by ? (
+            <span className="text-slate-600">
+              Acted on by <strong>{log.reviewed_by}</strong>
+              {log.reviewed_at
+                ? ` · ${new Date(log.reviewed_at).toLocaleString()}`
+                : ""}
+            </span>
+          ) : (
+            <span className="text-slate-400">Awaiting management action</span>
+          )}
+        </div>
         <button
           type="submit"
           id={`action-review-${log.ticket_id}`}

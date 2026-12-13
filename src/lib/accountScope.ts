@@ -62,6 +62,53 @@ export function isManagementRole(role?: string | null): boolean {
   );
 }
 
+export function resolveDisplayRoleTitle(params: {
+  email?: string | null;
+  fullName?: string | null;
+  role?: string | null;
+  jobTitle?: string | null;
+}): string {
+  const email = (params.email || "").trim().toLowerCase();
+  const fullName = (params.fullName || "").trim().toLowerCase();
+
+  if (
+    email === "joselorenzo.eusebio@gicf.ph" ||
+    fullName.includes("jose lorenzo")
+  ) {
+    return "Senior Manager";
+  }
+  if (
+    email === "john.borromeo@gicf.ph" ||
+    fullName.includes("john borromeo")
+  ) {
+    return "Training Manager";
+  }
+  if (
+    email === "mark.ignacio@gicf.ph" ||
+    fullName.includes("mark ignacio") ||
+    fullName.includes("mark joseph ignacio")
+  ) {
+    return "Senior Training Team Lead";
+  }
+  if (
+    email === "rhenjie.tabinas@gicf.ph" ||
+    fullName.includes("rhenjie tabinas")
+  ) {
+    return "QA Manager";
+  }
+
+  const normalizedRole = (params.role || "").trim().toLowerCase();
+  if (normalizedRole === "qa_team_leader") return "QA Team Leader";
+  if (normalizedRole === "qa_specialist") return "QA Specialist";
+  if (normalizedRole === "qa") return "QA";
+  if (normalizedRole === "trainer") return "Trainer";
+  if (normalizedRole === "training_manager") return "Training Manager";
+  if (normalizedRole === "senior_manager") return "Senior Manager";
+
+  if (params.jobTitle?.trim()) return params.jobTitle.trim();
+  return params.role ? params.role.toUpperCase() : "USER";
+}
+
 const TRAINER_EMAIL_TO_ACCOUNT: Record<string, string> = {
   "trainer_alaska@gicf.ph": "Alaska",
   "trainer_philcare@gicf.ph": "PhilCare",

@@ -5,17 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { ActiveOperatorProvider, useActiveOperator } from "@/components/ActiveOperatorProvider";
 import { PulseSidePanel } from "@/components/PulseSidePanel";
-
-function formatLayoutRoleLabel(rawRole?: string | null): string {
-  const normalized = (rawRole || "").trim().toLowerCase();
-  if (normalized === "qa_manager") return "QA Manager";
-  if (normalized === "qa_team_leader") return "QA Team Leader";
-  if (normalized === "qa_specialist") return "QA Specialist";
-  if (normalized === "senior_manager") return "Senior Manager";
-  if (normalized === "trainer") return "Trainer";
-  if (normalized === "qa") return "QA";
-  return rawRole || "User";
-}
+import { resolveDisplayRoleTitle } from "@/lib/accountScope";
 
 function resolveViewerRole(rawRole?: string | null): "qa" | "trainer" | "management" {
   const normalized = (rawRole || "").trim().toLowerCase();
@@ -34,7 +24,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const supabase = useMemo(() => createClient(), []);
-  const { activeOperator } = useActiveOperator();
+  const { activeOperator, authEmail } = useActiveOperator();
 
   const [rawRole, setRawRole] = useState<string>("");
   const [unreadCount, setUnreadCount] = useState(0);
@@ -86,11 +76,20 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   }
 
   const viewerRole = resolveViewerRole(rawRole);
+  const operatorDetails = activeOperator as
+    | { role?: string; job_role?: string; job_title?: string }
+    | null;
+  const activeRoleLabel = resolveDisplayRoleTitle({
+    email: activeOperator?.email || authEmail,
+    fullName: activeOperator?.full_name,
+    role: operatorDetails?.role || operatorDetails?.job_role || rawRole,
+    jobTitle: activeOperator?.job_title || operatorDetails?.job_title,
+  });
 
   return (
     <div className="h-screen flex overflow-hidden bg-slate-50 dark:bg-slate-950">
       <PulseSidePanel
-        activeRoleLabel={formatLayoutRoleLabel(rawRole)}
+        activeRoleLabel={activeRoleLabel}
         unreadCount={unreadCount}
         isQaTeamLeader={normalizedRole === "qa_team_leader"}
         onOpenQaIntake={() =>

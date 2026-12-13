@@ -31,6 +31,7 @@ import {
   computeCoordinatingCounts,
   matchesQaSpecialist,
 } from "@/lib/philcareWorkflow";
+import { resolveDisplayRoleTitle } from "@/lib/accountScope";
 
 interface TicketSlaSource {
   ticket_id: string;
@@ -251,7 +252,13 @@ function DashboardReviewPageContent() {
     setDisplayName(
       profile?.full_name || (user.email ? user.email.split("@")[0] : "Manager")
     );
-    setRoleLabel((profile?.role || "manager").toUpperCase());
+    const resolvedTitle = resolveDisplayRoleTitle({
+      email: activeOperator?.email || authEmail || user.email,
+      fullName: activeOperator?.full_name || profile?.full_name || "",
+      role: profile?.role,
+      jobTitle: activeOperator?.job_title,
+    });
+    setRoleLabel(resolvedTitle);
 
     const [{ data: logsData }, { data: ticketsData }] = await Promise.all([
       supabase
@@ -285,7 +292,14 @@ function DashboardReviewPageContent() {
     setInterventionLogs((interventionData as InterventionLogEntry[]) || []);
     setNowMs(Date.now());
     setLoading(false);
-  }, [router, supabase]);
+  }, [
+    activeOperator?.email,
+    activeOperator?.full_name,
+    activeOperator?.job_title,
+    authEmail,
+    router,
+    supabase,
+  ]);
 
   useEffect(() => {
     void loadReviewData();
@@ -296,6 +310,7 @@ function DashboardReviewPageContent() {
     notificationMessage: string
   ) => {
     const reviewerName = activeOperator?.full_name || displayName;
+    const stampedNotificationMessage = `${notificationMessage} (Reviewed by ${reviewerName})`;
 
     setLogs((previous) =>
       previous.map((item) => (item.id === updated.id ? updated : item))
@@ -304,7 +319,7 @@ function DashboardReviewPageContent() {
     await supabase.from("qa_notifications").insert({
       ticket_id: updated.ticket_id,
       coaching_status: updated.review_status,
-      message: notificationMessage,
+      message: stampedNotificationMessage,
       target_role: "trainer",
       actor_name: reviewerName,
       is_read: false,

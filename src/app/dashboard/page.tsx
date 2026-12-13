@@ -11,17 +11,7 @@ import {
   QaManagerWorkspace,
 } from "@/components/QaManagerWorkspace";
 import { AgentProfileModal, AgentTicketSummary } from "@/components/AgentProfileModal";
-
-function formatRoleLabel(rawRole?: string | null): string {
-  const normalized = (rawRole || "").trim().toLowerCase();
-  if (normalized === "qa_manager") return "QA Manager";
-  if (normalized === "qa_team_leader") return "QA Team Leader";
-  if (normalized === "qa_specialist") return "QA Specialist";
-  if (normalized === "senior_manager") return "Senior Manager";
-  if (normalized === "trainer") return "Trainer";
-  if (normalized === "qa") return "QA";
-  return rawRole || "Unassigned";
-}
+import { resolveDisplayRoleTitle } from "@/lib/accountScope";
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -60,11 +50,33 @@ export default function DashboardPage() {
       const resolvedRole = (operatorRole || profile?.role || "")
         .trim()
         .toLowerCase();
+      const email = (
+        activeOperator?.email ||
+        profile?.email ||
+        authEmail ||
+        user.email ||
+        ""
+      )
+        .trim()
+        .toLowerCase();
 
       setRole(resolvedRole);
       setDisplayName(
         activeOperator?.full_name || profile?.full_name || user.email || "User"
       );
+
+      const isTrainingManagement =
+        email === "john.borromeo@gicf.ph" ||
+        email === "joselorenzo.eusebio@gicf.ph" ||
+        email === "mark.ignacio@gicf.ph" ||
+        resolvedRole === "training_manager" ||
+        resolvedRole === "senior_manager" ||
+        resolvedRole === "manager";
+
+      if (isTrainingManagement) {
+        router.replace("/dashboard/review");
+        return;
+      }
 
       if (
         resolvedRole === "qa" ||
@@ -267,18 +279,33 @@ export default function DashboardPage() {
     );
   }
 
-  return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950">
-      <PulseSidePanel
-        activeRoleLabel={formatRoleLabel(role)}
-        isQaManager={role === "qa_manager"}
-        activeManagerSection={activeSection}
-        onSelectManagerSection={(sec) => setActiveSection(sec)}
-        onOpenAgentProfiles={() => setAgentProfileOpen(true)}
-        onSignOut={handleSignOut}
-      />
+  const roleTitle = resolveDisplayRoleTitle({
+    email: activeOperator?.email || authEmail,
+    fullName: activeOperator?.full_name || displayName,
+    role,
+    jobTitle: activeOperator?.job_title,
+  });
 
-      <main className="flex-1 min-w-0">
+  return (
+    <div
+      className={
+        role === "qa_manager"
+          ? "min-h-screen flex bg-slate-50 dark:bg-slate-950"
+          : "min-h-screen bg-slate-50 dark:bg-slate-950"
+      }
+    >
+      {role === "qa_manager" && (
+        <PulseSidePanel
+          activeRoleLabel={roleTitle}
+          isQaManager
+          activeManagerSection={activeSection}
+          onSelectManagerSection={(sec) => setActiveSection(sec)}
+          onOpenAgentProfiles={() => setAgentProfileOpen(true)}
+          onSignOut={handleSignOut}
+        />
+      )}
+
+      <main className={role === "qa_manager" ? "flex-1 min-w-0" : "min-h-screen"}>
         {role === "qa_manager" ? (
           <QaManagerWorkspace
             activeSection={activeSection}
@@ -297,7 +324,7 @@ export default function DashboardPage() {
                 Welcome, {displayName}
               </h2>
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                Role: {formatRoleLabel(role)}
+                Role: {roleTitle}
               </p>
             </div>
           </div>
