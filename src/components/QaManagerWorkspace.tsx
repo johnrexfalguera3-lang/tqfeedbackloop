@@ -124,6 +124,7 @@ function matchesQaProfileRecord(params: {
 }
 
 export const ALL_QA_ACCOUNTS = [
+  "Alaska",
   "AMC",
   "Amber",
   "Healthway",
@@ -1076,16 +1077,16 @@ export function QaManagerWorkspace({
         </div>
       )}
 
-      {/* SECTION 2: QA TEAM LEADERS & SPECIALISTS (All 8 Accounts + Yakap + View/Hide Roster) */}
+      {/* SECTION 2: QA TEAM LEADERS & SPECIALISTS (All 9 Accounts + Yakap + View/Hide Roster) */}
       {activeSection === "rosters" && (
         <div id="qa-manager-roster" className="space-y-6 scroll-mt-6">
           <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
             <div>
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                QA Accounts Coverage (8 Accounts + Yakap)
+                QA Accounts Coverage (9 Accounts + Yakap)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Includes AMC, Amber, Healthway, Lazada PSC, Miravia, PhilCare, SPAVI, Watsons (L4), and Yakap (assigned temporarily to Josette Hangsitang).
+                Includes Alaska, AMC, Amber, Healthway, Lazada PSC, Miravia, PhilCare, SPAVI, Watsons (L4), and Yakap (assigned temporarily to Josette Hangsitang).
               </p>
             </div>
             <div className="flex flex-wrap gap-2">

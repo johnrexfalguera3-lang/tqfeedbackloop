@@ -111,7 +111,7 @@ export function QaAccountsCoverageCard({ onSelectQaMember }: QaAccountsCoverageC
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 id="qa-accounts-coverage-heading" className="text-base font-bold text-slate-900 dark:text-white">
-            QA Accounts Coverage (8 Accounts + Yakap)
+            QA Accounts Coverage (9 Accounts + Yakap)
           </h2>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Hover an account to preview assigned QA members, and click a member to view their Audits &amp; Logs.
