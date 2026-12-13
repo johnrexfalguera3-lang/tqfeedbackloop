@@ -114,3 +114,16 @@ export function evaluateOpenInPulseAccess(params: {
     creatorLabel,
   };
 }
+
+export function canQaSpecialistMutateTicket(params: {
+  isReadOnlyFromPulse?: boolean;
+  hasAccountAccess: boolean;
+  roleCategory?: string | null;
+  jobTitle?: string | null;
+}): boolean {
+  const { isReadOnlyFromPulse, hasAccountAccess, roleCategory, jobTitle } = params;
+  if (!hasAccountAccess || isReadOnlyFromPulse) return false;
+
+  const combined = `${roleCategory ?? ""} ${jobTitle ?? ""}`.toLowerCase();
+  return combined.includes("qa") || combined.includes("quality assurance");
+}

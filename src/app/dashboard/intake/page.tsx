@@ -50,7 +50,14 @@ import {
   matchesQaSpecialist,
 } from "@/lib/philcareWorkflow";
 import { NelsonQaTeamLeaderWorkspace } from "@/components/NelsonQaTeamLeaderWorkspace";
-import { evaluateOpenInPulseAccess } from "@/lib/openInPulseAccess";
+import {
+  evaluateOpenInPulseAccess,
+  canQaSpecialistMutateTicket,
+} from "@/lib/openInPulseAccess";
+import {
+  UniversalNotificationBell,
+  type UniversalActivityNotification,
+} from "@/components/UniversalNotificationBell";
 
 const CODE_TO_ACCOUNT: Record<string, AccountName> = {
   SPAVI: "SPAVI",
@@ -170,6 +177,29 @@ function statusBadgeClass(status: TicketStatus) {
   return "bg-slate-100 text-slate-700 border-slate-200";
 }
 
+function inferPendingReason(
+  ticket: QaAuditTicket,
+  trainerStatusMap: Record<string, "VACATION_LEAVE" | "UNAVAILABLE">
+): "PENDING_ACK" | "VACATION_LEAVE" | "ABSENT" | "UNAVAILABLE" | null {
+  const status = ticket.ticketStatus.toLowerCase();
+  if (status === "closed" || status === "validated") return null;
+  const accountStatus =
+    trainerStatusMap[ticket.account.trim().toLowerCase()];
+  if (accountStatus) return accountStatus;
+  if (
+    ticket.agentAcknowledgedAt ||
+    status.includes("acknowledged") ||
+    status.includes("progress")
+  ) {
+    return null;
+  }
+  const createdMs = new Date(ticket.createdAt).getTime();
+  if (!Number.isNaN(createdMs) && Date.now() - createdMs >= 24 * 60 * 60 * 1000) {
+    return "ABSENT";
+  }
+  return "PENDING_ACK";
+}
+
 function DashboardIntakePageContent() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
@@ -209,10 +239,39 @@ function DashboardIntakePageContent() {
   const [interventionLogs, setInterventionLogs] = useState<InterventionLogEntry[]>([]);
   const [isReadOnlyTicket, setIsReadOnlyTicket] = useState(false);
   const [pulseCreatorLabel, setPulseCreatorLabel] = useState("");
+  const [intakeFormOpen, setIntakeFormOpen] = useState(false);
+  const [activeAccountFilter, setActiveAccountFilter] = useState("");
+  const [trainerStatusMap, setTrainerStatusMap] = useState<
+    Record<string, "VACATION_LEAVE" | "UNAVAILABLE">
+  >({});
+  const [universalActivities, setUniversalActivities] = useState<
+    UniversalActivityNotification[]
+  >([]);
+  const effectiveRole = useMemo(() => {
+    const normalizedProfileRole = rawUserRole.toLowerCase().trim();
+    const jobTitle = activeOperator?.job_title?.toLowerCase().trim() || "";
+    if (
+      normalizedProfileRole === "qa_team_leader" ||
+      normalizedProfileRole === "qa_manager" ||
+      jobTitle.includes("qa team leader") ||
+      jobTitle.includes("quality assurance team leader")
+    ) {
+      return "qa_team_leader";
+    }
+    return normalizedProfileRole;
+  }, [rawUserRole, activeOperator?.job_title]);
+
   const visibleTickets = useMemo(() => {
-    const accountTickets = tickets.filter((ticket) =>
+    let accountTickets = tickets.filter((ticket) =>
       canAccessAccount(ticket.account, allowedAccounts)
     );
+    if (activeAccountFilter) {
+      accountTickets = accountTickets.filter(
+        (ticket) =>
+          ticket.account.trim().toLowerCase() ===
+          activeAccountFilter.trim().toLowerCase()
+      );
+    }
     let scopedTickets = accountTickets;
     if (scopeMode !== "all" && activeOperator) {
       const operatorName = activeOperator.full_name.trim().toLowerCase();
@@ -227,7 +286,7 @@ function DashboardIntakePageContent() {
     return scopedTickets.filter((ticket) =>
       matchesQaSpecialist(ticket.loggedByName, selectedSpecialist)
     );
-  }, [activeOperator, allowedAccounts, scopeMode, tickets, selectedSpecialist]);
+  }, [activeOperator, allowedAccounts, scopeMode, tickets, selectedSpecialist, activeAccountFilter]);
 
   const coordinatingCounts = useMemo(() => {
     const visibleIds = new Set(visibleTickets.map((ticket) => ticket.ticketId));
@@ -237,6 +296,37 @@ function DashboardIntakePageContent() {
       .reduce((sum, ticket) => sum + (ticket.occurrenceNumber ?? 1), 0);
     return computeCoordinatingCounts(reopenedCount, scopedLogs);
   }, [interventionLogs, visibleTickets]);
+  const accountSummary = useMemo(() => {
+    let open = 0;
+    let inProgress = 0;
+    let closed = 0;
+
+    for (const ticket of visibleTickets) {
+      const status = ticket.ticketStatus.toLowerCase();
+      if (status === "closed" || status === "validated") {
+        closed += 1;
+      } else if (
+        status.includes("progress") ||
+        status.includes("acknowledged") ||
+        status.includes("intervention") ||
+        status.includes("coaching")
+      ) {
+        inProgress += 1;
+      } else {
+        open += 1;
+      }
+    }
+
+    return {
+      totalTickets: visibleTickets.length,
+      open,
+      inProgress,
+      closed,
+      reopenCount: coordinatingCounts.reopenCount,
+      interventionCount: coordinatingCounts.interventionCount,
+      followUpCount: coordinatingCounts.followUpCount,
+    };
+  }, [coordinatingCounts, visibleTickets]);
   const [focusedTicketId, setFocusedTicketId] = useState<string>("");
 
   useEffect(() => {
@@ -413,6 +503,100 @@ function DashboardIntakePageContent() {
         ticketIdsForAllowedAccounts.has(log.ticket_id)
       )
     );
+    try {
+      const { data: profileData } = await supabase
+        .from("pulse_directory_profiles")
+        .select("accounts, leave_type, status")
+        .eq("role_category", "trainer");
+      const nextStatusMap: Record<
+        string,
+        "VACATION_LEAVE" | "UNAVAILABLE"
+      > = {};
+      for (const profile of (profileData as Array<Record<string, unknown>>) || []) {
+        const rawStatus =
+          `${String(profile.leave_type ?? "")} ${String(profile.status ?? "")}`.toLowerCase();
+        let mappedStatus: "VACATION_LEAVE" | "UNAVAILABLE" | null = null;
+        if (rawStatus.includes("vacation") || rawStatus.includes("leave")) {
+          mappedStatus = "VACATION_LEAVE";
+        } else if (
+          rawStatus.includes("unavailable") ||
+          rawStatus.includes("meeting")
+        ) {
+          mappedStatus = "UNAVAILABLE";
+        }
+        if (!mappedStatus) continue;
+        const accounts = Array.isArray(profile.accounts)
+          ? profile.accounts
+          : typeof profile.accounts === "string"
+            ? profile.accounts.split(/[,;|]+/)
+            : [];
+        for (const account of accounts) {
+          const key = String(account).trim().toLowerCase();
+          if (key) nextStatusMap[key] = mappedStatus;
+        }
+      }
+      setTrainerStatusMap(nextStatusMap);
+    } catch {
+      setTrainerStatusMap({});
+    }
+    try {
+      const { data: notificationData } = await supabase
+        .from("qa_notifications")
+        .select("*")
+        .order("created_at", { ascending: false });
+      const mappedActivities = (
+        (notificationData as Array<Record<string, unknown>>) || []
+      )
+        .filter((notification) => {
+          const account = String(
+            notification.target_account || notification.account || ""
+          ).trim();
+          if (!account) return true;
+          return canAccessAccount(
+            account as AccountName,
+            allowedAccounts
+          );
+        })
+        .map((notification, index): UniversalActivityNotification => {
+          const event = String(notification.event_type || "").toLowerCase();
+          const category: UniversalActivityNotification["category"] =
+            event.includes("reopen")
+              ? "Reopen"
+              : event.includes("coaching") || event.includes("ack")
+                ? "Coaching Update"
+                : event.includes("intervention")
+                  ? "Intervention"
+                  : "Audit Created";
+          const ticketId = String(notification.ticket_id || "");
+          return {
+            id: `db-notif-${String(notification.id ?? index)}`,
+            dbId: notification.id as number | string,
+            ticketId,
+            account: String(
+              notification.account || notification.target_account || "Assigned"
+            ),
+            actorName: String(notification.actor_name || displayName),
+            actorRole: String(notification.actor_role || "Account Member"),
+            category,
+            title: String(
+              notification.title || `${ticketId || "Pulse"} · Activity Update`
+            ),
+            detail: String(notification.message || ""),
+            createdAt: String(
+              notification.created_at || new Date().toISOString()
+            ),
+            targetPath: String(
+              notification.target_path ||
+                `/dashboard/intake?ticket=${encodeURIComponent(ticketId)}`
+            ),
+            source: "notification",
+          };
+        })
+        .filter((item) => Boolean(item.ticketId));
+      setUniversalActivities(mappedActivities);
+    } catch {
+      setUniversalActivities([]);
+    }
     setLoading(false);
   }, [allowedAccounts, router, supabase]);
 
@@ -978,7 +1162,15 @@ function DashboardIntakePageContent() {
     };
   }, [tickets]);
 
-  if (rawUserRole === "qa_team_leader") {
+  useEffect(() => {
+    const onOpenQaIntake = () => setIntakeFormOpen(true);
+    window.addEventListener("pulse:open-qa-intake", onOpenQaIntake);
+    return () => {
+      window.removeEventListener("pulse:open-qa-intake", onOpenQaIntake);
+    };
+  }, []);
+
+  if (effectiveRole === "qa_team_leader") {
     return (
       <div className="min-h-screen bg-slate-50 px-6 py-8 text-slate-900 dark:bg-slate-950">
         <main className="mx-auto max-w-5xl">
@@ -1008,7 +1200,8 @@ function DashboardIntakePageContent() {
             <span className="inline-flex items-center rounded-md bg-indigo-50 border border-indigo-200 px-2.5 py-1 text-xs font-semibold uppercase tracking-wide text-indigo-700">
               {roleLabel}
             </span>
-            {resetAllowed && !confirmReset && (
+            {/* Team Leader reset controls are rendered in the dedicated leadership workspace. */}
+            {false && resetAllowed && !confirmReset && (
               <button
                 type="button"
                 onClick={() => setConfirmReset(true)}
@@ -1037,6 +1230,62 @@ function DashboardIntakePageContent() {
                 </button>
               </div>
             )}
+            <UniversalNotificationBell
+              activities={universalActivities}
+              defaultPath="/dashboard/intake"
+              onSelectActivity={(item) => {
+                setFocusedTicketId(item.ticketId);
+                const targetUrl =
+                  item.targetPath ||
+                  `/dashboard/intake?ticket=${encodeURIComponent(item.ticketId)}&focus=ticket`;
+                const parsed = new URL(targetUrl, window.location.origin);
+                const focus = parsed.searchParams.get("focus") || "ticket";
+
+                window.history.replaceState(
+                  null,
+                  "",
+                  `${parsed.pathname}?${parsed.searchParams.toString()}`
+                );
+
+                window.setTimeout(() => {
+                  const actionKey =
+                    focus === "reopen"
+                      ? "reopen"
+                      : focus === "validate" || focus === "coaching"
+                        ? "validate"
+                        : focus === "intervention"
+                          ? "intervention"
+                          : "ticket";
+                  const actionEl =
+                    actionKey === "ticket"
+                      ? document.getElementById(`ticket-row-${item.ticketId}`)
+                      : document.getElementById(
+                          `action-${actionKey}-${item.ticketId}`
+                        );
+                  (actionEl || document.getElementById(`ticket-row-${item.ticketId}`))
+                    ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  if (focus === "reopen") {
+                    const ticket = tickets.find(
+                      (entry) => entry.ticketId === item.ticketId
+                    );
+                    if (ticket && !isReadOnlyTicket) {
+                      setReopenTarget({
+                        ticketId: ticket.ticketId,
+                        account: ticket.account,
+                        agentName: ticket.agentName,
+                        agentId: ticket.agentId,
+                        issueCategory: ticket.issueCategory,
+                        priorityLevel: ticket.priorityLevel,
+                        ticketStatus: ticket.ticketStatus,
+                        occurrenceNumber: ticket.occurrenceNumber ?? 1,
+                        correctiveActionFlag:
+                          ticket.correctiveActionFlag ?? "Coaching",
+                      });
+                    }
+                  }
+                }, 200);
+              }}
+            />
           </div>
         </section>
 
@@ -1076,36 +1325,92 @@ function DashboardIntakePageContent() {
               Viewing as <strong>{activeOperator.full_name}</strong>
             </span>
           )}
+          {allowedAccounts && allowedAccounts.length > 1 && (
+            <label className="flex items-center gap-2 text-xs text-slate-600">
+              Account
+              <select
+                value={activeAccountFilter}
+                onChange={(event) => setActiveAccountFilter(event.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold"
+              >
+                <option value="">All Assigned Accounts</option>
+                {allowedAccounts.map((account) => (
+                  <option key={account} value={account}>
+                    {account}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
 
-        <QaRosterDrillDown
-          viewerRole={rawUserRole}
-          viewerEmail={activeOperator?.email || authEmail}
-          selectedSpecialistName={selectedSpecialist?.name ?? null}
-          onSelectSpecialist={(specialistName) =>
-            setSelectedSpecialist(buildSpecialistRosterItem(specialistName))
-          }
-        />
+        {effectiveRole === "qa_team_leader" ||
+        effectiveRole === "qa_manager" ? (
+          <QaRosterDrillDown
+            viewerRole={effectiveRole}
+            viewerEmail={activeOperator?.email || authEmail}
+            selectedSpecialistName={selectedSpecialist?.name ?? null}
+            onSelectSpecialist={(specialistName) =>
+              setSelectedSpecialist(buildSpecialistRosterItem(specialistName))
+            }
+          />
+        ) : null}
+
+        <section
+          aria-label="Account Ticket Summary"
+          className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7"
+        >
+          {[
+            ["Total Tickets", accountSummary.totalTickets, "text-slate-900"],
+            ["Open", accountSummary.open, "text-amber-700"],
+            ["In Progress", accountSummary.inProgress, "text-indigo-700"],
+            ["Closed", accountSummary.closed, "text-emerald-700"],
+            ["Reopen #", accountSummary.reopenCount, "text-slate-900"],
+            ["Intervention #", accountSummary.interventionCount, "text-slate-900"],
+            ["Follow-Up #", accountSummary.followUpCount, "text-slate-900"],
+          ].map(([label, value, valueClass]) => (
+            <div
+              key={String(label)}
+              className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"
+            >
+              <div className="text-[11px] text-slate-500">{label}</div>
+              <div className={`mt-1 text-xl font-bold ${valueClass}`}>
+                {value}
+              </div>
+            </div>
+          ))}
+        </section>
         <CoordinatingCountersBar counts={coordinatingCounts} />
 
         <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
-          <div className="border-b border-slate-100 pb-4 mb-6">
-            <h3 className="text-lg font-bold text-slate-900">
-              QA Audit Intake Form
-            </h3>
-            <p className="mt-1 text-sm text-slate-500">
-              Generates an Option B ticket ID (
-              <code className="text-xs font-mono text-indigo-600">
-                &lt;ACCT&gt;-YYYY-NNNN
-              </code>
-              ) with automatic Priority TAT deadlines.
-            </p>
+          <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4 mb-6">
+            <div>
+              <h3 className="text-lg font-bold text-slate-900">
+                QA Audit Intake Form
+              </h3>
+              <p className="mt-1 text-sm text-slate-500">
+                Generates an Option B ticket ID (
+                <code className="text-xs font-mono text-indigo-600">
+                  &lt;ACCT&gt;-YYYY-NNNN
+                </code>
+                ) with automatic Priority TAT deadlines.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIntakeFormOpen((open) => !open)}
+              className="shrink-0 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+            >
+              {intakeFormOpen ? "Close QA Audit Intake" : "Open QA Audit Intake"}
+            </button>
           </div>
 
-          <QaAuditIntakeForm
-            onSubmitTicket={handleSubmitTicket}
-            allowedAccounts={allowedAccounts}
-          />
+          {intakeFormOpen && (
+            <QaAuditIntakeForm
+              onSubmitTicket={handleSubmitTicket}
+              allowedAccounts={allowedAccounts}
+            />
+          )}
         </section>
 
         <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
@@ -1176,6 +1481,13 @@ function DashboardIntakePageContent() {
                     );
                     const isFocusedReadOnly =
                       isReadOnlyTicket && focusedTicketId === t.ticketId;
+                    const qaMutationAllowed = canQaSpecialistMutateTicket({
+                      isReadOnlyFromPulse: isFocusedReadOnly,
+                      hasAccountAccess: canAccessAccount(t.account, allowedAccounts),
+                      roleCategory: activeOperator?.role_category,
+                      jobTitle: activeOperator?.job_title,
+                    });
+                    const pendingReason = inferPendingReason(t, trainerStatusMap);
                     return (
                       <tr
                         key={t.ticketId}
@@ -1243,16 +1555,49 @@ function DashboardIntakePageContent() {
                           </div>
                         </td>
                         <td className="px-4 py-3.5 whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold ${statusBadgeClass(
-                              t.ticketStatus
-                            )}`}
-                          >
-                            {t.ticketStatus}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold ${statusBadgeClass(
+                                t.ticketStatus
+                              )}`}
+                            >
+                              {t.ticketStatus}
+                            </span>
+                            {pendingReason && (
+                              <span
+                                title={
+                                  pendingReason === "ABSENT"
+                                    ? "Assigned trainer absent / unresponsive"
+                                    : pendingReason === "VACATION_LEAVE"
+                                      ? "Assigned trainer on vacation leave"
+                                      : pendingReason === "UNAVAILABLE"
+                                        ? "Assigned trainer unavailable"
+                                        : "Pending acknowledgement or coaching log"
+                                }
+                                aria-label={pendingReason}
+                                className={`inline-flex h-6 w-6 items-center justify-center rounded-full border text-[9px] font-black ${
+                                  pendingReason === "ABSENT"
+                                    ? "border-rose-300 bg-rose-50 text-rose-700"
+                                    : pendingReason === "VACATION_LEAVE"
+                                      ? "border-sky-300 bg-sky-50 text-sky-700"
+                                      : pendingReason === "UNAVAILABLE"
+                                        ? "border-violet-300 bg-violet-50 text-violet-700"
+                                        : "border-amber-300 bg-amber-50 text-amber-700"
+                                }`}
+                              >
+                                {pendingReason === "ABSENT"
+                                  ? "A"
+                                  : pendingReason === "VACATION_LEAVE"
+                                    ? "V"
+                                    : pendingReason === "UNAVAILABLE"
+                                      ? "U"
+                                      : "P"}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-3.5 whitespace-nowrap text-xs">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             {t.qaValidationStatus && (
                               <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700">
                                 {t.qaValidationStatus}
@@ -1262,7 +1607,7 @@ function DashboardIntakePageContent() {
                               <button
                                 type="button"
                                 onClick={() => handleValidateTicket(t.ticketId)}
-                                disabled={isFocusedReadOnly}
+                                disabled={!qaMutationAllowed}
                                 className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700 transition"
                               >
                                 Validate Coaching
@@ -1284,7 +1629,7 @@ function DashboardIntakePageContent() {
                                   setInterventionTargetId(t.ticketId);
                                   setInterventionNotes(t.interventionNotes || "");
                                 }}
-                                disabled={isFocusedReadOnly}
+                                disabled={!qaMutationAllowed}
                                 className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition"
                               >
                                 Intervention Needed
@@ -1308,7 +1653,7 @@ function DashboardIntakePageContent() {
                                           t.ticketId
                                         )
                                       }
-                                      disabled={isFocusedReadOnly}
+                                      disabled={!qaMutationAllowed}
                                       className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                                     >
                                       Validate (No Additional Action)
@@ -1328,7 +1673,7 @@ function DashboardIntakePageContent() {
                                           );
                                         }
                                       }}
-                                      disabled={isFocusedReadOnly}
+                                      disabled={!qaMutationAllowed}
                                       className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
                                     >
                                       Require Intervention ({t.priorityLevel})
@@ -1338,6 +1683,7 @@ function DashboardIntakePageContent() {
                               )}
                             <button
                               type="button"
+                              id={`action-reopen-${t.ticketId}`}
                               onClick={() =>
                                 setReopenTarget({
                                   ticketId: t.ticketId,
@@ -1352,7 +1698,7 @@ function DashboardIntakePageContent() {
                                     t.correctiveActionFlag ?? "Coaching",
                                 })
                               }
-                              disabled={isFocusedReadOnly}
+                              disabled={!qaMutationAllowed}
                               className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100 transition"
                             >
                               Reopen Thread
@@ -1397,9 +1743,16 @@ function DashboardIntakePageContent() {
                   <textarea
                     rows={3}
                     value={interventionNotes}
-                    disabled={
-                      isReadOnlyTicket && focusedTicketId === targetTicket.ticketId
-                    }
+                    disabled={!canQaSpecialistMutateTicket({
+                      isReadOnlyFromPulse:
+                        isReadOnlyTicket && focusedTicketId === targetTicket.ticketId,
+                      hasAccountAccess: canAccessAccount(
+                        targetTicket.account,
+                        allowedAccounts
+                      ),
+                      roleCategory: activeOperator?.role_category,
+                      jobTitle: activeOperator?.job_title,
+                    })}
                     onChange={(event) =>
                       setInterventionNotes(event.target.value)
                     }
@@ -1410,7 +1763,17 @@ function DashboardIntakePageContent() {
                     type="button"
                     disabled={
                       !interventionNotes.trim() ||
-                      (isReadOnlyTicket && focusedTicketId === targetTicket.ticketId)
+                      !canQaSpecialistMutateTicket({
+                        isReadOnlyFromPulse:
+                          isReadOnlyTicket &&
+                          focusedTicketId === targetTicket.ticketId,
+                        hasAccountAccess: canAccessAccount(
+                          targetTicket.account,
+                          allowedAccounts
+                        ),
+                        roleCategory: activeOperator?.role_category,
+                        jobTitle: activeOperator?.job_title,
+                      })
                     }
                     onClick={() =>
                       void handleMarkInterventionRequired(targetTicket)
