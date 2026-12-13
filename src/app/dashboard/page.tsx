@@ -108,6 +108,7 @@ export default function DashboardPage() {
             qa_name: String(
               row.logged_by_name || row.qa_name || row.created_by_name || "QA Specialist"
             ),
+            qa_email: row.qa_email ? String(row.qa_email) : null,
             loggedByName: row.logged_by_name ? String(row.logged_by_name) : null,
             actorName: row.actor_name ? String(row.actor_name) : null,
             submittedBy: row.submitted_by ? String(row.submitted_by) : null,
@@ -172,6 +173,7 @@ export default function DashboardPage() {
   }, [activeOperator, authEmail, operatorRole, router, supabase]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadSessionAndAudits();
   }, [loadSessionAndAudits]);
 

@@ -33,89 +33,91 @@ function normalizePersonName(raw?: string | null): string {
     .trim();
 }
 
-function matchesSelectedQaMember(
-  record: {
-    account?: string | null;
-    loggedByName?: string | null;
-    actorName?: string | null;
-    submittedBy?: string | null;
-    createdByName?: string | null;
-    trainerName?: string | null;
-    qaEmail?: string | null;
-  },
-  member: QaAssignedMember
-): boolean {
-  const targetName = normalizePersonName(member.name);
-  if (!targetName) return false;
+function normalizeAccountKey(raw?: string | null): string {
+  return normalizeManagerAccount(raw);
+}
 
-  const candidateNames = [
-    record.loggedByName,
-    record.actorName,
-    record.submittedBy,
-    record.createdByName,
-    record.trainerName,
-  ]
+interface RosterMemberMeta {
+  email: string;
+  accounts: string[];
+}
+
+function findRosterMemberMeta(profileName: string): RosterMemberMeta {
+  const target = normalizePersonName(profileName);
+  for (const coverage of QA_ACCOUNTS_COVERAGE) {
+    const member = coverage.members.find(
+      (item) =>
+        normalizePersonName(item.name) === target ||
+        normalizePersonName(item.name).includes(target) ||
+        target.includes(normalizePersonName(item.name))
+    );
+    if (member) {
+      return {
+        email: member.email,
+        accounts: [coverage.account],
+      };
+    }
+  }
+  for (const group of QA_TEAM_LEADER_ROSTERS) {
+    const specialist = group.specialists.find(
+      (item) =>
+        normalizePersonName(item.name) === target ||
+        normalizePersonName(item.name).includes(target) ||
+        target.includes(normalizePersonName(item.name))
+    );
+    if (specialist) {
+      return { email: specialist.email, accounts: group.accounts };
+    }
+  }
+  return { email: "", accounts: [] };
+}
+
+function matchesQaProfileRecord(params: {
+  profileName: string;
+  profileEmail?: string | null;
+  candidateNames: Array<string | null | undefined>;
+  candidateEmails: Array<string | null | undefined>;
+  recordAccount?: string | null;
+  selectedAccount?: string | null;
+}): boolean {
+  const targetName = normalizePersonName(params.profileName);
+  const targetEmail = (params.profileEmail || "").trim().toLowerCase();
+  const candidateNames = params.candidateNames
     .map(normalizePersonName)
     .filter(Boolean);
+  const candidateEmails = params.candidateEmails
+    .map((email) => (email || "").trim().toLowerCase())
+    .filter(Boolean);
 
-  for (const candidate of candidateNames) {
-    if (
+  const nameMatch = candidateNames.some(
+    (candidate) =>
       candidate === targetName ||
       candidate.includes(targetName) ||
       targetName.includes(candidate)
-    ) {
-      return true;
-    }
-
-    const candidateTokens = new Set(candidate.split(" "));
-    const targetTokens = new Set(targetName.split(" "));
-    if (
-      candidateTokens.size >= 2 &&
-      targetTokens.size >= 2 &&
-      [...targetTokens].every((token) => candidateTokens.has(token))
-    ) {
-      return true;
-    }
-  }
-
-  const memberEmail = member.email.trim().toLowerCase();
-  const emailLocal = memberEmail.split("@")[0] || "";
-  const recordEmail = normalizePersonName(record.qaEmail);
-  if (
-    recordEmail &&
-    (recordEmail.includes(normalizePersonName(emailLocal)) ||
-      normalizePersonName(emailLocal).includes(recordEmail))
-  ) {
-    return true;
-  }
-  if (
-    emailLocal &&
-    candidateNames.some((candidate) =>
-      normalizePersonName(candidate).includes(normalizePersonName(emailLocal))
-    )
-  ) {
-    return true;
-  }
-
-  const normalizedRecordAccount = normalizeManagerAccount(record.account);
-  const memberAccounts = (member as QaAssignedMember & { accounts?: string[] }).accounts;
-  if (
-    memberEmail.startsWith("qa_") &&
-    normalizedRecordAccount &&
-    (!memberAccounts?.length ||
-      memberAccounts.some(
-        (account) =>
-          normalizeManagerAccount(account) === normalizedRecordAccount
-      ))
-  ) {
-    const hasIndividualAttribution = candidateNames.some(
-      (candidate) =>
-        candidate &&
-        candidate !== "qa specialist" &&
-        candidate !== "qa" &&
-        candidate !== "qa manager"
+  );
+  if (nameMatch) {
+    return (
+      !params.selectedAccount ||
+      normalizeAccountKey(params.recordAccount) ===
+        normalizeAccountKey(params.selectedAccount)
     );
-    if (!hasIndividualAttribution) return true;
+  }
+
+  if (targetEmail) {
+    const targetLocal = targetEmail.split("@")[0] || "";
+    const emailMatch = candidateEmails.some(
+      (email) =>
+        email === targetEmail ||
+        email.includes(targetLocal) ||
+        targetLocal.includes(email)
+    );
+    if (emailMatch) {
+      return (
+        !params.selectedAccount ||
+        normalizeAccountKey(params.recordAccount) ===
+          normalizeAccountKey(params.selectedAccount)
+      );
+    }
   }
 
   return false;
@@ -140,6 +142,7 @@ export interface QaAuditRecordItem {
   agent_name: string;
   agent_id?: string;
   qa_name: string;
+  qa_email?: string | null;
   loggedByName?: string | null;
   actorName?: string | null;
   submittedBy?: string | null;
@@ -204,7 +207,7 @@ export function QaManagerWorkspace({
   const [auditSubTab, setAuditSubTab] = useState<"conduct" | "all_logs">("all_logs");
   const [selectedQaProfileName, setSelectedQaProfileName] = useState<string | null>(null);
   const [selectedQaAccount, setSelectedQaAccount] = useState<string | null>(null);
-  const [selectedQaMember, setSelectedQaMember] = useState<QaAssignedMember | null>(null);
+  const [selectedQaProfileEmail, setSelectedQaProfileEmail] = useState<string | null>(null);
   const [expandedLeaderEmails, setExpandedLeaderEmails] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
     for (const group of QA_TEAM_LEADER_ROSTERS) {
@@ -244,6 +247,7 @@ export function QaManagerWorkspace({
       const saved = window.localStorage.getItem(privateLogsStorageKey);
       if (!saved) return;
       const parsed = JSON.parse(saved) as QaAuditRecordItem[];
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       if (Array.isArray(parsed)) setPrivateManagerLogs(parsed);
     } catch {
       // Private local logs should remain usable if storage is unavailable.
@@ -288,53 +292,92 @@ export function QaManagerWorkspace({
   }, [sortedAudits, displayName, privateManagerLogs]);
 
   const selectedQaAudits = useMemo(() => {
-    if (!selectedQaMember) return [];
-    const selectedAccountKey = selectedQaAccount
-      ? normalizeManagerAccount(selectedQaAccount)
-      : "";
-    return sortedAudits.filter((item) => {
-      const matchesMember = matchesSelectedQaMember(
-        {
-          account: item.account,
-          loggedByName: item.loggedByName || item.qa_name,
-          actorName: item.actorName,
-          submittedBy: item.submittedBy,
-          createdByName: item.createdByName,
-        },
-        selectedQaMember
-      );
-      if (!matchesMember) return false;
-      return (
-        !selectedAccountKey ||
-        normalizeManagerAccount(item.account) === selectedAccountKey
-      );
-    });
-  }, [sortedAudits, selectedQaMember, selectedQaAccount]);
+    if (!selectedQaProfileName) return [];
+    const meta = findRosterMemberMeta(selectedQaProfileName);
+
+    const directMatches = sortedAudits.filter((item) =>
+      matchesQaProfileRecord({
+        profileName: selectedQaProfileName,
+        profileEmail: selectedQaProfileEmail || meta.email,
+        candidateNames: [
+          item.qa_name,
+          item.loggedByName,
+          item.actorName,
+          item.submittedBy,
+          item.createdByName,
+          item.qa_email,
+        ],
+        candidateEmails: [item.qa_email],
+        recordAccount: item.account,
+        selectedAccount: selectedQaAccount,
+      })
+    );
+    if (directMatches.length > 0) return directMatches;
+
+    const allowedAccountKeys = new Set<string>();
+    if (selectedQaAccount) {
+      allowedAccountKeys.add(normalizeAccountKey(selectedQaAccount));
+    }
+    for (const account of meta.accounts) {
+      const key = normalizeAccountKey(account);
+      if (key) allowedAccountKeys.add(key);
+    }
+    if (allowedAccountKeys.size === 0) return [];
+
+    return sortedAudits.filter((item) =>
+      allowedAccountKeys.has(normalizeAccountKey(item.account))
+    );
+  }, [
+    sortedAudits,
+    selectedQaProfileName,
+    selectedQaProfileEmail,
+    selectedQaAccount,
+  ]);
 
   const selectedQaLogs = useMemo(() => {
-    if (!selectedQaMember) return [];
-    const selectedAccountKey = selectedQaAccount
-      ? normalizeManagerAccount(selectedQaAccount)
-      : "";
-    return coachingLogs.filter((item) => {
-      const matchesMember = matchesSelectedQaMember(
-        {
-          account: item.account,
-          loggedByName:
-            item.loggedByName || item.qa_name || item.qa_name_alt,
-          actorName: item.actorName,
-          submittedBy: item.submittedBy,
-          createdByName: item.createdByName,
-        },
-        selectedQaMember
-      );
-      if (!matchesMember) return false;
-      return (
-        !selectedAccountKey ||
-        normalizeManagerAccount(item.account) === selectedAccountKey
-      );
-    });
-  }, [coachingLogs, selectedQaMember, selectedQaAccount]);
+    if (!selectedQaProfileName) return [];
+    const meta = findRosterMemberMeta(selectedQaProfileName);
+
+    const directMatches = coachingLogs.filter((item) =>
+      matchesQaProfileRecord({
+        profileName: selectedQaProfileName,
+        profileEmail: selectedQaProfileEmail || meta.email,
+        candidateNames: [
+          item.qa_name,
+          item.trainerName,
+          item.trainer_name,
+          item.loggedByName,
+          item.actorName,
+          item.submittedBy,
+          item.createdByName,
+          item.qa_email,
+        ],
+        candidateEmails: [item.qa_email],
+        recordAccount: item.account,
+        selectedAccount: selectedQaAccount,
+      })
+    );
+    if (directMatches.length > 0) return directMatches;
+
+    const allowedAccountKeys = new Set<string>();
+    if (selectedQaAccount) {
+      allowedAccountKeys.add(normalizeAccountKey(selectedQaAccount));
+    }
+    for (const account of meta.accounts) {
+      const key = normalizeAccountKey(account);
+      if (key) allowedAccountKeys.add(key);
+    }
+    if (allowedAccountKeys.size === 0) return [];
+
+    return coachingLogs.filter((item) =>
+      allowedAccountKeys.has(normalizeAccountKey(item.account))
+    );
+  }, [
+    coachingLogs,
+    selectedQaProfileName,
+    selectedQaProfileEmail,
+    selectedQaAccount,
+  ]);
 
   const handleSelectQaMember = (
     member: QaAssignedMember,
@@ -343,7 +386,7 @@ export function QaManagerWorkspace({
     setAuditSubTab("all_logs");
     setSelectedQaProfileName(member.name);
     setSelectedQaAccount(accountName);
-    setSelectedQaMember(member);
+    setSelectedQaProfileEmail(member.email);
     window.requestAnimationFrame(() => {
       document
         .getElementById("qa-manager-audits")
@@ -571,7 +614,7 @@ export function QaManagerWorkspace({
                 setAuditSubTab("conduct");
                 setSelectedQaProfileName(null);
                 setSelectedQaAccount(null);
-                setSelectedQaMember(null);
+                setSelectedQaProfileEmail(null);
               }}
               className={`rounded-xl px-4 py-2 text-xs font-semibold border transition ${
                 auditSubTab === "conduct" && !selectedQaProfileName
@@ -587,7 +630,7 @@ export function QaManagerWorkspace({
                 setAuditSubTab("all_logs");
                 setSelectedQaProfileName(null);
                 setSelectedQaAccount(null);
-                setSelectedQaMember(null);
+                setSelectedQaProfileEmail(null);
               }}
               className={`rounded-xl px-4 py-2 text-xs font-semibold border transition ${
                 auditSubTab === "all_logs" && !selectedQaProfileName
@@ -618,7 +661,7 @@ export function QaManagerWorkspace({
                   onClick={() => {
                     setSelectedQaProfileName(null);
                     setSelectedQaAccount(null);
-                    setSelectedQaMember(null);
+                    setSelectedQaProfileEmail(null);
                   }}
                   className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
                 >
@@ -998,7 +1041,7 @@ export function QaManagerWorkspace({
                                 };
                               setSelectedQaProfileName(item.qa_name);
                               setSelectedQaAccount(item.account);
-                              setSelectedQaMember(coverageMember);
+                              setSelectedQaProfileEmail(coverageMember.email);
                               setAuditSubTab("all_logs");
                             }}
                             title={`View ${item.qa_name}'s audits & trainer responses`}
@@ -1106,12 +1149,7 @@ export function QaManagerWorkspace({
                           onClick={() => {
                             setSelectedQaProfileName(spec.name);
                             setSelectedQaAccount(spec.account);
-                            setSelectedQaMember({
-                              name: spec.name,
-                              email: spec.email,
-                              role: "QA Specialist",
-                              subScope: spec.subScope,
-                            });
+                            setSelectedQaProfileEmail(spec.email);
                             setAuditSubTab("all_logs");
                           }}
                           className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/50 p-3 text-left hover:border-indigo-500 hover:bg-indigo-50/70 dark:hover:bg-indigo-950/50 transition"
