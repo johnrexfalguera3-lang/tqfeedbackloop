@@ -44,6 +44,10 @@ import {
   computeCoordinatingCounts,
   matchesQaSpecialist,
 } from "@/lib/philcareWorkflow";
+import {
+  UniversalActivityNotification,
+  UniversalNotificationBell,
+} from "@/components/UniversalNotificationBell";
 
 type EscalationStage =
   | "Assigned Trainer"
@@ -98,6 +102,16 @@ interface CoachingLogRow {
   intervention_notes?: string | null;
   operator_profile_id?: number | null;
   logged_by_name?: string | null;
+}
+
+interface QaNotificationRow {
+  id: number | string;
+  ticket_id: string;
+  coaching_status?: string | null;
+  message?: string | null;
+  actor_name?: string | null;
+  target_role?: string | null;
+  created_at: string;
 }
 
 interface TicketWithTat extends OpenTicketOption {
@@ -262,6 +276,9 @@ function DashboardCoachingPageContent() {
     useState<QaSpecialistRosterItem | null>(null);
   const [interventionLogs, setInterventionLogs] =
     useState<InterventionLogEntry[]>([]);
+  const [notificationRows, setNotificationRows] = useState<QaNotificationRow[]>(
+    []
+  );
 
   const allowedAccounts = useMemo(
     () =>
@@ -526,6 +543,18 @@ function DashboardCoachingPageContent() {
     setInterventionLogs(
       ((interventionData as InterventionLogEntry[]) || []).filter((log) =>
         allowedTicketIds.has(log.ticket_id)
+      )
+    );
+
+    const { data: notifData } = await supabase
+      .from("qa_notifications")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(100);
+
+    setNotificationRows(
+      ((notifData as QaNotificationRow[]) || []).filter((n) =>
+        allowedTicketIds.has(n.ticket_id)
       )
     );
 
@@ -849,6 +878,78 @@ function DashboardCoachingPageContent() {
     return computeCoordinatingCounts(reopenedCount, scopedLogs);
   }, [interventionLogs, visibleTickets]);
 
+  const universalActivities = useMemo<UniversalActivityNotification[]>(() => {
+    const ticketLookup = new Map(
+      tickets.map((t) => [
+        t.ticketId,
+        { account: t.account, agentName: t.agentName, status: t.ticketStatus },
+      ])
+    );
+
+    const fromNotifications: UniversalActivityNotification[] =
+      notificationRows.map((n) => {
+        const meta = ticketLookup.get(n.ticket_id);
+        const statusText = (n.coaching_status || "").toLowerCase();
+        const category: UniversalActivityNotification["category"] =
+          statusText.includes("reopen")
+            ? "Reopen"
+            : statusText.includes("intervention")
+              ? "Intervention"
+              : statusText.includes("approved") ||
+                  statusText.includes("declined") ||
+                  statusText.includes("update requested") ||
+                  statusText.includes("review")
+                ? "Review Action"
+                : statusText.includes("coaching") ||
+                    statusText.includes("acknowledged")
+                  ? "Coaching Update"
+                  : "Request / Update";
+
+        const focusParam =
+          statusText.includes("update requested") ||
+          statusText.includes("declined")
+            ? "&focus=redo"
+            : statusText.includes("approved")
+              ? "&focus=forward-qa"
+              : "";
+
+        return {
+          id: `notif-${n.id}`,
+          dbId: n.id,
+          ticketId: n.ticket_id,
+          account: meta?.account || "General",
+          actorName: n.actor_name || "System",
+          category,
+          title: `${n.coaching_status || "Ticket Update"} · ${n.ticket_id}`,
+          detail:
+            n.message ||
+            `Update logged on ${n.ticket_id}${meta?.agentName ? ` (${meta.agentName})` : ""}.`,
+          createdAt: n.created_at,
+          targetPath: `/dashboard/coaching?ticket=${encodeURIComponent(n.ticket_id)}${focusParam}`,
+          source: "notification",
+        };
+      });
+
+    const fromTickets: UniversalActivityNotification[] = tickets.map((t) => ({
+      id: `ticket-${t.ticketId}`,
+      ticketId: t.ticketId,
+      account: t.account,
+      actorName: t.loggedByName || "QA",
+      actorRole: "QA",
+      category: t.ticketStatus === "Reopened" ? "Reopen" : "Audit Created",
+      title: `${t.ticketId} · ${t.agentName} (${t.priorityLevel})`,
+      detail: `${t.issueCategory} — Status: ${t.ticketStatus}`,
+      createdAt: t.createdAt,
+      targetPath: `/dashboard/coaching?ticket=${encodeURIComponent(t.ticketId)}`,
+      source: "ticket",
+    }));
+
+    return [...fromNotifications, ...fromTickets].sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }, [notificationRows, tickets]);
+
   const profileTickets = useMemo<AgentTicketSummary[]>(
     () =>
       tickets.map((ticket) => ({
@@ -982,6 +1083,20 @@ function DashboardCoachingPageContent() {
                 </button>
               </div>
             )}
+            <UniversalNotificationBell
+              activities={universalActivities}
+              defaultPath="/dashboard/coaching"
+              onSelectActivity={(item) => {
+                setFocusedTicketId(item.ticketId);
+                if (item.targetPath?.includes("focus=redo")) {
+                  setRedoTicketId(item.ticketId);
+                }
+                const rowEl = document.getElementById(
+                  `ticket-row-${item.ticketId}`
+                );
+                rowEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+              }}
+            />
           </div>
         </section>
 
