@@ -276,6 +276,31 @@ export function QaManagerWorkspace({
     );
   }, [audits]);
 
+  const [logAccountFilter, setLogAccountFilter] = useState<string>("ALL");
+  const [logStatusFilter, setLogStatusFilter] = useState<string>("ALL");
+
+  const logStatusOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of sortedAudits) {
+      if (item.ticket_status) set.add(item.ticket_status);
+    }
+    return Array.from(set);
+  }, [sortedAudits]);
+
+  const filteredChronologicalAudits = useMemo(() => {
+    const targetAccountKey =
+      logAccountFilter === "ALL" ? "" : normalizeAccountKey(logAccountFilter);
+
+    return sortedAudits.filter((item) => {
+      const accountMatches =
+        !targetAccountKey ||
+        normalizeAccountKey(item.account) === targetAccountKey;
+      const statusMatches =
+        logStatusFilter === "ALL" || item.ticket_status === logStatusFilter;
+      return accountMatches && statusMatches;
+    });
+  }, [sortedAudits, logAccountFilter, logStatusFilter]);
+
   const myManagerAudits = useMemo(() => {
     const target = displayName.trim().toLowerCase();
     const remoteManagerAudits = sortedAudits.filter(
@@ -984,13 +1009,57 @@ export function QaManagerWorkspace({
           ) : (
             /* SEE ALL AUDITS & LOGS IN SEQUENCE */
             <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                  All QA Audits &amp; Logs (Chronological)
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Hover over any QA name to highlight and click to open their profile, audits, and trainer responses by ticket status. Need an update? Request it directly with the QA in person or by email.
-                </p>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                    All QA Audits &amp; Logs (Chronological)
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Hover over any QA name to highlight and click to open their profile, audits, and trainer responses by ticket status. Need an update? Request it directly with the QA in person or by email.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Filter logs by account"
+                    value={logAccountFilter}
+                    onChange={(e) => setLogAccountFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    <option value="ALL">All Accounts</option>
+                    {ALL_QA_ACCOUNTS.map((acc) => (
+                      <option key={acc} value={acc}>
+                        {acc}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="Filter logs by status"
+                    value={logStatusFilter}
+                    onChange={(e) => setLogStatusFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    <option value="ALL">All Statuses</option>
+                    {logStatusOptions.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+
+                  {(logAccountFilter !== "ALL" || logStatusFilter !== "ALL") && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLogAccountFilter("ALL");
+                        setLogStatusFilter("ALL");
+                      }}
+                      className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="overflow-x-auto">
@@ -1006,7 +1075,7 @@ export function QaManagerWorkspace({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {sortedAudits.map((item, idx) => (
+                    {filteredChronologicalAudits.map((item, idx) => (
                       <tr
                         key={item.id}
                         id={`ticket-row-${item.ticket_id}`}

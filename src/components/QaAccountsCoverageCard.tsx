@@ -17,6 +17,23 @@ export interface QaAccountCoverageItem {
 
 export const QA_ACCOUNTS_COVERAGE: QaAccountCoverageItem[] = [
   {
+    account: "Alaska",
+    members: [
+      {
+        name: "Jenny May Operario",
+        email: "jenny.ducut@gicf.ph",
+        role: "QA Team Leader",
+        subScope: "Watsons · Alaska · Amber",
+      },
+      {
+        name: "Annie Tiu",
+        email: "qa_wtsn@gicf.ph",
+        role: "QA Specialist",
+        subScope: "WTSN & ALASKA",
+      },
+    ],
+  },
+  {
     account: "AMC",
     members: [
       { name: "AMC QA Specialist", email: "qa_amc@gicf.ph", role: "QA Specialist", subScope: "AMC Account" },
