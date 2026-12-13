@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { useActiveOperator } from "@/components/ActiveOperatorProvider";
+import { resolveDisplayRoleTitle } from "@/lib/accountScope";
 import {
   CoachingLogForReview,
   ManagerReviewPanel,
@@ -15,51 +17,62 @@ import {
   exportTrainerSlaToExcel,
   exportTrainerSlaToPdf,
 } from "@/lib/exportLogs";
-import { notifyPulseEvent } from "@/lib/notifyLoop";
-import {
-  AgentProfileModal,
-  AgentTicketSummary,
-} from "@/components/AgentProfileModal";
-import { useActiveOperator } from "@/components/ActiveOperatorProvider";
-import {
-  QaRosterDrillDown,
-  CoordinatingCountersBar,
-} from "@/components/QaRosterDrillDown";
-import {
-  InterventionLogEntry,
-  QaSpecialistRosterItem,
-  computeCoordinatingCounts,
-  matchesQaSpecialist,
-} from "@/lib/philcareWorkflow";
-import { resolveDisplayRoleTitle } from "@/lib/accountScope";
+
+type DatePeriodFilter = "all" | "week" | "month" | "year";
 
 interface TicketSlaSource {
   ticket_id: string;
-  account_code?: string | null;
-  account?: string | null;
+  account: string;
   agent_name: string;
-  agent_id?: string | null;
   priority_level: string;
   ticket_status: string;
   ack_due_at: string | null;
   intervention_due_at: string | null;
-  acknowledged_at?: string | null;
-  agent_acknowledged_at?: string | null;
+  acknowledged_at: string | null;
   escalation_stage: string | null;
-  logged_by_name?: string | null;
+  created_at?: string | null;
+  occurrence_number?: number | null;
+  reopened_count?: number | null;
+  intervention_required?: boolean | null;
 }
 
-function buildSpecialistRosterItem(
-  specialistName: string | null
-): QaSpecialistRosterItem | null {
-  if (!specialistName) return null;
-  const trimmed = specialistName.trim();
-  return {
-    name: trimmed,
-    accountScope: "",
-    sharedEmail: "",
-    matchNames: [trimmed.toLowerCase()],
-  };
+interface InterventionCountRow {
+  ticket_id: string;
+  entry_type?: string | null;
+  created_at?: string | null;
+}
+
+const TRAINING_MANAGEMENT_EMAILS = new Set([
+  "john.borromeo@gicf.ph",
+  "joselorenzo.eusebio@gicf.ph",
+  "mark.ignacio@gicf.ph",
+]);
+
+function isWithinPeriod(
+  dateInput: string | null | undefined,
+  period: DatePeriodFilter
+): boolean {
+  if (period === "all") return true;
+  if (!dateInput) return false;
+  const parsed = new Date(dateInput);
+  if (Number.isNaN(parsed.getTime())) return false;
+
+  const now = new Date();
+  if (period === "week") {
+    const sevenDaysAgo = new Date(now);
+    sevenDaysAgo.setDate(now.getDate() - 7);
+    return parsed >= sevenDaysAgo;
+  }
+  if (period === "month") {
+    return (
+      parsed.getFullYear() === now.getFullYear() &&
+      parsed.getMonth() === now.getMonth()
+    );
+  }
+  if (period === "year") {
+    return parsed.getFullYear() === now.getFullYear();
+  }
+  return true;
 }
 
 function computeAckSla(
@@ -113,109 +126,41 @@ function slaBadgeClass(status: string) {
   return "bg-amber-50 text-amber-800 border-amber-200";
 }
 
-function DashboardReviewPageContent() {
+export default function DashboardReviewPage() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
   const { activeOperator, authEmail } = useActiveOperator();
 
-  const isTrainingManager = useMemo(() => {
-    const email = (activeOperator?.email || authEmail || "").trim().toLowerCase();
-    return (
-      email === "john.borromeo@gicf.ph" ||
-      email === "joselorenzo.eusebio@gicf.ph" ||
-      email === "mark.ignacio@gicf.ph"
-    );
-  }, [activeOperator?.email, authEmail]);
-
-  const [scopeMode, setScopeMode] = useState<"mine" | "all">("all");
-  const searchParams = useSearchParams();
-  const ticketParam = searchParams.get("ticket");
-  const focusParam = searchParams.get("focus");
-
-  const [displayName, setDisplayName] = useState("Manager");
-  const [roleLabel, setRoleLabel] = useState("MANAGER");
-  const [rawUserRole, setRawUserRole] = useState("manager");
-  const [logs, setLogs] = useState<CoachingLogForReview[]>([]);
+  const [displayName, setDisplayName] = useState("Training Manager");
+  const [roleLabel, setRoleLabel] = useState("Training Manager");
+  const [logs, setLogs] = useState<
+    (CoachingLogForReview & { created_at?: string | null })[]
+  >([]);
   const [tickets, setTickets] = useState<TicketSlaSource[]>([]);
-  const [nowMs, setNowMs] = useState(0);
+  const [interventionRows, setInterventionRows] = useState<
+    InterventionCountRow[]
+  >([]);
+  const [scopeMode, setScopeMode] = useState<"mine" | "all">("all");
+  const [datePeriod, setDatePeriod] = useState<DatePeriodFilter>("all");
+  const [nowMs, setNowMs] = useState<number>(0);
   const [loading, setLoading] = useState(true);
-  const [profileModalOpen, setProfileModalOpen] = useState(false);
-  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
-  const [selectedSpecialist, setSelectedSpecialist] =
-    useState<QaSpecialistRosterItem | null>(null);
-  const [interventionLogs, setInterventionLogs] =
-    useState<InterventionLogEntry[]>([]);
 
-  useEffect(() => {
-    setScopeMode(isTrainingManager ? "all" : "mine");
-  }, [isTrainingManager]);
-
-  const visibleLogs = useMemo(() => {
-    let scopedLogs = logs;
-    if (scopeMode !== "all" && activeOperator) {
-      const operatorName = activeOperator.full_name.trim().toLowerCase();
-      const operatorId = activeOperator.id;
-      scopedLogs = logs.filter(
-        (log) =>
-          (operatorId != null && log.operator_profile_id === operatorId) ||
-          log.logged_by_name?.trim().toLowerCase() === operatorName ||
-          log.trainer_name.trim().toLowerCase() === operatorName
-      );
-    }
-    if (!selectedSpecialist) return scopedLogs;
-    const matchingTicketIds = new Set(
-      tickets
-        .filter((ticket) =>
-          matchesQaSpecialist(ticket.logged_by_name, selectedSpecialist)
-        )
-        .map((ticket) => ticket.ticket_id)
-    );
-    return scopedLogs.filter((log) => matchingTicketIds.has(log.ticket_id));
-  }, [activeOperator, logs, scopeMode, selectedSpecialist, tickets]);
-
-  const coordinatingCounts = useMemo(() => {
-    let scopedTickets = tickets;
-    if (selectedSpecialist) {
-      scopedTickets = tickets.filter((ticket) =>
-        matchesQaSpecialist(ticket.logged_by_name, selectedSpecialist)
-      );
-    }
-    const visibleIds = new Set(scopedTickets.map((ticket) => ticket.ticket_id));
-    const scopedLogs = interventionLogs.filter((log) => visibleIds.has(log.ticket_id));
-    const reopenedCount = scopedTickets
-      .filter((ticket) => ticket.ticket_status === "Reopened")
-      .reduce((sum, ticket) => sum + 1, 0);
-    return computeCoordinatingCounts(reopenedCount, scopedLogs);
-  }, [interventionLogs, selectedSpecialist, tickets]);
+  const isTrainingManagement = useMemo(() => {
+    const email = (activeOperator?.email || authEmail || "")
+      .trim()
+      .toLowerCase();
+    return TRAINING_MANAGEMENT_EMAILS.has(email);
+  }, [activeOperator?.email, authEmail]);
 
   useEffect(() => {
     setNowMs(Date.now());
   }, []);
 
   useEffect(() => {
-    if (!ticketParam) return;
-    const timer = window.setTimeout(() => {
-      const actionEl = focusParam
-        ? document.getElementById(`action-${focusParam}-${ticketParam}`)
-        : null;
-      const rowEl = document.getElementById(`ticket-row-${ticketParam}`);
-      const targetEl = actionEl || rowEl;
-      if (targetEl) {
-        targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
-        targetEl.classList.add("ring-2", "ring-indigo-500", "ring-offset-2");
-        targetEl instanceof HTMLElement &&
-          targetEl.focus({ preventScroll: true });
-        window.setTimeout(() => {
-          targetEl.classList.remove(
-            "ring-2",
-            "ring-indigo-500",
-            "ring-offset-2"
-          );
-        }, 2600);
-      }
-    }, 200);
-    return () => window.clearTimeout(timer);
-  }, [ticketParam, focusParam, loading]);
+    if (isTrainingManagement) {
+      setScopeMode("all");
+    }
+  }, [isTrainingManagement]);
 
   const loadReviewData = useCallback(async () => {
     setLoading(true);
@@ -235,12 +180,7 @@ function DashboardReviewPageContent() {
       .maybeSingle();
 
     const normalizedRole = (profile?.role || "").toLowerCase().trim();
-    setRawUserRole(normalizedRole || "manager");
-    if (
-      normalizedRole === "qa" ||
-      normalizedRole === "qa_team_leader" ||
-      normalizedRole === "qa_specialist"
-    ) {
+    if (normalizedRole === "qa" || normalizedRole === "qa_team_leader") {
       router.replace("/dashboard/intake");
       return;
     }
@@ -249,16 +189,19 @@ function DashboardReviewPageContent() {
       return;
     }
 
-    setDisplayName(
-      profile?.full_name || (user.email ? user.email.split("@")[0] : "Manager")
-    );
+    const resolvedName =
+      activeOperator?.full_name ||
+      profile?.full_name ||
+      (user.email ? user.email.split("@")[0] : "Training Manager");
+    setDisplayName(resolvedName);
+
     const resolvedTitle = resolveDisplayRoleTitle({
       email: activeOperator?.email || authEmail || user.email,
-      fullName: activeOperator?.full_name || profile?.full_name || "",
+      fullName: resolvedName,
       role: profile?.role,
       jobTitle: activeOperator?.job_title,
     });
-    setRoleLabel(resolvedTitle);
+    setRoleLabel(resolvedTitle || "Training Manager");
 
     const [{ data: logsData }, { data: ticketsData }] = await Promise.all([
       supabase
@@ -272,34 +215,23 @@ function DashboardReviewPageContent() {
     ]);
 
     setLogs(
-      ((logsData || []) as CoachingLogForReview[]).map((log) => ({
-        ...log,
-        review_status:
-          log.review_status ||
-          ("Pending Review" as CoachingLogForReview["review_status"]),
-        reviewed_by: log.reviewed_by || null,
-        reviewed_at: log.reviewed_at || null,
-        polish_suggestions: log.polish_suggestions || null,
-        follow_up_required: Boolean(log.follow_up_required),
-        follow_up_details: log.follow_up_details || null,
-      }))
+      ((logsData as (CoachingLogForReview & { created_at?: string | null })[]) ||
+        [])
     );
     setTickets((ticketsData as TicketSlaSource[]) || []);
-    const { data: interventionData } = await supabase
-      .from("ticket_intervention_logs")
-      .select("*")
-      .order("created_at", { ascending: false });
-    setInterventionLogs((interventionData as InterventionLogEntry[]) || []);
+
+    try {
+      const { data: intData } = await supabase
+        .from("qa_intervention_logs")
+        .select("ticket_id, entry_type, created_at");
+      setInterventionRows((intData as InterventionCountRow[]) || []);
+    } catch {
+      setInterventionRows([]);
+    }
+
     setNowMs(Date.now());
     setLoading(false);
-  }, [
-    activeOperator?.email,
-    activeOperator?.full_name,
-    activeOperator?.job_title,
-    authEmail,
-    router,
-    supabase,
-  ]);
+  }, [activeOperator, authEmail, router, supabase]);
 
   useEffect(() => {
     void loadReviewData();
@@ -307,236 +239,316 @@ function DashboardReviewPageContent() {
 
   const handleReviewSaved = async (
     updated: CoachingLogForReview,
-    notificationMessage: string
+    notificationMessage?: string
   ) => {
-    const reviewerName = activeOperator?.full_name || displayName;
-    const stampedNotificationMessage = `${notificationMessage} (Reviewed by ${reviewerName})`;
-
-    setLogs((previous) =>
-      previous.map((item) => (item.id === updated.id ? updated : item))
+    setLogs((prev) =>
+      prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
     );
 
-    await supabase.from("qa_notifications").insert({
-      ticket_id: updated.ticket_id,
-      coaching_status: updated.review_status,
-      message: stampedNotificationMessage,
-      target_role: "trainer",
-      actor_name: reviewerName,
-      is_read: false,
-    });
-
-    const matchedTicket = tickets.find(
-      (ticket) => ticket.ticket_id === updated.ticket_id
-    );
-
-    await notifyPulseEvent({
-      eventType: "manager_review",
-      ticketId: updated.ticket_id,
-      account: matchedTicket?.account_code || matchedTicket?.account || "General",
-      agentName: matchedTicket?.agent_name || "Agent",
-      agentId: matchedTicket?.agent_id || undefined,
-      priorityLevel: matchedTicket?.priority_level,
-      actorName: reviewerName,
-      actorRole: roleLabel,
-      headline: `Coaching Review: ${updated.review_status} (${updated.ticket_id})`,
-      summary: notificationMessage,
-      details: {
-        "Review Decision": updated.review_status,
-        "Reviewer Notes": updated.polish_suggestions || "None",
-        "Follow-Up Required": updated.follow_up_required
-          ? `Yes — ${updated.follow_up_details || "Required"}`
-          : "No",
-      },
-      targetPath: "/dashboard/coaching",
-      focusAction: "forward-qa",
-      actionButtonLabel:
-        updated.review_status === "Approved"
-          ? "Open Coaching Log & Forward to QA"
-          : "Redo / Revise Coaching Log in Pulse",
-    });
+    if (notificationMessage) {
+      try {
+        await supabase.from("qa_notifications").insert({
+          ticket_id: updated.ticket_id,
+          coaching_status: updated.review_status,
+          message: notificationMessage,
+          target_role: "trainer",
+          actor_name: activeOperator?.full_name || displayName,
+          is_read: false,
+        });
+      } catch {
+        // Non-blocking notification insert
+      }
+    }
   };
+
+  const scopeFilteredLogs = useMemo(() => {
+    if (scopeMode === "all") return logs;
+    const lowerName = (activeOperator?.full_name || displayName)
+      .trim()
+      .toLowerCase();
+    return logs.filter(
+      (l) => (l.reviewed_by || "").trim().toLowerCase() === lowerName
+    );
+  }, [logs, scopeMode, activeOperator?.full_name, displayName]);
+
+  const visibleLogs = useMemo(() => {
+    return scopeFilteredLogs.filter((l) =>
+      isWithinPeriod(
+        l.coaching_date || l.reviewed_at || l.created_at,
+        datePeriod
+      )
+    );
+  }, [scopeFilteredLogs, datePeriod]);
+
+  const visibleTickets = useMemo(() => {
+    const baseTickets =
+      scopeMode === "all"
+        ? tickets
+        : tickets.filter((t) =>
+            scopeFilteredLogs.some((l) => l.ticket_id === t.ticket_id)
+          );
+
+    if (datePeriod === "all") return baseTickets;
+
+    const matchingLogTicketIds = new Set(visibleLogs.map((l) => l.ticket_id));
+    return baseTickets.filter(
+      (t) =>
+        isWithinPeriod(t.created_at || t.acknowledged_at, datePeriod) ||
+        matchingLogTicketIds.has(t.ticket_id)
+    );
+  }, [tickets, scopeMode, scopeFilteredLogs, datePeriod, visibleLogs]);
+
+  const filteredInterventionRows = useMemo(() => {
+    return interventionRows.filter((row) =>
+      isWithinPeriod(row.created_at, datePeriod)
+    );
+  }, [interventionRows, datePeriod]);
+
+  const summaryStats = useMemo(() => {
+    let open = 0;
+    let inProgress = 0;
+    let closed = 0;
+    let reopenCount = 0;
+    let interventionCount = 0;
+    let followUpCount = 0;
+
+    for (const t of visibleTickets) {
+      const status = (t.ticket_status || "").toLowerCase();
+      if (status === "closed" || status === "validated") {
+        closed += 1;
+      } else if (
+        status.includes("progress") ||
+        status.includes("acknowledged") ||
+        status.includes("intervention") ||
+        status.includes("coaching")
+      ) {
+        inProgress += 1;
+      } else {
+        open += 1;
+      }
+
+      if (status === "reopened" || (t.occurrence_number ?? 1) > 1) {
+        reopenCount += Math.max(
+          1,
+          t.reopened_count ?? (t.occurrence_number ?? 1) - 1
+        );
+      }
+      if (status.includes("intervention") || t.intervention_required) {
+        interventionCount += 1;
+      }
+    }
+
+    for (const row of filteredInterventionRows) {
+      const entryType = (row.entry_type || "").toUpperCase();
+      if (entryType.includes("INTERVENTION")) {
+        interventionCount = Math.max(interventionCount, 1);
+      }
+      if (entryType.includes("FOLLOW")) {
+        followUpCount += 1;
+      }
+    }
+
+    for (const l of visibleLogs) {
+      if (l.follow_up_required) {
+        followUpCount += 1;
+      }
+    }
+
+    return {
+      totalTickets: visibleTickets.length,
+      open,
+      inProgress,
+      closed,
+      reopenCount,
+      interventionCount,
+      followUpCount,
+    };
+  }, [visibleTickets, filteredInterventionRows, visibleLogs]);
 
   const coachingExportRows: CoachingExportRow[] = useMemo(
     () =>
-      visibleLogs.map((log) => ({
-        id: log.id,
-        ticketId: log.ticket_id,
-        trainerName: log.trainer_name,
-        coachingStatus: log.coaching_status,
-        coachingDate: log.coaching_date,
-        nextCoachingSession: log.next_coaching_session || undefined,
-        actionPlan: log.action_plan,
-        employeeCommitment: log.employee_commitment,
-        supervisorCommitment: log.supervisor_commitment,
-        coachingNotes: log.coaching_notes,
-        reviewStatus: log.review_status,
-        polishSuggestions: log.polish_suggestions || undefined,
-        followUpRequired: log.follow_up_required,
-        followUpDetails: log.follow_up_details || undefined,
+      visibleLogs.map((l) => ({
+        id: l.id,
+        ticketId: l.ticket_id,
+        trainerName: l.trainer_name,
+        coachingStatus: l.coaching_status,
+        coachingDate: l.coaching_date,
+        nextCoachingSession: l.next_coaching_session || undefined,
+        actionPlan: l.action_plan,
+        employeeCommitment: l.employee_commitment,
+        supervisorCommitment: l.supervisor_commitment,
+        coachingNotes: l.coaching_notes,
+        reviewStatus: l.review_status,
+        polishSuggestions: l.polish_suggestions || undefined,
+        followUpRequired: l.follow_up_required,
+        followUpDetails: l.follow_up_details || undefined,
       })),
     [visibleLogs]
   );
 
   const trainerSlaRows: TrainerSlaRow[] = useMemo(() => {
     const logByTicket = new Map<string, CoachingLogForReview>();
-    for (const log of logs) {
-      if (!logByTicket.has(log.ticket_id)) {
-        logByTicket.set(log.ticket_id, log);
+    for (const l of visibleLogs) {
+      if (!logByTicket.has(l.ticket_id)) {
+        logByTicket.set(l.ticket_id, l);
       }
     }
 
-    return tickets.map((ticket) => {
-      const matchedLog = logByTicket.get(ticket.ticket_id);
+    return visibleTickets.map((t) => {
+      const matchedLog = logByTicket.get(t.ticket_id);
       const coachingDate = matchedLog?.coaching_date || null;
-      const acknowledgedAt =
-        ticket.acknowledged_at || ticket.agent_acknowledged_at || null;
       const ackSlaStatus = computeAckSla(
-        ticket.ack_due_at,
-        acknowledgedAt,
+        t.ack_due_at,
+        t.acknowledged_at,
         nowMs
       );
       const interventionSlaStatus = computeInterventionSla(
-        ticket.intervention_due_at,
+        t.intervention_due_at,
         coachingDate,
-        ticket.ticket_status,
+        t.ticket_status,
         nowMs
       );
 
       return {
-        ticketId: ticket.ticket_id,
-        account: ticket.account_code || ticket.account || "Unknown",
-        agentName: ticket.agent_name,
-        priorityLevel: ticket.priority_level,
+        ticketId: t.ticket_id,
+        account: t.account || "PHC",
+        agentName: t.agent_name,
+        priorityLevel: t.priority_level,
         trainerName: matchedLog?.trainer_name || "Unassigned / Pending",
-        ticketStatus: ticket.ticket_status,
-        ackDueAt: ticket.ack_due_at,
-        acknowledgedAt,
+        ticketStatus: t.ticket_status,
+        ackDueAt: t.ack_due_at,
+        acknowledgedAt: t.acknowledged_at,
         ackSlaStatus,
-        interventionDueAt: ticket.intervention_due_at,
+        interventionDueAt: t.intervention_due_at,
         coachingDate,
         interventionSlaStatus,
-        escalationStage: ticket.escalation_stage || "Assigned Trainer",
+        escalationStage: t.escalation_stage || "Assigned Trainer",
       };
     });
-  }, [tickets, logs, nowMs]);
+  }, [visibleTickets, visibleLogs, nowMs]);
 
   const metBothCount = trainerSlaRows.filter(
-    (row) =>
-      row.ackSlaStatus === "Met" &&
-      row.interventionSlaStatus === "Met"
+    (r) => r.ackSlaStatus === "Met" && r.interventionSlaStatus === "Met"
   ).length;
   const overdueCount = trainerSlaRows.filter(
-    (row) =>
-      row.ackSlaStatus === "Overdue" ||
-      row.interventionSlaStatus === "Overdue"
+    (r) => r.ackSlaStatus === "Overdue" || r.interventionSlaStatus === "Overdue"
   ).length;
 
-  const profileTickets = useMemo<AgentTicketSummary[]>(
-    () =>
-      tickets.map((ticket) => ({
-        ticketId: ticket.ticket_id,
-        account: ticket.account_code || ticket.account || "Unknown",
-        agentName: ticket.agent_name,
-        agentId: ticket.agent_id || "",
-        issueCategory: "Coaching",
-        priorityLevel: ticket.priority_level,
-        ticketStatus: ticket.ticket_status,
-        createdAt: "",
-      })),
-    [tickets]
-  );
-
-  useEffect(() => {
-    const onOpenNotifications = () => {
-      document
-        .getElementById("pulse-notifications-section")
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
-    };
-    window.addEventListener("pulse:open-notifications", onOpenNotifications);
-    return () => {
-      window.removeEventListener("pulse:open-notifications", onOpenNotifications);
-    };
-  }, [profileTickets]);
+  const activeReviewerName = activeOperator?.full_name || displayName;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
-        <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Active Session
-            </p>
-            <h2 className="mt-1 text-xl font-bold text-slate-900">
-              Welcome, {activeOperator?.full_name || displayName}
-            </h2>
-            <p className="mt-1 text-sm text-slate-500">
-              Review trainer coaching logs, monitor trainer turnaround time
-              against QA SLAs, and export logs or SLA reports.
-            </p>
-          </div>
-          <div className="flex items-center gap-2 self-start sm:self-center">
-            <span className="text-xs font-medium text-slate-500">Role:</span>
-            <span className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold uppercase tracking-wide text-indigo-700">
-              {roleLabel}
-            </span>
-          </div>
+        {/* Active Session Header */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Active Session
+          </p>
+          <h2 className="mt-1 text-2xl font-bold text-slate-900">
+            Welcome, {activeReviewerName}
+          </h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Review trainer coaching logs, monitor turnaround time against QA
+            SLAs, and export review or SLA compliance reports.
+          </p>
         </section>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800">
-            <button
-              type="button"
-              onClick={() => setScopeMode("mine")}
-              className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
-                scopeMode === "mine"
-                  ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300"
-                  : "text-slate-600 dark:text-slate-300"
-              }`}
-            >
-              My Logs &amp; Activities
-            </button>
-            <button
-              type="button"
-              onClick={() => setScopeMode("all")}
-              className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
-                scopeMode === "all"
-                  ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300"
-                  : "text-slate-600 dark:text-slate-300"
-              }`}
-            >
-              All Account Logs
-            </button>
-          </div>
-          {activeOperator && (
-            <span className="text-xs text-slate-500 dark:text-slate-400">
-              Viewing as <strong>{activeOperator.full_name}</strong>
+        {/* Scope Switcher + Period Filter + Summary Counters */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setScopeMode("mine")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    scopeMode === "mine"
+                      ? "bg-white text-indigo-700 shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  My Reviewed Logs
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScopeMode("all")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    scopeMode === "all"
+                      ? "bg-white text-indigo-700 shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  All Account Logs
+                </button>
+              </div>
+
+              <select
+                aria-label="Filter logs and summary by date period"
+                value={datePeriod}
+                onChange={(e) =>
+                  setDatePeriod(e.target.value as DatePeriodFilter)
+                }
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-2xs"
+              >
+                <option value="all">All Time</option>
+                <option value="week">This Week</option>
+                <option value="month">This Month</option>
+                <option value="year">This Year</option>
+              </select>
+            </div>
+
+            <span className="text-xs text-slate-500">
+              Viewing as <strong>{activeReviewerName}</strong>
             </span>
-          )}
+          </div>
+
+          <section
+            aria-label="Training Management Ticket Summary"
+            className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7"
+          >
+            {[
+              ["Total Tickets", summaryStats.totalTickets, "text-slate-900"],
+              ["Open", summaryStats.open, "text-amber-700"],
+              ["In Progress", summaryStats.inProgress, "text-indigo-700"],
+              ["Closed", summaryStats.closed, "text-emerald-700"],
+              ["Reopen #", summaryStats.reopenCount, "text-slate-900"],
+              [
+                "Intervention #",
+                summaryStats.interventionCount,
+                "text-slate-900",
+              ],
+              ["Follow-Up #", summaryStats.followUpCount, "text-slate-900"],
+            ].map(([label, value, valueClass]) => (
+              <div
+                key={String(label)}
+                className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs"
+              >
+                <div className="text-[11px] font-medium text-slate-500">
+                  {label}
+                </div>
+                <div className={`mt-1 text-xl font-bold ${valueClass}`}>
+                  {value}
+                </div>
+              </div>
+            ))}
+          </section>
         </div>
 
-        <QaRosterDrillDown
-          viewerRole={rawUserRole}
-          viewerEmail={activeOperator?.email || authEmail}
-          selectedSpecialistName={selectedSpecialist?.name ?? null}
-          onSelectSpecialist={(specialistName) =>
-            setSelectedSpecialist(buildSpecialistRosterItem(specialistName))
-          }
-        />
-        <CoordinatingCountersBar counts={coordinatingCounts} />
-
-        <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
-            <div>
+        {/* Trainer SLA Compliance Report */}
+        <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
+          <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0 flex-1">
               <h3 className="text-lg font-bold text-slate-900">
                 Trainer SLA Compliance Report ({trainerSlaRows.length})
               </h3>
-              <p className="mt-0.5 text-xs text-slate-500">
+              <p className="mt-1 text-xs text-slate-500">
                 Tracks trainer acknowledgment and coaching intervention
                 turnaround times against QA priority TAT deadlines.
               </p>
             </div>
-            <div className="flex items-center gap-2">
-              <div className="flex flex-col items-end gap-1">
+
+            <div className="flex shrink-0 flex-col items-start gap-1.5 sm:items-end">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => exportTrainerSlaToExcel(trainerSlaRows)}
@@ -545,41 +557,55 @@ function DashboardReviewPageContent() {
                 >
                   Export SLA .xlsx
                 </button>
-                <p className="max-w-64 text-right text-[10px] leading-relaxed text-slate-500">
-                  Tip: If desktop Excel prompts for a license, upload the file to Excel on the web / OneDrive or Google Sheets to edit directly in your browser.
-                </p>
+                <button
+                  type="button"
+                  onClick={() => exportTrainerSlaToPdf(trainerSlaRows)}
+                  disabled={trainerSlaRows.length === 0}
+                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  Export SLA PDF
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => exportTrainerSlaToPdf(trainerSlaRows)}
-                disabled={trainerSlaRows.length === 0}
-                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
-              >
-                Export SLA PDF
-              </button>
+              <p className="text-[11px] text-slate-400">
+                Opens in Excel, Excel on the web, or Google Sheets.
+              </p>
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-              <div className="text-[11px] font-bold uppercase text-slate-500">Tracked QA Tickets</div>
-              <div className="mt-0.5 text-xl font-bold text-slate-900">{trainerSlaRows.length}</div>
+              <div className="text-[11px] font-bold uppercase text-slate-500">
+                Tracked QA Tickets
+              </div>
+              <div className="mt-0.5 text-xl font-bold text-slate-900">
+                {trainerSlaRows.length}
+              </div>
             </div>
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-              <div className="text-[11px] font-bold uppercase text-slate-500">Both TATs Met</div>
-              <div className="mt-0.5 text-xl font-bold text-emerald-700">{metBothCount}</div>
+              <div className="text-[11px] font-bold uppercase text-slate-500">
+                Both TATs Met
+              </div>
+              <div className="mt-0.5 text-xl font-bold text-emerald-700">
+                {metBothCount}
+              </div>
             </div>
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-              <div className="text-[11px] font-bold uppercase text-slate-500">Overdue / TAT Breached</div>
-              <div className="mt-0.5 text-xl font-bold text-rose-700">{overdueCount}</div>
+              <div className="text-[11px] font-bold uppercase text-slate-500">
+                Overdue / TAT Breached
+              </div>
+              <div className="mt-0.5 text-xl font-bold text-rose-700">
+                {overdueCount}
+              </div>
             </div>
           </div>
 
           {loading ? (
-            <p className="text-sm text-slate-500">Loading Trainer SLA report...</p>
+            <p className="text-sm text-slate-500">
+              Loading Trainer SLA report...
+            </p>
           ) : trainerSlaRows.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 py-8 text-center text-sm text-slate-500">
-              No QA tickets available for SLA tracking yet.
+              No QA tickets available for SLA tracking in this period.
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -598,23 +624,39 @@ function DashboardReviewPageContent() {
                 <tbody className="divide-y divide-slate-100">
                   {trainerSlaRows.map((row) => (
                     <tr key={row.ticketId} className="hover:bg-slate-50/70">
-                      <td className="px-3 py-2.5 font-mono font-bold text-indigo-700">{row.ticketId}</td>
+                      <td className="px-3 py-2.5 font-mono font-bold text-indigo-700">
+                        {row.ticketId}
+                      </td>
                       <td className="px-3 py-2.5 text-slate-800">
                         <strong>{row.account}</strong> · {row.agentName}
                       </td>
-                      <td className="px-3 py-2.5 font-semibold text-slate-700">{row.priorityLevel}</td>
-                      <td className="px-3 py-2.5 text-slate-700">{row.trainerName}</td>
+                      <td className="px-3 py-2.5 font-semibold text-slate-700">
+                        {row.priorityLevel}
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-700">
+                        {row.trainerName}
+                      </td>
                       <td className="px-3 py-2.5">
-                        <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${slaBadgeClass(row.ackSlaStatus)}`}>
+                        <span
+                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${slaBadgeClass(
+                            row.ackSlaStatus
+                          )}`}
+                        >
                           {row.ackSlaStatus}
                         </span>
                       </td>
                       <td className="px-3 py-2.5">
-                        <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${slaBadgeClass(row.interventionSlaStatus)}`}>
+                        <span
+                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${slaBadgeClass(
+                            row.interventionSlaStatus
+                          )}`}
+                        >
                           {row.interventionSlaStatus}
                         </span>
                       </td>
-                      <td className="px-3 py-2.5 text-slate-600">{row.escalationStage}</td>
+                      <td className="px-3 py-2.5 text-slate-600">
+                        {row.escalationStage}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -623,19 +665,21 @@ function DashboardReviewPageContent() {
           )}
         </section>
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-          <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
-            <div>
+        {/* Coaching Log Reviews + Export Controls */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
+          <div className="mb-6 flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0 flex-1">
               <h3 className="text-lg font-bold text-slate-900">
                 Coaching Log Reviews ({visibleLogs.length})
               </h3>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Approve, decline, or request updates on coaching logs with polish
-                notes and required follow-ups.
+              <p className="mt-1 text-xs text-slate-500">
+                Approve, decline, or request updates on coaching logs with
+                polish notes and required follow-ups.
               </p>
             </div>
-            <div className="flex items-center gap-2">
-              <div className="flex flex-col items-end gap-1">
+
+            <div className="flex shrink-0 flex-col items-start gap-1.5 sm:items-end">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => exportCoachingLogsToExcel(coachingExportRows)}
@@ -644,18 +688,18 @@ function DashboardReviewPageContent() {
                 >
                   Export .xlsx
                 </button>
-                <p className="max-w-64 text-right text-[10px] leading-relaxed text-slate-500">
-                  Tip: If desktop Excel prompts for a license, upload the file to Excel on the web / OneDrive or Google Sheets to edit directly in your browser.
-                </p>
+                <button
+                  type="button"
+                  onClick={() => exportCoachingLogsToPdf(coachingExportRows)}
+                  disabled={coachingExportRows.length === 0}
+                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  Export PDF
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => exportCoachingLogsToPdf(coachingExportRows)}
-                disabled={coachingExportRows.length === 0}
-                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
-              >
-                Export PDF
-              </button>
+              <p className="text-[11px] text-slate-400">
+                Opens in Excel, Excel on the web, or Google Sheets.
+              </p>
             </div>
           </div>
 
@@ -664,29 +708,13 @@ function DashboardReviewPageContent() {
           ) : (
             <ManagerReviewPanel
               logs={visibleLogs}
-              reviewerName={activeOperator?.full_name || displayName}
+              reviewerName={activeReviewerName}
               reviewerRole={roleLabel}
               onReviewSaved={handleReviewSaved}
             />
           )}
         </section>
       </main>
-      <AgentProfileModal
-        isOpen={profileModalOpen}
-        onClose={() => setProfileModalOpen(false)}
-        selectedAgentId={selectedAgentId}
-        onSelectAgentId={setSelectedAgentId}
-        allTickets={profileTickets}
-        recordedByRole="Trainer"
-      />
     </div>
-  );
-}
-
-export default function DashboardReviewPage() {
-  return (
-    <React.Suspense fallback={null}>
-      <DashboardReviewPageContent />
-    </React.Suspense>
   );
 }

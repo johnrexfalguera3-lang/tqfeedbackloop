@@ -76,6 +76,9 @@ interface AgentProfileModalProps {
   ) => void;
 }
 
+const MODAL_OPEN_EVENT = "pulse:agent-profile-modal-open";
+const MODAL_CLOSE_EVENT = "pulse:agent-profile-modal-close";
+
 export function AgentProfileModal({
   isOpen,
   onClose,
@@ -86,6 +89,12 @@ export function AgentProfileModal({
   onAcknowledged,
 }: AgentProfileModalProps) {
   const supabase = useMemo(() => createClient(), []);
+  const instanceId = useMemo(
+    () => `agent-profile-${Math.random().toString(36).slice(2, 10)}`,
+    []
+  );
+  const [suppressedByOtherInstance, setSuppressedByOtherInstance] =
+    useState(false);
   const [coachingLogs, setCoachingLogs] = useState<AgentCoachingLogItem[]>([]);
   const [threadEntries, setThreadEntries] = useState<TicketThreadEntryItem[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
@@ -93,6 +102,45 @@ export function AgentProfileModal({
   const [ackNote, setAckNote] = useState("");
   const [savingAck, setSavingAck] = useState(false);
   const [ackFeedback, setAckFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const handleOtherOpened = (event: Event) => {
+      const custom = event as CustomEvent<{ ownerId?: string }>;
+      if (custom.detail?.ownerId && custom.detail.ownerId !== instanceId) {
+        setSuppressedByOtherInstance(true);
+      }
+    };
+
+    const handleOtherClosed = (event: Event) => {
+      const custom = event as CustomEvent<{ ownerId?: string }>;
+      if (!custom.detail?.ownerId || custom.detail.ownerId !== instanceId) {
+        setSuppressedByOtherInstance(false);
+      }
+    };
+
+    window.addEventListener(MODAL_OPEN_EVENT, handleOtherOpened);
+    window.addEventListener(MODAL_CLOSE_EVENT, handleOtherClosed);
+    return () => {
+      window.removeEventListener(MODAL_OPEN_EVENT, handleOtherOpened);
+      window.removeEventListener(MODAL_CLOSE_EVENT, handleOtherClosed);
+    };
+  }, [instanceId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (isOpen) {
+      setSuppressedByOtherInstance(false);
+      window.dispatchEvent(
+        new CustomEvent(MODAL_OPEN_EVENT, { detail: { ownerId: instanceId } })
+      );
+    } else {
+      window.dispatchEvent(
+        new CustomEvent(MODAL_CLOSE_EVENT, { detail: { ownerId: instanceId } })
+      );
+    }
+  }, [isOpen, instanceId]);
 
   const selectedTicket = allTickets.find(
     (ticket) => ticket.agentId === selectedAgentId
@@ -185,7 +233,7 @@ export function AgentProfileModal({
   }, [agentTickets]);
 
   const loadCoachingForAgent = useCallback(async () => {
-    if (!isOpen || agentTickets.length === 0) {
+    if (!isOpen || suppressedByOtherInstance || agentTickets.length === 0) {
       setCoachingLogs([]);
       setThreadEntries([]);
       return;
@@ -208,13 +256,22 @@ export function AgentProfileModal({
     setCoachingLogs((logsData as AgentCoachingLogItem[]) || []);
     setThreadEntries((threadsData as TicketThreadEntryItem[]) || []);
     setLoadingLogs(false);
-  }, [agentTickets, isOpen, supabase]);
+  }, [agentTickets, isOpen, suppressedByOtherInstance, supabase]);
 
   useEffect(() => {
     void loadCoachingForAgent();
   }, [loadCoachingForAgent]);
 
-  if (!isOpen) return null;
+  if (!isOpen || suppressedByOtherInstance) return null;
+
+  const handleCloseModal = () => {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent(MODAL_CLOSE_EVENT, { detail: { ownerId: instanceId } })
+      );
+    }
+    onClose();
+  };
 
   const handleAcknowledgeSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -317,7 +374,7 @@ export function AgentProfileModal({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCloseModal}
             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
           >
             Close

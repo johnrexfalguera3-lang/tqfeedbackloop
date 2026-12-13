@@ -9,7 +9,6 @@ import {
   PRIORITY_MATRIX,
   PriorityLevel,
   QaAuditTicket,
-  TicketStatus,
   TriggerSource,
 } from "@/types/qaTicket";
 import { canonicalizeAccountName } from "@/lib/accountScope";
@@ -102,7 +101,6 @@ export function QaAuditIntakeForm({
   const [priorityLevel, setPriorityLevel] = useState<PriorityLevel>("Medium");
   const [callReference, setCallReference] = useState("");
   const [qaNotes, setQaNotes] = useState("");
-  const [ticketStatus, setTicketStatus] = useState<TicketStatus>("Open");
   const [lastCreatedId, setLastCreatedId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -132,7 +130,7 @@ export function QaAuditIntakeForm({
         priorityLevel,
         callReference: callReference.trim() || "N/A",
         qaNotes: qaNotes.trim(),
-        ticketStatus,
+        ticketStatus: "Open",
         unclosedReason: "",
       });
 
@@ -298,43 +296,24 @@ export function QaAuditIntakeForm({
         </div>
       </div>
 
-      {/* Row 4: Priority Level & Ticket Status */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div>
-          <label htmlFor="priorityLevel" className={labelClass}>
-            Priority Level <span className="text-rose-500">*</span>
-          </label>
-          <select
-            id="priorityLevel"
-            value={priorityLevel}
-            onChange={(e) => setPriorityLevel(e.target.value as PriorityLevel)}
-            className={inputClass}
-            required
-          >
-            {PRIORITY_LEVELS.map((prio) => (
-              <option key={prio} value={prio}>
-                {prio}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label htmlFor="ticketStatus" className={labelClass}>
-            Ticket Status <span className="text-rose-500">*</span>
-          </label>
-          <select
-            id="ticketStatus"
-            value={ticketStatus}
-            onChange={(e) => setTicketStatus(e.target.value as TicketStatus)}
-            className={inputClass}
-            required
-          >
-            <option value="Open">Open</option>
-            <option value="In Progress">In Progress</option>
-            <option value="Closed">Closed</option>
-          </select>
-        </div>
+      {/* Row 4: Priority Level */}
+      <div>
+        <label htmlFor="priorityLevel" className={labelClass}>
+          Priority Level <span className="text-rose-500">*</span>
+        </label>
+        <select
+          id="priorityLevel"
+          value={priorityLevel}
+          onChange={(e) => setPriorityLevel(e.target.value as PriorityLevel)}
+          className={inputClass}
+          required
+        >
+          {PRIORITY_LEVELS.map((prio) => (
+            <option key={prio} value={prio}>
+              {prio}
+            </option>
+          ))}
+        </select>
       </div>
 
       {/* Live Training Intervention Matrix Callout */}
@@ -363,7 +342,6 @@ export function QaAuditIntakeForm({
           <strong>Recommended Action:</strong> {selectedRule.recommendedAction}
         </p>
       </div>
-
 
       {/* Call Reference */}
       <div>

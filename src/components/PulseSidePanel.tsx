@@ -7,6 +7,7 @@ import { useActiveOperator } from "./ActiveOperatorProvider";
 import { createClient } from "@/lib/supabase/client";
 
 export type QaManagerSection = "audits" | "rosters" | "sla_report";
+export type SeniorAdminSection = "none" | "managers" | "trainers";
 
 export interface PulseNotificationItem {
   id: string | number;
@@ -30,6 +31,9 @@ export interface PulseSidePanelProps {
   isQaManager?: boolean;
   activeManagerSection?: QaManagerSection;
   onSelectManagerSection?: (section: QaManagerSection) => void;
+  isSeniorManager?: boolean;
+  activeSeniorSection?: SeniorAdminSection;
+  onSelectSeniorSection?: (section: SeniorAdminSection) => void;
   children?: React.ReactNode;
   // Compatibility aliases from earlier dashboard versions.
   activeSection?: "audits" | "roster" | "sla";
@@ -47,6 +51,9 @@ export function PulseSidePanel({
   isQaManager = false,
   activeManagerSection,
   onSelectManagerSection,
+  isSeniorManager = false,
+  activeSeniorSection = "none",
+  onSelectSeniorSection,
   children,
   activeSection,
   onSelectSection,
@@ -142,11 +149,19 @@ export function PulseSidePanel({
   };
 
   const handleOpenProfiles = () => {
+    onSelectSeniorSection?.("none");
+    window.dispatchEvent(new CustomEvent("pulse:open-senior-section", { detail: { section: "none" } }));
     if (onOpenAgentProfiles) {
       onOpenAgentProfiles();
-    } else {
-      window.dispatchEvent(new CustomEvent("pulse:open-agent-profiles"));
     }
+    window.dispatchEvent(new CustomEvent("pulse:open-agent-profiles"));
+  };
+
+  const handleSelectSeniorView = (section: "managers" | "trainers") => {
+    onSelectSeniorSection?.(section);
+    window.dispatchEvent(
+      new CustomEvent("pulse:open-senior-section", { detail: { section } })
+    );
   };
 
   const markNotificationRead = async (item: PulseNotificationItem) => {
@@ -236,6 +251,7 @@ export function PulseSidePanel({
     section: QaManagerSection,
     elementId: string
   ) => {
+    onSelectSeniorSection?.("none");
     onSelectManagerSection?.(section);
     if (section === "audits") onSelectSection?.("audits");
     if (section === "rosters") onSelectSection?.("roster");
@@ -322,10 +338,44 @@ export function PulseSidePanel({
             <button
               type="button"
               onClick={handleOpenProfiles}
-              className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+              className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
             >
               <span>Agent Profiles</span>
             </button>
+
+            {isSeniorManager && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleSelectSeniorView("managers")}
+                  className={`w-full flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                    activeSeniorSection === "managers"
+                      ? "bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"
+                      : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  <span>Managers</span>
+                  <span className="rounded bg-indigo-100 dark:bg-indigo-900/70 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                    Admin
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectSeniorView("trainers")}
+                  className={`w-full flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                    activeSeniorSection === "trainers"
+                      ? "bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"
+                      : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  <span>Trainers</span>
+                  <span className="rounded bg-indigo-100 dark:bg-indigo-900/70 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                    Admin
+                  </span>
+                </button>
+              </>
+            )}
 
             {isQaTeamLeader && (
               <button
@@ -374,7 +424,8 @@ export function PulseSidePanel({
                     selectManagerSection(item.section, item.elementId)
                   }
                   className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
-                    normalizedActiveSection === item.section
+                    normalizedActiveSection === item.section &&
+                    activeSeniorSection === "none"
                       ? "bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"
                       : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                   }`}

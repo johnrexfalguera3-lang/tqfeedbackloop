@@ -39,9 +39,21 @@ function normalizeAccountKey(raw?: string | null): string {
   return normalizeManagerAccount(raw);
 }
 
+function getLeaderAccountsDisplay(group: QaTeamLeaderGroup): string[] {
+  if (
+    group.leaderEmail === "josette.hangsitang@gicf.ph" &&
+    !group.accounts.includes("Yakap")
+  ) {
+    return [...group.accounts, "Yakap (Temp)"];
+  }
+  return group.accounts;
+}
+
 interface RosterMemberMeta {
   email: string;
   accounts: string[];
+  role?: string;
+  subScope?: string;
 }
 
 function findRosterMemberMeta(profileName: string): RosterMemberMeta {
@@ -57,6 +69,7 @@ function findRosterMemberMeta(profileName: string): RosterMemberMeta {
       return {
         email: member.email,
         accounts: [coverage.account],
+        role: member.role,
       };
     }
   }
@@ -68,19 +81,22 @@ function findRosterMemberMeta(profileName: string): RosterMemberMeta {
         target.includes(normalizePersonName(item.name))
     );
     if (specialist) {
-      return { email: specialist.email, accounts: group.accounts };
+      return {
+        email: specialist.email,
+        accounts: group.accounts,
+        role: "QA Specialist",
+        subScope: specialist.subScope,
+      };
     }
   }
   return { email: "", accounts: [] };
 }
 
-function matchesQaProfileRecord(params: {
+function matchesDedicatedQaRecord(params: {
   profileName: string;
   profileEmail?: string | null;
   candidateNames: Array<string | null | undefined>;
   candidateEmails: Array<string | null | undefined>;
-  recordAccount?: string | null;
-  selectedAccount?: string | null;
 }): boolean {
   const targetName = normalizePersonName(params.profileName);
   const targetEmail = (params.profileEmail || "").trim().toLowerCase();
@@ -91,18 +107,14 @@ function matchesQaProfileRecord(params: {
     .map((email) => (email || "").trim().toLowerCase())
     .filter(Boolean);
 
-  const nameMatch = candidateNames.some(
-    (candidate) =>
-      candidate === targetName ||
-      candidate.includes(targetName) ||
-      targetName.includes(candidate)
-  );
-  if (nameMatch) {
-    return (
-      !params.selectedAccount ||
-      normalizeAccountKey(params.recordAccount) ===
-        normalizeAccountKey(params.selectedAccount)
+  if (targetName) {
+    const nameMatch = candidateNames.some(
+      (candidate) =>
+        candidate === targetName ||
+        candidate.includes(targetName) ||
+        targetName.includes(candidate)
     );
+    if (nameMatch) return true;
   }
 
   if (targetEmail) {
@@ -110,16 +122,10 @@ function matchesQaProfileRecord(params: {
     const emailMatch = candidateEmails.some(
       (email) =>
         email === targetEmail ||
-        email.includes(targetLocal) ||
-        targetLocal.includes(email)
+        (targetLocal.length > 2 &&
+          (email.includes(targetLocal) || targetLocal.includes(email)))
     );
-    if (emailMatch) {
-      return (
-        !params.selectedAccount ||
-        normalizeAccountKey(params.recordAccount) ===
-          normalizeAccountKey(params.selectedAccount)
-      );
-    }
+    if (emailMatch) return true;
   }
 
   return false;
@@ -211,13 +217,10 @@ export function QaManagerWorkspace({
   const [selectedQaProfileName, setSelectedQaProfileName] = useState<string | null>(null);
   const [selectedQaAccount, setSelectedQaAccount] = useState<string | null>(null);
   const [selectedQaProfileEmail, setSelectedQaProfileEmail] = useState<string | null>(null);
-  const [expandedLeaderEmails, setExpandedLeaderEmails] = useState<Record<string, boolean>>(() => {
-    const initial: Record<string, boolean> = {};
-    for (const group of QA_TEAM_LEADER_ROSTERS) {
-      initial[group.leaderEmail] = true;
-    }
-    return initial;
-  });
+  const [isQaProfileModalOpen, setIsQaProfileModalOpen] = useState<boolean>(false);
+  const [selectedRosterLeaderEmail, setSelectedRosterLeaderEmail] = useState<string>(
+    QA_TEAM_LEADER_ROSTERS[0]?.leaderEmail || "ALL"
+  );
 
   // Conduct Audit / Audit Review Form state
   const [ticketId, setTicketId] = useState("");
@@ -256,6 +259,17 @@ export function QaManagerWorkspace({
       // Private local logs should remain usable if storage is unavailable.
     }
   }, [privateLogsStorageKey]);
+
+  useEffect(() => {
+    if (!isQaProfileModalOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsQaProfileModalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isQaProfileModalOpen]);
 
   const persistPrivateManagerLogs = (nextLogs: QaAuditRecordItem[]) => {
     setPrivateManagerLogs(nextLogs);
@@ -369,12 +383,16 @@ export function QaManagerWorkspace({
     );
   }, [sortedAudits, displayName, privateManagerLogs]);
 
+  const selectedQaMeta = useMemo(() => {
+    if (!selectedQaProfileName) return null;
+    return findRosterMemberMeta(selectedQaProfileName);
+  }, [selectedQaProfileName]);
+
   const selectedQaAudits = useMemo(() => {
     if (!selectedQaProfileName) return [];
-    const meta = findRosterMemberMeta(selectedQaProfileName);
-
-    const directMatches = sortedAudits.filter((item) =>
-      matchesQaProfileRecord({
+    const meta = selectedQaMeta || findRosterMemberMeta(selectedQaProfileName);
+    return sortedAudits.filter((item) =>
+      matchesDedicatedQaRecord({
         profileName: selectedQaProfileName,
         profileEmail: selectedQaProfileEmail || meta.email,
         candidateNames: [
@@ -386,42 +404,20 @@ export function QaManagerWorkspace({
           item.qa_email,
         ],
         candidateEmails: [item.qa_email],
-        recordAccount: item.account,
-        selectedAccount: selectedQaAccount,
       })
     );
-    if (directMatches.length > 0) return directMatches;
-
-    const allowedAccountKeys = new Set<string>();
-    if (selectedQaAccount) {
-      allowedAccountKeys.add(normalizeAccountKey(selectedQaAccount));
-    }
-    for (const account of meta.accounts) {
-      const key = normalizeAccountKey(account);
-      if (key) allowedAccountKeys.add(key);
-    }
-    if (allowedAccountKeys.size === 0) return [];
-
-    return sortedAudits.filter((item) =>
-      allowedAccountKeys.has(normalizeAccountKey(item.account))
-    );
-  }, [
-    sortedAudits,
-    selectedQaProfileName,
-    selectedQaProfileEmail,
-    selectedQaAccount,
-  ]);
+  }, [sortedAudits, selectedQaProfileName, selectedQaProfileEmail, selectedQaMeta]);
 
   const selectedQaLogs = useMemo(() => {
     if (!selectedQaProfileName) return [];
-    const meta = findRosterMemberMeta(selectedQaProfileName);
-
-    const directMatches = coachingLogs.filter((item) =>
-      matchesQaProfileRecord({
+    const meta = selectedQaMeta || findRosterMemberMeta(selectedQaProfileName);
+    return coachingLogs.filter((item) =>
+      matchesDedicatedQaRecord({
         profileName: selectedQaProfileName,
         profileEmail: selectedQaProfileEmail || meta.email,
         candidateNames: [
           item.qa_name,
+          item.qa_name_alt,
           item.trainerName,
           item.trainer_name,
           item.loggedByName,
@@ -430,45 +426,48 @@ export function QaManagerWorkspace({
           item.createdByName,
           item.qa_email,
         ],
-        candidateEmails: [item.qa_email],
-        recordAccount: item.account,
-        selectedAccount: selectedQaAccount,
+        candidateEmails: [item.qa_email, item.qaEmail],
       })
     );
-    if (directMatches.length > 0) return directMatches;
+  }, [coachingLogs, selectedQaProfileName, selectedQaProfileEmail, selectedQaMeta]);
 
-    const allowedAccountKeys = new Set<string>();
-    if (selectedQaAccount) {
-      allowedAccountKeys.add(normalizeAccountKey(selectedQaAccount));
-    }
-    for (const account of meta.accounts) {
-      const key = normalizeAccountKey(account);
-      if (key) allowedAccountKeys.add(key);
-    }
-    if (allowedAccountKeys.size === 0) return [];
-
-    return coachingLogs.filter((item) =>
-      allowedAccountKeys.has(normalizeAccountKey(item.account))
+  const activeRosterGroup = useMemo(() => {
+    if (selectedRosterLeaderEmail === "ALL") return null;
+    return (
+      QA_TEAM_LEADER_ROSTERS.find(
+        (group) => group.leaderEmail === selectedRosterLeaderEmail
+      ) || QA_TEAM_LEADER_ROSTERS[0] || null
     );
-  }, [
-    coachingLogs,
-    selectedQaProfileName,
-    selectedQaProfileEmail,
-    selectedQaAccount,
-  ]);
+  }, [selectedRosterLeaderEmail]);
+
+  const visibleRosterGroups = useMemo(() => {
+    if (selectedRosterLeaderEmail === "ALL") return QA_TEAM_LEADER_ROSTERS;
+    return activeRosterGroup ? [activeRosterGroup] : QA_TEAM_LEADER_ROSTERS;
+  }, [selectedRosterLeaderEmail, activeRosterGroup]);
+
+  const handleOpenQaProfileModal = (params: {
+    name: string;
+    account?: string | null;
+    email?: string | null;
+  }) => {
+    setSelectedQaProfileName(params.name);
+    setSelectedQaAccount(params.account || null);
+    setSelectedQaProfileEmail(params.email || null);
+    setIsQaProfileModalOpen(true);
+  };
+
+  const handleCloseQaProfileModal = () => {
+    setIsQaProfileModalOpen(false);
+  };
 
   const handleSelectQaMember = (
     member: QaAssignedMember,
     accountName: string
   ) => {
-    setAuditSubTab("all_logs");
-    setSelectedQaProfileName(member.name);
-    setSelectedQaAccount(accountName);
-    setSelectedQaProfileEmail(member.email);
-    window.requestAnimationFrame(() => {
-      document
-        .getElementById("qa-manager-audits")
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    handleOpenQaProfileModal({
+      name: member.name,
+      account: accountName,
+      email: member.email,
     });
   };
 
@@ -699,13 +698,6 @@ export function QaManagerWorkspace({
     });
   };
 
-  const toggleLeaderRoster = (email: string) => {
-    setExpandedLeaderEmails((prev) => ({
-      ...prev,
-      [email]: !prev[email],
-    }));
-  };
-
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6">
       {/* Header Banner */}
@@ -729,22 +721,17 @@ export function QaManagerWorkspace({
         </div>
       </section>
 
-      <QaAccountsCoverageCard onSelectQaMember={handleSelectQaMember} />
-
-      {/* SECTION 1: AUDITS (Conduct Audit Review + See All Audits & Logs + QA Profile Drill-Down) */}
+      {/* SECTION 1: AUDITS (Account Hover Preview + Conduct Audit Review + See All Audits & Logs) */}
       {activeSection === "audits" && (
         <div id="qa-manager-audits" className="space-y-6 scroll-mt-6">
+          <QaAccountsCoverageCard onSelectQaMember={handleSelectQaMember} />
+
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                setAuditSubTab("conduct");
-                setSelectedQaProfileName(null);
-                setSelectedQaAccount(null);
-                setSelectedQaProfileEmail(null);
-              }}
+              onClick={() => setAuditSubTab("conduct")}
               className={`rounded-xl px-4 py-2 text-xs font-semibold border transition ${
-                auditSubTab === "conduct" && !selectedQaProfileName
+                auditSubTab === "conduct"
                   ? "bg-indigo-600 text-white border-indigo-600"
                   : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
               }`}
@@ -753,14 +740,9 @@ export function QaManagerWorkspace({
             </button>
             <button
               type="button"
-              onClick={() => {
-                setAuditSubTab("all_logs");
-                setSelectedQaProfileName(null);
-                setSelectedQaAccount(null);
-                setSelectedQaProfileEmail(null);
-              }}
+              onClick={() => setAuditSubTab("all_logs")}
               className={`rounded-xl px-4 py-2 text-xs font-semibold border transition ${
-                auditSubTab === "all_logs" && !selectedQaProfileName
+                auditSubTab === "all_logs"
                   ? "bg-indigo-600 text-white border-indigo-600"
                   : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
               }`}
@@ -769,101 +751,7 @@ export function QaManagerWorkspace({
             </button>
           </div>
 
-          {selectedQaProfileName ? (
-            <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-                    QA Profile &amp; Audit History
-                  </p>
-                  <h2 className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
-                    {selectedQaProfileName}
-                  </h2>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Showing all audits logged by this QA and corresponding trainer responses based on ticket status. To request an update, reach out to the QA directly in person or via email.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedQaProfileName(null);
-                    setSelectedQaAccount(null);
-                    setSelectedQaProfileEmail(null);
-                  }}
-                  className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-                >
-                  ← Back to All Audits &amp; Logs
-                </button>
-              </div>
-
-              <div className="space-y-3">
-                {selectedQaAudits.length === 0 ? (
-                  <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-5 text-sm font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-300">
-                    No audits available yet for {selectedQaProfileName}.
-                  </p>
-                ) : (
-                  selectedQaAudits.map((item) => (
-                    <div
-                      key={item.id}
-                      className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2 bg-slate-50/50 dark:bg-slate-950/40"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400">
-                          {item.ticket_id} · {item.account} · {item.priority_level} Priority
-                        </div>
-                        <span className="rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2.5 py-0.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                          Status: {item.ticket_status}
-                        </span>
-                      </div>
-                      <div className="text-sm font-semibold text-slate-900 dark:text-white">
-                        Agent: {item.agent_name} · Finding: {item.finding_category}
-                      </div>
-                      {item.qa_notes && (
-                        <p className="text-xs text-slate-600 dark:text-slate-300">
-                          QA Notes: {item.qa_notes}
-                        </p>
-                      )}
-                      <div className="rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-2.5 text-xs text-slate-700 dark:text-slate-300">
-                        <span className="font-semibold text-slate-900 dark:text-white">
-                          Trainer Response ({item.ticket_status}):{" "}
-                        </span>
-                        {item.trainer_response || "Awaiting trainer action/response based on current ticket status."}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-              <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Logs ({selectedQaLogs.length})
-                </h3>
-                {selectedQaLogs.length === 0 ? (
-                  <p className="mt-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-5 text-xs font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-300">
-                    No logs available yet for {selectedQaProfileName}.
-                  </p>
-                ) : (
-                  <div className="mt-3 space-y-2">
-                    {selectedQaLogs.map((log) => (
-                      <div key={log.id} className="rounded-xl border border-slate-200 p-3.5 text-xs dark:border-slate-800">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-mono font-semibold text-indigo-700 dark:text-indigo-400">
-                            {log.ticket_id || log.id}
-                          </span>
-                          <span className="text-slate-500 dark:text-slate-400">
-                            {log.account || "Account"} · {log.coaching_status || "Updated"}
-                          </span>
-                        </div>
-                        <div className="mt-1 font-medium text-slate-900 dark:text-white">
-                          Agent: {log.agent_name || "Unassigned"} · Trainer: {log.trainer_name || "Trainer"}
-                        </div>
-                        {log.summary && <p className="mt-1 text-slate-600 dark:text-slate-300">{log.summary}</p>}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </section>
-          ) : auditSubTab === "conduct" ? (
+          {auditSubTab === "conduct" ? (
             <div className="space-y-6">
               <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
                 <div>
@@ -1210,10 +1098,11 @@ export function QaManagerWorkspace({
                                   email: "",
                                   role: "QA Specialist" as const,
                                 };
-                              setSelectedQaProfileName(item.qa_name);
-                              setSelectedQaAccount(item.account);
-                              setSelectedQaProfileEmail(coverageMember.email);
-                              setAuditSubTab("all_logs");
+                              handleOpenQaProfileModal({
+                                name: item.qa_name,
+                                account: item.account,
+                                email: coverageMember.email,
+                              });
                             }}
                             title={`View ${item.qa_name}'s audits & trainer responses`}
                             className="group inline-flex flex-col items-start text-left rounded-lg px-2 py-1 -mx-2 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 hover:ring-1 hover:ring-indigo-300 dark:hover:ring-indigo-700 transition cursor-pointer"
@@ -1247,7 +1136,7 @@ export function QaManagerWorkspace({
         </div>
       )}
 
-      {/* SECTION 2: QA TEAM LEADERS & SPECIALISTS (All 9 Accounts + Yakap + View/Hide Roster) */}
+      {/* SECTION 2: QA TEAM LEADERS & SPECIALISTS (All 9 Accounts + Yakap + Compact Team Leader Dropdown) */}
       {activeSection === "rosters" && (
         <div id="qa-manager-roster" className="space-y-6 scroll-mt-6">
           <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
@@ -1272,77 +1161,165 @@ export function QaManagerWorkspace({
             </div>
           </section>
 
-          <div className="space-y-4">
-            {QA_TEAM_LEADER_ROSTERS.map((group: QaTeamLeaderGroup) => {
-              const isOpen = !!expandedLeaderEmails[group.leaderEmail];
-              const accountsWithTempYakap =
-                group.leaderEmail === "josette.hangsitang@gicf.ph" &&
-                !group.accounts.includes("Yakap")
-                  ? [...group.accounts, "Yakap (Temp)"]
-                  : group.accounts;
-
-              return (
-                <section
-                  key={group.leaderEmail}
-                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm hover:border-indigo-300 dark:hover:border-indigo-700 transition space-y-4"
+          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+              <div className="flex-1 max-w-xl">
+                <label
+                  htmlFor="qa-team-leader-dropdown"
+                  className="block text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 mb-1.5"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-                        {group.roleTitle}
-                      </div>
-                      <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                        {group.leaderName}{" "}
-                        <span className="text-xs font-normal text-slate-500">
-                          ({group.leaderEmail})
+                  Select QA Team Leader
+                </label>
+                <select
+                  id="qa-team-leader-dropdown"
+                  value={selectedRosterLeaderEmail}
+                  onChange={(e) => setSelectedRosterLeaderEmail(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2 text-xs font-semibold text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                >
+                  {QA_TEAM_LEADER_ROSTERS.map((group) => (
+                    <option key={group.leaderEmail} value={group.leaderEmail}>
+                      {group.leaderName} ({getLeaderAccountsDisplay(group).join(", ")} · {group.specialists.length} Specialists)
+                    </option>
+                  ))}
+                  <option value="ALL">
+                    All Team Leaders ({QA_TEAM_LEADER_ROSTERS.length})
+                  </option>
+                </select>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedRosterLeaderEmail((prev) =>
+                      prev === "ALL"
+                        ? QA_TEAM_LEADER_ROSTERS[0]?.leaderEmail || "ALL"
+                        : "ALL"
+                    )
+                  }
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                >
+                  {selectedRosterLeaderEmail === "ALL"
+                    ? "Single Team Leader View"
+                    : "Show All Team Leaders"}
+                </button>
+              </div>
+            </div>
+
+            {activeRosterGroup && (
+              <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <span className="font-bold text-slate-900 dark:text-white">
+                    {activeRosterGroup.leaderName}
+                  </span>{" "}
+                  <span className="text-slate-500 dark:text-slate-400">
+                    ({activeRosterGroup.leaderEmail}) · {activeRosterGroup.roleTitle}
+                  </span>
+                </div>
+                <div className="font-medium text-slate-700 dark:text-slate-300">
+                  Accounts: {getLeaderAccountsDisplay(activeRosterGroup).join(", ")} ·{" "}
+                  <span className="font-semibold text-indigo-700 dark:text-indigo-400">
+                    {activeRosterGroup.specialists.length} Specialists
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-4">
+              {visibleRosterGroups.map((group: QaTeamLeaderGroup) => {
+                const accountsWithTempYakap = getLeaderAccountsDisplay(group);
+
+                return (
+                  <div
+                    key={group.leaderEmail}
+                    className="rounded-xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-3"
+                  >
+                    {selectedRosterLeaderEmail === "ALL" && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                        <div>
+                          <span className="text-sm font-bold text-slate-900 dark:text-white">
+                            {group.leaderName}
+                          </span>{" "}
+                          <span className="text-xs text-slate-500">
+                            ({group.leaderEmail})
+                          </span>
+                        </div>
+                        <span className="text-xs text-slate-600 dark:text-slate-300">
+                          Accounts: {accountsWithTempYakap.join(", ")} · {group.specialists.length} Specialists
                         </span>
-                      </h3>
-                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                        Accounts: {accountsWithTempYakap.join(", ")} · {group.specialists.length} Specialists
-                      </p>
-                    </div>
+                      </div>
+                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => toggleLeaderRoster(group.leaderEmail)}
-                      className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
-                    >
-                      {isOpen ? "Hide Roster" : "View Roster"}
-                    </button>
-                  </div>
-
-                  {isOpen && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                       {group.specialists.map((spec) => (
-                        <button
+                        <div
                           key={`${group.leaderEmail}-${spec.name}`}
-                          type="button"
-                          onClick={() => {
-                            setSelectedQaProfileName(spec.name);
-                            setSelectedQaAccount(spec.account);
-                            setSelectedQaProfileEmail(spec.email);
-                            setAuditSubTab("all_logs");
+                          role="button"
+                          tabIndex={0}
+                          onClick={() =>
+                            handleOpenQaProfileModal({
+                              name: spec.name,
+                              account: spec.account,
+                              email: spec.email,
+                            })
+                          }
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              handleOpenQaProfileModal({
+                                name: spec.name,
+                                account: spec.account,
+                                email: spec.email,
+                              });
+                            }
                           }}
-                          className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/50 p-3 text-left hover:border-indigo-500 hover:bg-indigo-50/70 dark:hover:bg-indigo-950/50 transition"
+                          className="group rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/50 p-3 text-left hover:-translate-y-0.5 hover:border-indigo-500 hover:bg-indigo-50/80 dark:hover:bg-indigo-950/60 hover:ring-2 hover:ring-indigo-400/50 hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 active:scale-[0.99] transition cursor-pointer"
                         >
-                          <div className="text-sm font-semibold text-slate-900 dark:text-white">
-                            {spec.name}
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-sm font-semibold text-slate-900 dark:text-white group-hover:text-indigo-700 dark:group-hover:text-indigo-300 transition">
+                              {spec.name}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                handleOpenQaProfileModal({
+                                  name: spec.name,
+                                  account: spec.account,
+                                  email: spec.email,
+                                });
+                              }}
+                              className="shrink-0 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 group-hover:border-indigo-500 group-hover:bg-indigo-600 group-hover:text-white hover:bg-indigo-700 transition cursor-pointer"
+                            >
+                              Profile
+                            </button>
                           </div>
-                          <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          <div className="text-xs text-slate-500 dark:text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200 mt-0.5 transition">
                             {spec.account}
                             {spec.subScope ? ` · ${spec.subScope}` : ""}
                           </div>
-                          <div className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 mt-1">
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              handleOpenQaProfileModal({
+                                name: spec.name,
+                                account: spec.account,
+                                email: spec.email,
+                              });
+                            }}
+                            className="mt-1.5 inline-flex items-center text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 group-hover:text-indigo-800 dark:group-hover:text-indigo-200 hover:underline transition cursor-pointer"
+                          >
                             View QA Audits &amp; Responses →
-                          </div>
-                        </button>
+                          </button>
+                        </div>
                       ))}
                     </div>
-                  )}
-                </section>
-              );
-            })}
-          </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
         </div>
       )}
 
@@ -1468,6 +1445,148 @@ export function QaManagerWorkspace({
               </div>
             </div>
           </section>
+        </div>
+      )}
+
+      {/* CLOSABLE QA PROFILE MODAL (Personal Audit History, Trainer Responses & Dedicated Logs) */}
+      {isQaProfileModalOpen && selectedQaProfileName && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`QA Profile for ${selectedQaProfileName}`}
+          onClick={handleCloseQaProfileModal}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[1px]"
+        >
+          <div
+            onClick={(event) => event.stopPropagation()}
+            className="max-h-[88vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-5"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                  QA Profile · Personal Audits, Responses &amp; Logs
+                </p>
+                <h2 className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
+                  {selectedQaProfileName}
+                </h2>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  {(selectedQaProfileEmail || selectedQaMeta?.email) ? (
+                    <>
+                      <span>{selectedQaProfileEmail || selectedQaMeta?.email}</span>
+                      {" · "}
+                    </>
+                  ) : null}
+                  <span>
+                    {selectedQaAccount ||
+                      selectedQaMeta?.accounts.join(", ") ||
+                      "QA Roster"}
+                  </span>
+                  {selectedQaMeta?.subScope ? ` · ${selectedQaMeta.subScope}` : ""}
+                </p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Showing audits, trainer responses by ticket status, and logs dedicated to {selectedQaProfileName}.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleCloseQaProfileModal}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-3.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Dedicated QA Audits
+                </div>
+                <div className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
+                  {selectedQaAudits.length}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-3.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Dedicated QA Logs
+                </div>
+                <div className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
+                  {selectedQaLogs.length}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Audit History &amp; Trainer Responses ({selectedQaAudits.length})
+              </h3>
+              {selectedQaAudits.length === 0 ? (
+                <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-5 text-sm font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-300">
+                  No personal audits logged yet for {selectedQaProfileName}.
+                </p>
+              ) : (
+                selectedQaAudits.map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2 bg-slate-50/50 dark:bg-slate-950/40"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                        {item.ticket_id} · {item.account} · {item.priority_level} Priority
+                      </div>
+                      <span className="rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2.5 py-0.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        Status: {item.ticket_status}
+                      </span>
+                    </div>
+                    <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Agent: {item.agent_name} · Finding: {item.finding_category}
+                    </div>
+                    {item.qa_notes && (
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        QA Notes: {item.qa_notes}
+                      </p>
+                    )}
+                    <div className="rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-2.5 text-xs text-slate-700 dark:text-slate-300">
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        Trainer Response ({item.ticket_status}):{" "}
+                      </span>
+                      {item.trainer_response || "Awaiting trainer action/response based on current ticket status."}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Dedicated Logs ({selectedQaLogs.length})
+              </h3>
+              {selectedQaLogs.length === 0 ? (
+                <p className="mt-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-5 text-xs font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-300">
+                  No logs dedicated to {selectedQaProfileName} yet.
+                </p>
+              ) : (
+                <div className="mt-3 space-y-2">
+                  {selectedQaLogs.map((log) => (
+                    <div key={log.id} className="rounded-xl border border-slate-200 p-3.5 text-xs dark:border-slate-800">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono font-semibold text-indigo-700 dark:text-indigo-400">
+                          {log.ticket_id || log.id}
+                        </span>
+                        <span className="text-slate-500 dark:text-slate-400">
+                          {log.account || "Account"} · {log.coaching_status || "Updated"}
+                        </span>
+                      </div>
+                      <div className="mt-1 font-medium text-slate-900 dark:text-white">
+                        Agent: {log.agent_name || "Unassigned"} · Trainer: {log.trainer_name || "Trainer"}
+                      </div>
+                      {log.summary && <p className="mt-1 text-slate-600 dark:text-slate-300">{log.summary}</p>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

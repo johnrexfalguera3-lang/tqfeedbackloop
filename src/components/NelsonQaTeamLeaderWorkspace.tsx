@@ -27,7 +27,11 @@ import {
   normalizeSpecialistName,
   normalizeTeamLeaderAccountKey,
 } from "@/lib/accountScope";
-import { ACCOUNT_CODE, formatOptionBTicketId, type AccountName } from "@/types/qaTicket";
+import {
+  ACCOUNT_CODE,
+  formatOptionBTicketId,
+  type AccountName,
+} from "@/types/qaTicket";
 
 const CODE_TO_ACCOUNT_MAP: Record<string, AccountName> = {
   SPAVI: "SPAVI",
@@ -66,8 +70,7 @@ export const REASON_ICON_META: Record<ReasonIconCode, ReasonIconMeta> = {
   ACKNOWLEDGED: {
     code: "ACKNOWLEDGED",
     label: "Trainer Acknowledged",
-    description:
-      "Assigned trainer has received and acknowledged the ticket.",
+    description: "Assigned trainer has received and acknowledged the ticket.",
     badgeClass: "border-emerald-300 bg-emerald-50 text-emerald-700",
   },
   VACATION_LEAVE: {
@@ -213,6 +216,7 @@ interface QaSavedTicketRow {
   trainerCoachingLogged?: boolean;
   coachingValidatedAt?: string | null;
   coachingValidationStatus?: string | null;
+  reopenedAt?: string | null;
   agentAcknowledgedAt?: string | null;
   agentAcknowledgedBy?: string | null;
   agentAcknowledgmentNote?: string | null;
@@ -252,6 +256,12 @@ const PRIORITY_GUIDE: Record<
 function getTatSummary(priority: string): { ack: string; intervention: string } {
   const g = PRIORITY_GUIDE[priority] ?? PRIORITY_GUIDE.Medium;
   return { ack: g.ackTat, intervention: g.interventionTat };
+}
+
+function toTimestampMs(value?: string | null): number {
+  if (!value) return 0;
+  const parsed = new Date(value).getTime();
+  return Number.isNaN(parsed) ? 0 : parsed;
 }
 
 export function inferReasonCodeFromTicket(params: {
@@ -300,7 +310,10 @@ export function inferReasonCodeFromTicket(params: {
   }
 
   const createdMs = new Date(createdAt).getTime();
-  if (!Number.isNaN(createdMs) && Date.now() - createdMs >= 24 * 60 * 60 * 1000) {
+  if (
+    !Number.isNaN(createdMs) &&
+    Date.now() - createdMs >= 24 * 60 * 60 * 1000
+  ) {
     return "ABSENT";
   }
 
@@ -346,9 +359,7 @@ export function NelsonQaTeamLeaderWorkspace() {
       return new Set([normalizeTeamLeaderAccountKey(selectedAccountFilter)]);
     }
     return new Set(
-      assignedAccounts.map((account) =>
-        normalizeTeamLeaderAccountKey(account)
-      )
+      assignedAccounts.map((acc) => normalizeTeamLeaderAccountKey(acc))
     );
   }, [assignedAccounts, selectedAccountFilter]);
 
@@ -397,12 +408,12 @@ export function NelsonQaTeamLeaderWorkspace() {
     "CLOSE_TICKET" | "MARK_VALIDATED_KEEP_OPEN" | "REQUIRE_INTERVENTION"
   >("CLOSE_TICKET");
   const [validationComments, setValidationComments] = useState<string>("");
-  const [validateSubmitting, setValidateSubmitting] = useState<boolean>(false);
+  const [validateSubmitting, setValidateSubmitting] =
+    useState<boolean>(false);
 
   const [tickets, setTickets] = useState<QaSavedTicketRow[]>([]);
-  const [coachingLoggedTicketIds, setCoachingLoggedTicketIds] = useState<
-    Set<string>
-  >(new Set());
+  const [coachingLogLatestMsByTicket, setCoachingLogLatestMsByTicket] =
+    useState<Record<string, number>>({});
   const [interventionLogs, setInterventionLogs] = useState<
     InterventionLogEntry[]
   >([]);
@@ -428,7 +439,6 @@ export function NelsonQaTeamLeaderWorkspace() {
   const [triggerSource, setTriggerSource] = useState<string>("Error");
   const [issueCategory, setIssueCategory] = useState<string>("Process Error");
   const [priorityLevel, setPriorityLevel] = useState<string>("Medium");
-  const [ticketStatus, setTicketStatus] = useState<string>("Open");
   const [callReference, setCallReference] = useState<string>("");
   const [qaNotes, setQaNotes] = useState<string>("");
 
@@ -572,22 +582,29 @@ export function NelsonQaTeamLeaderWorkspace() {
       }
       setTrainerStatusMap(nextTrainerMap);
 
-      const loggedIds = new Set<string>();
+      const latestMsByTicket: Record<string, number> = {};
       try {
         const { data: coachingRows } = await supabase
           .from("trainer_coaching_logs")
-          .select("ticket_id");
+          .select("ticket_id, created_at, updated_at, forwarded_at");
         if (Array.isArray(coachingRows)) {
           for (const c of coachingRows) {
             if (c.ticket_id) {
-              loggedIds.add(String(c.ticket_id));
+              const tid = String(c.ticket_id);
+              const ts = Math.max(
+                toTimestampMs(c.updated_at),
+                toTimestampMs(c.created_at),
+                toTimestampMs(c.forwarded_at),
+                1
+              );
+              latestMsByTicket[tid] = Math.max(latestMsByTicket[tid] || 0, ts);
             }
           }
         }
       } catch {
         // Optional table fallback
       }
-      setCoachingLoggedTicketIds(loggedIds);
+      setCoachingLogLatestMsByTicket(latestMsByTicket);
 
       const { data: rows, error } = await supabase
         .from("qa_audit_tickets")
@@ -595,7 +612,9 @@ export function NelsonQaTeamLeaderWorkspace() {
         .order("created_at", { ascending: false });
 
       if (error) {
-        setErrorFeedback(`Could not load tickets from Supabase: ${error.message}`);
+        setErrorFeedback(
+          `Could not load tickets from Supabase: ${error.message}`
+        );
       } else if (Array.isArray(rows)) {
         setErrorFeedback(null);
         const mapped: QaSavedTicketRow[] = rows
@@ -619,10 +638,11 @@ export function NelsonQaTeamLeaderWorkspace() {
               tAccount,
               r.assigned_trainer || r.trainer_name || r.trainer_email
             );
+            const ticketIdStr = String(r.ticket_id ?? `PHC-2026-000${idx + 1}`);
 
             return {
               id: String(r.id ?? idx),
-              ticketId: String(r.ticket_id ?? `PHC-2026-000${idx + 1}`),
+              ticketId: ticketIdStr,
               account: tAccount,
               agentName: tAgentName,
               agentId: String(r.agent_id ?? "—"),
@@ -636,7 +656,9 @@ export function NelsonQaTeamLeaderWorkspace() {
               loggedByName: String(r.logged_by_name ?? operatorName),
               loggedByRole: String(r.logged_by_role ?? "QA"),
               operatorProfileId:
-                r.operator_profile_id != null ? Number(r.operator_profile_id) : null,
+                r.operator_profile_id != null
+                  ? Number(r.operator_profile_id)
+                  : null,
               createdAt: tCreatedAt,
               occurrenceNumber: occ,
               correctiveActionFlag: String(
@@ -646,9 +668,12 @@ export function NelsonQaTeamLeaderWorkspace() {
               trainerCoachingLogged:
                 Boolean(r.coaching_logged_at) ||
                 Boolean(r.trainer_coaching_log_id) ||
-                loggedIds.has(String(r.ticket_id ?? "")),
-              coachingValidatedAt: r.coaching_validated_at ?? null,
-              coachingValidationStatus: r.coaching_validation_status ?? null,
+                Boolean(latestMsByTicket[ticketIdStr]),
+              coachingValidatedAt:
+                r.coaching_validated_at ?? r.qa_validated_at ?? null,
+              coachingValidationStatus:
+                r.coaching_validation_status ?? r.qa_validation_status ?? null,
+              reopenedAt: r.reopened_at ?? null,
               agentAcknowledgedAt: ackAt,
               agentAcknowledgedBy: r.agent_acknowledged_by ?? null,
               agentAcknowledgmentNote: r.agent_acknowledgment_note ?? null,
@@ -689,8 +714,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         if (Array.isArray(notifRows)) {
           const mappedNotifs: UniversalActivityNotification[] = notifRows
             .filter((n) => {
-              const nAcc = String(n.target_account || n.account || "")
-                .trim();
+              const nAcc = String(n.target_account || n.account || "").trim();
               return (
                 Boolean(nAcc) &&
                 activeAccountSet.has(normalizeTeamLeaderAccountKey(nAcc))
@@ -702,10 +726,10 @@ export function NelsonQaTeamLeaderWorkspace() {
                 ev.includes("reopen")
                   ? "Reopen"
                   : ev.includes("coaching") || ev.includes("ack")
-                  ? "Coaching Update"
-                  : ev.includes("intervention")
-                  ? "Intervention"
-                  : "Audit Created";
+                    ? "Coaching Update"
+                    : ev.includes("intervention")
+                      ? "Intervention"
+                      : "Audit Created";
 
               return {
                 id: `db-notif-${String(n.id ?? idx)}`,
@@ -770,8 +794,6 @@ export function NelsonQaTeamLeaderWorkspace() {
   }, [supabase, operatorName, activeAccount, activeAccountSet]);
 
   useEffect(() => {
-    // The async loader updates workspace state after Supabase responds.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadData();
   }, [loadData]);
 
@@ -891,7 +913,10 @@ export function NelsonQaTeamLeaderWorkspace() {
 
     return () => {
       window.removeEventListener("pulse:open-qa-intake", onOpenIntake);
-      window.removeEventListener("pulse:open-agent-profiles", onOpenAgentProfiles);
+      window.removeEventListener(
+        "pulse:open-agent-profiles",
+        onOpenAgentProfiles
+      );
     };
   }, [tickets]);
 
@@ -913,29 +938,29 @@ export function NelsonQaTeamLeaderWorkspace() {
         const isCoachingReady =
           Boolean(t.agentAcknowledgedAt) ||
           Boolean(t.trainerCoachingLogged) ||
-          coachingLoggedTicketIds.has(t.ticketId) ||
+          Boolean(coachingLogLatestMsByTicket[t.ticketId]) ||
           t.ticketStatus.toLowerCase().includes("coaching") ||
           t.ticketStatus.toLowerCase().includes("acknowledged");
 
         const focusParam = isReopen
           ? "reopen"
           : isCoachingReady
-          ? "validate_coaching"
-          : "acknowledge";
+            ? "validate_coaching"
+            : "acknowledge";
 
         const category: UniversalActivityNotification["category"] = isReopen
           ? "Reopen"
           : isCoachingReady || Boolean(t.coachingValidatedAt)
-          ? "Coaching Update"
-          : "Audit Created";
+            ? "Coaching Update"
+            : "Audit Created";
 
         const stageLabel = isReopen
           ? "Reopen"
           : t.coachingValidatedAt
-          ? "Coaching Validated"
-          : isCoachingReady
-          ? "Coaching Log Ready"
-          : "Audit Created";
+            ? "Coaching Validated"
+            : isCoachingReady
+              ? "Coaching Log Ready"
+              : "Audit Created";
 
         return {
           id: `ticket-${t.ticketId}-${t.ticketStatus}-occ${t.occurrenceNumber}`,
@@ -1010,7 +1035,7 @@ export function NelsonQaTeamLeaderWorkspace() {
     interventionLogs,
     accountDbNotifications,
     operatorName,
-    coachingLoggedTicketIds,
+    coachingLogLatestMsByTicket,
     activeAccount,
     activeAccountSet,
   ]);
@@ -1063,9 +1088,14 @@ export function NelsonQaTeamLeaderWorkspace() {
       );
     }
     return list;
-  }, [accountTickets, scopeMode, operatorName, activeOperator?.id, selectedSpecialist]);
+  }, [
+    accountTickets,
+    scopeMode,
+    operatorName,
+    activeOperator?.id,
+    selectedSpecialist,
+  ]);
 
-  // Summary counters reflect all tickets/logs on the Team Leader's active account(s)
   const summary = useMemo(() => {
     let open = 0;
     let inProgress = 0;
@@ -1129,16 +1159,58 @@ export function NelsonQaTeamLeaderWorkspace() {
     [tickets, threadHistoryByTicket]
   );
 
+  const isRowAlreadyValidatedOrClosed = (row: QaSavedTicketRow): boolean => {
+    const s = (row.ticketStatus || "").trim().toLowerCase();
+    const v = (row.coachingValidationStatus || "").trim().toLowerCase();
+    const isClosedOrValidatedState =
+      s === "closed" ||
+      s === "validated" ||
+      s === "coaching validated" ||
+      v.includes("validated");
+
+    if (!isClosedOrValidatedState) {
+      return false;
+    }
+
+    const validatedMs = toTimestampMs(row.coachingValidatedAt);
+    if (validatedMs > 0) {
+      const latestTrainerMs = Math.max(
+        coachingLogLatestMsByTicket[row.ticketId] || 0,
+        toTimestampMs(row.agentAcknowledgedAt),
+        toTimestampMs(row.reopenedAt)
+      );
+      if (latestTrainerMs > validatedMs) {
+        return false;
+      }
+    }
+
+    return true;
+  };
+
   const canValidateCoachingLog = (row: QaSavedTicketRow): boolean => {
+    if (isRowAlreadyValidatedOrClosed(row)) {
+      return false;
+    }
+
     const s = (row.ticketStatus || "").toLowerCase();
+    const validatedMs = toTimestampMs(row.coachingValidatedAt);
+    const reopenedMs = toTimestampMs(row.reopenedAt);
+    const cycleStartMs = Math.max(validatedMs, reopenedMs);
+
+    if (s === "reopened" && cycleStartMs > 0) {
+      const latestTrainerMs = Math.max(
+        coachingLogLatestMsByTicket[row.ticketId] || 0,
+        toTimestampMs(row.agentAcknowledgedAt)
+      );
+      return latestTrainerMs > cycleStartMs;
+    }
+
     return (
       Boolean(row.agentAcknowledgedAt) ||
       Boolean(row.trainerCoachingLogged) ||
-      coachingLoggedTicketIds.has(row.ticketId) ||
+      Boolean(coachingLogLatestMsByTicket[row.ticketId]) ||
       s.includes("acknowledged") ||
-      s.includes("coaching") ||
-      s.includes("validated") ||
-      s === "closed"
+      s.includes("coaching")
     );
   };
 
@@ -1169,15 +1241,15 @@ export function NelsonQaTeamLeaderWorkspace() {
       postValidationAction === "CLOSE_TICKET"
         ? "Closed"
         : postValidationAction === "REQUIRE_INTERVENTION"
-        ? "Intervention Needed"
-        : "Coaching Validated";
+          ? "Intervention Needed"
+          : "Coaching Validated";
 
     const actionSummaryLabel =
       postValidationAction === "CLOSE_TICKET"
         ? "Validated & Ticket Closed"
         : postValidationAction === "REQUIRE_INTERVENTION"
-        ? "Validated — Follow-Up Intervention Required"
-        : "Validated — Kept Open for Monitoring";
+          ? "Validated — Follow-Up Intervention Required"
+          : "Validated — Kept Open for Monitoring";
 
     const { error: updateErr } = await supabase
       .from("qa_audit_tickets")
@@ -1192,7 +1264,9 @@ export function NelsonQaTeamLeaderWorkspace() {
       .eq("ticket_id", validateTarget.ticketId);
 
     if (updateErr) {
-      setErrorFeedback(`Failed to save coaching validation: ${updateErr.message}`);
+      setErrorFeedback(
+        `Failed to save coaching validation: ${updateErr.message}`
+      );
       setValidateSubmitting(false);
       return;
     }
@@ -1260,8 +1334,8 @@ export function NelsonQaTeamLeaderWorkspace() {
         postValidationAction === "CLOSE_TICKET"
           ? "coaching_validated_closed"
           : postValidationAction === "REQUIRE_INTERVENTION"
-          ? "coaching_validated_intervention"
-          : "coaching_validated",
+            ? "coaching_validated_intervention"
+            : "coaching_validated",
       title: `${validateTarget.ticketId} · Coaching Log Validated (${actionSummaryLabel})`,
       detail: `${cleanedComment} (Trainer: ${trainerLabel})`,
       actionStatus: actionSummaryLabel,
@@ -1337,6 +1411,8 @@ export function NelsonQaTeamLeaderWorkspace() {
               occurrenceNumber: nextOccurrence,
               correctiveActionFlag: reopenActionFlag,
               coachingValidatedAt: null,
+              coachingValidationStatus: null,
+              reopenedAt: nowIso,
               reasonCode: "PENDING_ACK",
             }
           : t
@@ -1370,14 +1446,14 @@ export function NelsonQaTeamLeaderWorkspace() {
       title: `${reopenTarget.ticketId} · Reopened (Occurrence #${nextOccurrence})`,
       detail: `${cleanedReason} · Action: ${reopenActionFlag}`,
       actionStatus: reopenActionFlag,
-      targetPath: `/dashboard/intake?ticket=${encodeURIComponent(
+      targetPath: `/dashboard/coaching?ticket=${encodeURIComponent(
         reopenTarget.ticketId
-      )}&focus=reopen`,
-      targetRole: "account_team",
+      )}&focus=acknowledge`,
+      targetRole: "trainer",
     });
 
     setFeedback(
-      `Reopened ${reopenTarget.ticketId} as Occurrence #${nextOccurrence} (${reopenActionFlag}) for follow-up audit.`
+      `Reopened ${reopenTarget.ticketId} as Occurrence #${nextOccurrence} (${reopenActionFlag}) and notified the assigned trainer.`
     );
     setReopenSubmitting(false);
     setReopenTarget(null);
@@ -1419,7 +1495,7 @@ export function NelsonQaTeamLeaderWorkspace() {
       reopen_occurrence: interventionTarget.occurrenceNumber,
       entry_type: entryType,
       sequence_number: interventionLogs.length + 1,
-      assigned_role: isTrainingRequired ? "trainer" : null,
+      assigned_role: isTrainingRequired ? "trainer" : undefined,
       actor_name: operatorName,
       actor_role: operatorRole,
       notes: summaryText,
@@ -1503,9 +1579,10 @@ export function NelsonQaTeamLeaderWorkspace() {
 
     try {
       const year = new Date().getFullYear();
-      const accountKey = (account as AccountName) in ACCOUNT_CODE
-        ? (account as AccountName)
-        : "Philcare";
+      const accountKey =
+        (account as AccountName) in ACCOUNT_CODE
+          ? (account as AccountName)
+          : "Philcare";
       const prefix = ACCOUNT_CODE[accountKey] || "PHC";
       const pattern = `${prefix}-${year}-%`;
 
@@ -1530,6 +1607,7 @@ export function NelsonQaTeamLeaderWorkspace() {
       const newId = formatOptionBTicketId(accountKey, maxSeq + 1, year);
       const nowIso = new Date().toISOString();
       const resolvedTrainer = resolveTrainerForAccount(account);
+      const initialStatus = "Open";
 
       const { data: insertedRow, error: insertError } = await supabase
         .from("qa_audit_tickets")
@@ -1542,7 +1620,7 @@ export function NelsonQaTeamLeaderWorkspace() {
           trigger_source: triggerSource,
           issue_category: issueCategory,
           priority_level: priorityLevel,
-          ticket_status: ticketStatus,
+          ticket_status: initialStatus,
           call_reference: callReference.trim() || "N/A",
           qa_notes: qaNotes.trim(),
           logged_by_name: operatorName,
@@ -1567,7 +1645,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         triggerSource,
         issueCategory,
         priorityLevel,
-        ticketStatus,
+        ticketStatus: initialStatus,
         callReference: callReference.trim() || "N/A",
         qaNotes: qaNotes.trim(),
         loggedByName: operatorName,
@@ -1578,7 +1656,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         correctiveActionFlag: "Coaching",
         assignedTrainer: resolvedTrainer.name,
         reasonCode: inferReasonCodeFromTicket({
-          ticketStatus,
+          ticketStatus: initialStatus,
           createdAt: nowIso,
           agentAcknowledgedAt: null,
           trainerStatusMap,
@@ -1633,7 +1711,8 @@ export function NelsonQaTeamLeaderWorkspace() {
               Welcome, {operatorName}
             </h1>
             <p className="mt-1 text-sm text-slate-500">
-              {activeAccount} QA audit intake and specialist oversight ({operatorEmail})
+              {activeAccount} QA audit intake and specialist oversight (
+              {operatorEmail})
             </p>
           </div>
 
@@ -1746,7 +1825,6 @@ export function NelsonQaTeamLeaderWorkspace() {
         </div>
       </section>
 
-      {/* Account Summary Counters (always reflects full account scope) */}
       <section
         aria-label="Account Ticket Summary"
         className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7"
@@ -1910,14 +1988,16 @@ export function NelsonQaTeamLeaderWorkspace() {
               {visibleTickets.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-6 text-center text-slate-500">
-                    No {activeAccount} tickets found. Open QA Audit Intake from the
-                    side panel to create one.
+                    No {activeAccount} tickets found. Open QA Audit Intake from
+                    the side panel to create one.
                   </td>
                 </tr>
               ) : (
                 visibleTickets.map((t) => {
                   const tat = getTatSummary(t.priorityLevel);
                   const reasonMeta = REASON_ICON_META[t.reasonCode];
+                  const alreadyValidatedOrClosed =
+                    isRowAlreadyValidatedOrClosed(t);
                   const isReadyToValidate = canValidateCoachingLog(t);
                   const isHighlighted = highlightedTicketId === t.ticketId;
 
@@ -2001,44 +2081,47 @@ export function NelsonQaTeamLeaderWorkspace() {
                           </span>
                         </div>
                       </td>
-                      <td className="py-3 pl-3">
+                      <td className="py-3 pl-3 whitespace-nowrap text-xs">
                         <div className="flex flex-col items-start gap-1.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-[11px] text-slate-500">
-                              {t.agentAcknowledgedAt
-                                ? "Trainer Acknowledged"
+                          <span className="text-[11px] font-medium text-slate-500">
+                            {alreadyValidatedOrClosed
+                              ? "Validated & Closed"
+                              : isReadyToValidate
+                                ? "Trainer Responded"
                                 : "Awaiting Trainer"}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => openValidateModal(t)}
-                              disabled={!isReadyToValidate}
-                              title={
-                                isReadyToValidate
+                          </span>
+
+                          <button
+                            type="button"
+                            onClick={() => openValidateModal(t)}
+                            disabled={!isReadyToValidate}
+                            title={
+                              alreadyValidatedOrClosed
+                                ? "Already validated & closed — click Reopen if a new coaching cycle is needed"
+                                : isReadyToValidate
                                   ? "Validate coaching log based on assigned trainer acknowledgement"
                                   : "Available once assigned trainer acknowledges / logs coaching"
-                              }
-                              className="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-45"
-                            >
-                              Validate Coaching Log
-                            </button>
-                          </div>
+                            }
+                            className="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
+                          >
+                            Validate Coaching Log
+                          </button>
 
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex items-center gap-1.5">
                             <button
                               type="button"
                               onClick={() => openInterventionModal(t)}
-                              className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                              className="rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
                             >
-                              Intervention Needed
+                              Intervention
                             </button>
 
                             <button
                               type="button"
                               onClick={() => openReopenModal(t)}
-                              className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                              className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
                             >
-                              Reopen Thread
+                              Reopen
                             </button>
                           </div>
                         </div>
@@ -2171,8 +2254,8 @@ export function NelsonQaTeamLeaderWorkspace() {
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
                   Repeat infraction follow-up for{" "}
-                  <strong>{reopenTarget.agentName}</strong> · Current Occurrence #
-                  {reopenTarget.occurrenceNumber} → Next Occurrence #
+                  <strong>{reopenTarget.agentName}</strong> · Current Occurrence
+                  #{reopenTarget.occurrenceNumber} → Next Occurrence #
                   {Math.max(2, (reopenTarget.occurrenceNumber ?? 1) + 1)}
                 </p>
               </div>
@@ -2256,8 +2339,8 @@ export function NelsonQaTeamLeaderWorkspace() {
                   Training Intervention — {interventionTarget.ticketId}
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  {interventionTarget.account} · {interventionTarget.agentName} ·{" "}
-                  {interventionTarget.issueCategory} (
+                  {interventionTarget.account} · {interventionTarget.agentName}{" "}
+                  · {interventionTarget.issueCategory} (
                   {interventionTarget.priorityLevel} Priority)
                 </p>
               </div>
@@ -2277,10 +2360,12 @@ export function NelsonQaTeamLeaderWorkspace() {
                 {interventionTarget.priorityLevel.toUpperCase()})
               </div>
               <p className="mt-1">
-                <strong>Requirement:</strong> {activeInterventionGuide.requirement}
+                <strong>Requirement:</strong>{" "}
+                {activeInterventionGuide.requirement}
               </p>
               <p className="mt-1">
-                <strong>Recommended Action:</strong> {activeInterventionGuide.action}
+                <strong>Recommended Action:</strong>{" "}
+                {activeInterventionGuide.action}
               </p>
               <p className="mt-1 text-[11px] font-semibold text-slate-700">
                 Ack TAT: {activeInterventionGuide.ackTat} · Intervention TAT:{" "}
@@ -2328,7 +2413,8 @@ export function NelsonQaTeamLeaderWorkspace() {
                     4A: Training Required — Refer to Training &amp; Validation
                   </option>
                   <option value="4B_ENDORSE_OPERATIONS">
-                    4B: Training Not Required — Endorse to Operations for Coaching
+                    4B: Training Not Required — Endorse to Operations for
+                    Coaching
                   </option>
                 </select>
               </div>
@@ -2428,7 +2514,9 @@ export function NelsonQaTeamLeaderWorkspace() {
                     className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                   >
                     <option value="Regular">Regular</option>
-                    <option value="New Hire / Nesting">New Hire / Nesting</option>
+                    <option value="New Hire / Nesting">
+                      New Hire / Nesting
+                    </option>
                     <option value="Probationary">Probationary</option>
                   </select>
                 </div>
@@ -2474,7 +2562,9 @@ export function NelsonQaTeamLeaderWorkspace() {
                     <option value="Escalation / Complaint">
                       Escalation / Complaint
                     </option>
-                    <option value="Follow-Up Re-Audit">Follow-Up Re-Audit</option>
+                    <option value="Follow-Up Re-Audit">
+                      Follow-Up Re-Audit
+                    </option>
                   </select>
                 </div>
 
@@ -2497,7 +2587,7 @@ export function NelsonQaTeamLeaderWorkspace() {
                   </select>
                 </div>
 
-                <div>
+                <div className="sm:col-span-2">
                   <label className="block text-[11px] font-bold uppercase text-slate-600">
                     Priority Level *
                   </label>
@@ -2509,23 +2599,6 @@ export function NelsonQaTeamLeaderWorkspace() {
                     <option value="High">High</option>
                     <option value="Medium">Medium</option>
                     <option value="Low">Low</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase text-slate-600">
-                    Ticket Status *
-                  </label>
-                  <select
-                    value={ticketStatus}
-                    onChange={(e) => setTicketStatus(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                  >
-                    <option value="Open">Open</option>
-                    <option value="Ticket Acknowledged">Ticket Acknowledged</option>
-                    <option value="Ticket In Progress">Ticket In Progress</option>
-                    <option value="Closed">Closed</option>
-                    <option value="Validated">Validated</option>
                   </select>
                 </div>
               </div>

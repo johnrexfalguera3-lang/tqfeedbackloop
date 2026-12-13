@@ -40,9 +40,7 @@ import {
   computePriorityDeadlines,
   formatOptionBTicketId,
 } from "@/types/qaTicket";
-import {
-  QaRosterDrillDown,
-} from "@/components/QaRosterDrillDown";
+import { QaRosterDrillDown } from "@/components/QaRosterDrillDown";
 import {
   InterventionLogEntry,
   QaSpecialistRosterItem,
@@ -97,7 +95,10 @@ interface DbTicketRow {
   agent_acknowledged_at?: string | null;
   agent_acknowledged_by?: string | null;
   agent_acknowledgment_note?: string | null;
+  qa_validated_at?: string | null;
+  coaching_validated_at?: string | null;
   qa_validation_status?: string | null;
+  reopened_at?: string | null;
   intervention_required?: boolean;
   intervention_notes?: string | null;
   operator_profile_id?: number | null;
@@ -107,6 +108,8 @@ interface DbTicketRow {
 interface ForwardedCoachingLog {
   id: number;
   ticket_id: string;
+  created_at?: string | null;
+  updated_at?: string | null;
   review_status?: string | null;
   forwarded_to_qa?: boolean;
   forwarded_at?: string | null;
@@ -115,11 +118,35 @@ interface ForwardedCoachingLog {
   intervention_notes?: string | null;
 }
 
+function toTimestampMs(value?: string | null): number {
+  if (!value) return 0;
+  const parsed = new Date(value).getTime();
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
 function hasTrainerResponseForTicket(
-  ticket: QaAuditTicket,
+  ticket: QaAuditTicket & {
+    qaValidatedAt?: string | null;
+    reopenedAt?: string | null;
+  },
   ticketLog?: ForwardedCoachingLog
 ): boolean {
   const statusLower = (ticket.ticketStatus || "").toLowerCase();
+  const lastValidatedMs = toTimestampMs(ticket.qaValidatedAt);
+  const reopenedMs = toTimestampMs(ticket.reopenedAt);
+  const cycleStartMs = Math.max(lastValidatedMs, reopenedMs);
+
+  // If ticket was reopened after a prior validation, require a newer trainer log or ack in the new cycle
+  if (cycleStartMs > 0 && statusLower === "reopened") {
+    const latestLogMs = Math.max(
+      toTimestampMs(ticketLog?.updated_at),
+      toTimestampMs(ticketLog?.created_at),
+      toTimestampMs(ticketLog?.forwarded_at)
+    );
+    const ackMs = toTimestampMs(ticket.agentAcknowledgedAt);
+    return latestLogMs > cycleStartMs || ackMs > cycleStartMs;
+  }
+
   return Boolean(
     ticket.agentAcknowledgedAt ||
       ticketLog ||
@@ -129,6 +156,47 @@ function hasTrainerResponseForTicket(
       statusLower === "closed" ||
       statusLower === "validated"
   );
+}
+
+function isTicketAlreadyValidatedOrClosed(
+  ticket: QaAuditTicket & {
+    qaValidatedAt?: string | null;
+    reopenedAt?: string | null;
+  },
+  ticketLog?: ForwardedCoachingLog
+): boolean {
+  const statusLower = (ticket.ticketStatus || "").trim().toLowerCase();
+  const validationLower = (ticket.qaValidationStatus || "")
+    .trim()
+    .toLowerCase();
+
+  const isClosedOrValidatedState =
+    statusLower === "closed" ||
+    statusLower === "validated" ||
+    statusLower === "validated & closed" ||
+    validationLower === "validated & closed" ||
+    validationLower === "validated";
+
+  if (!isClosedOrValidatedState) {
+    return false;
+  }
+
+  // Only allow re-validation if a newer trainer log/ack arrived after validation
+  const lastValidatedMs = toTimestampMs(ticket.qaValidatedAt);
+  if (lastValidatedMs > 0) {
+    const latestTrainerMs = Math.max(
+      toTimestampMs(ticketLog?.updated_at),
+      toTimestampMs(ticketLog?.created_at),
+      toTimestampMs(ticketLog?.forwarded_at),
+      toTimestampMs(ticket.agentAcknowledgedAt),
+      toTimestampMs(ticket.reopenedAt)
+    );
+    if (latestTrainerMs > lastValidatedMs) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 function buildSpecialistRosterItem(
@@ -144,7 +212,12 @@ function buildSpecialistRosterItem(
   };
 }
 
-function mapRowToTicket(row: DbTicketRow): QaAuditTicket {
+type ExtendedQaAuditTicket = QaAuditTicket & {
+  qaValidatedAt?: string | null;
+  reopenedAt?: string | null;
+};
+
+function mapRowToTicket(row: DbTicketRow): ExtendedQaAuditTicket {
   const priority = (row.priority_level as PriorityLevel) || "Medium";
   const fallbackDeadlines = computePriorityDeadlines(priority, row.created_at);
 
@@ -170,7 +243,9 @@ function mapRowToTicket(row: DbTicketRow): QaAuditTicket {
     agentAcknowledgedAt: row.agent_acknowledged_at ?? null,
     agentAcknowledgedBy: row.agent_acknowledged_by ?? null,
     agentAcknowledgmentNote: row.agent_acknowledgment_note ?? null,
+    qaValidatedAt: row.qa_validated_at ?? row.coaching_validated_at ?? null,
     qaValidationStatus: row.qa_validation_status ?? null,
+    reopenedAt: row.reopened_at ?? null,
     interventionRequired: Boolean(row.intervention_required),
     interventionNotes: row.intervention_notes ?? null,
     operatorProfileId: row.operator_profile_id ?? null,
@@ -217,7 +292,7 @@ function DashboardIntakePageContent() {
   const searchParams = useSearchParams();
   const ticketParam = searchParams.get("ticket");
   const focusParam = searchParams.get("focus");
-  const [tickets, setTickets] = useState<QaAuditTicket[]>([]);
+  const [tickets, setTickets] = useState<ExtendedQaAuditTicket[]>([]);
   const [coachingLogs, setCoachingLogs] = useState<ForwardedCoachingLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -231,7 +306,7 @@ function DashboardIntakePageContent() {
   const [reopenTarget, setReopenTarget] =
     useState<ReopenableTicket | null>(null);
   const [validationTargetTicket, setValidationTargetTicket] =
-    useState<QaAuditTicket | null>(null);
+    useState<ExtendedQaAuditTicket | null>(null);
   const [validationClosureMode, setValidationClosureMode] = useState<
     "close_ticket" | "keep_open" | "require_intervention"
   >("close_ticket");
@@ -241,7 +316,9 @@ function DashboardIntakePageContent() {
   const [interventionNotes, setInterventionNotes] = useState("");
   const [selectedSpecialist, setSelectedSpecialist] =
     useState<QaSpecialistRosterItem | null>(null);
-  const [interventionLogs, setInterventionLogs] = useState<InterventionLogEntry[]>([]);
+  const [interventionLogs, setInterventionLogs] = useState<
+    InterventionLogEntry[]
+  >([]);
   const [isReadOnlyTicket, setIsReadOnlyTicket] = useState(false);
   const [pulseCreatorLabel, setPulseCreatorLabel] = useState("");
   const [intakeFormOpen, setIntakeFormOpen] = useState(false);
@@ -278,28 +355,38 @@ function DashboardIntakePageContent() {
     }
     let scopedTickets = accountTickets;
     if (scopeMode !== "all" && activeOperator) {
-      const operatorName = activeOperator.full_name.trim().toLowerCase();
+      const currentOperatorName = activeOperator.full_name.trim().toLowerCase();
       const operatorId = activeOperator.id;
       scopedTickets = accountTickets.filter(
         (ticket) =>
           (operatorId != null && ticket.operatorProfileId === operatorId) ||
-          ticket.loggedByName?.trim().toLowerCase() === operatorName
+          ticket.loggedByName?.trim().toLowerCase() === currentOperatorName
       );
     }
     if (!selectedSpecialist) return scopedTickets;
     return scopedTickets.filter((ticket) =>
       matchesQaSpecialist(ticket.loggedByName, selectedSpecialist)
     );
-  }, [activeOperator, allowedAccounts, scopeMode, tickets, selectedSpecialist, activeAccountFilter]);
+  }, [
+    activeOperator,
+    allowedAccounts,
+    scopeMode,
+    tickets,
+    selectedSpecialist,
+    activeAccountFilter,
+  ]);
 
   const coordinatingCounts = useMemo(() => {
     const visibleIds = new Set(visibleTickets.map((ticket) => ticket.ticketId));
-    const scopedLogs = interventionLogs.filter((log) => visibleIds.has(log.ticket_id));
+    const scopedLogs = interventionLogs.filter((log) =>
+      visibleIds.has(log.ticket_id)
+    );
     const reopenedCount = visibleTickets
       .filter((ticket) => ticket.ticketStatus === "Reopened")
       .reduce((sum, ticket) => sum + (ticket.occurrenceNumber ?? 1), 0);
     return computeCoordinatingCounts(reopenedCount, scopedLogs);
   }, [interventionLogs, visibleTickets]);
+
   const accountSummary = useMemo(() => {
     let open = 0;
     let inProgress = 0;
@@ -331,6 +418,7 @@ function DashboardIntakePageContent() {
       followUpCount: coordinatingCounts.followUpCount,
     };
   }, [coordinatingCounts, visibleTickets]);
+
   const [focusedTicketId, setFocusedTicketId] = useState<string>("");
 
   useEffect(() => {
@@ -394,8 +482,9 @@ function DashboardIntakePageContent() {
       if (targetEl) {
         targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
         targetEl.classList.add("ring-2", "ring-indigo-500", "ring-offset-2");
-        targetEl instanceof HTMLElement &&
+        if (targetEl instanceof HTMLElement) {
           targetEl.focus({ preventScroll: true });
+        }
         window.setTimeout(() => {
           targetEl.classList.remove(
             "ring-2",
@@ -504,9 +593,9 @@ function DashboardIntakePageContent() {
         string,
         "VACATION_LEAVE" | "UNAVAILABLE"
       > = {};
-      for (const profile of (profileData as Array<Record<string, unknown>>) || []) {
+      for (const item of (profileData as Array<Record<string, unknown>>) || []) {
         const rawStatus =
-          `${String(profile.leave_type ?? "")} ${String(profile.status ?? "")}`.toLowerCase();
+          `${String(item.leave_type ?? "")} ${String(item.status ?? "")}`.toLowerCase();
         let mappedStatus: "VACATION_LEAVE" | "UNAVAILABLE" | null = null;
         if (rawStatus.includes("vacation") || rawStatus.includes("leave")) {
           mappedStatus = "VACATION_LEAVE";
@@ -517,13 +606,13 @@ function DashboardIntakePageContent() {
           mappedStatus = "UNAVAILABLE";
         }
         if (!mappedStatus) continue;
-        const accounts = Array.isArray(profile.accounts)
-          ? profile.accounts
-          : typeof profile.accounts === "string"
-            ? profile.accounts.split(/[,;|]+/)
+        const accounts = Array.isArray(item.accounts)
+          ? item.accounts
+          : typeof item.accounts === "string"
+            ? item.accounts.split(/[,;|]+/)
             : [];
-        for (const account of accounts) {
-          const key = String(account).trim().toLowerCase();
+        for (const acc of accounts) {
+          const key = String(acc).trim().toLowerCase();
           if (key) nextStatusMap[key] = mappedStatus;
         }
       }
@@ -544,10 +633,7 @@ function DashboardIntakePageContent() {
             notification.target_account || notification.account || ""
           ).trim();
           if (!account) return true;
-          return canAccessAccount(
-            account as AccountName,
-            allowedAccounts
-          );
+          return canAccessAccount(account as AccountName, allowedAccounts);
         })
         .map((notification, index): UniversalActivityNotification => {
           const event = String(notification.event_type || "").toLowerCase();
@@ -653,7 +739,10 @@ function DashboardIntakePageContent() {
     };
     window.addEventListener("pulse:open-agent-profiles", onOpenAgentProfiles);
     return () => {
-      window.removeEventListener("pulse:open-agent-profiles", onOpenAgentProfiles);
+      window.removeEventListener(
+        "pulse:open-agent-profiles",
+        onOpenAgentProfiles
+      );
     };
   }, []);
 
@@ -708,6 +797,7 @@ function DashboardIntakePageContent() {
     correctiveActionFlag: CorrectiveActionFlag;
     ticketStatus: "Reopened";
   }) => {
+    const nowIso = new Date().toISOString();
     setTickets((previous) =>
       previous.map((ticket) =>
         ticket.ticketId === updated.ticketId
@@ -716,71 +806,17 @@ function DashboardIntakePageContent() {
               ticketStatus: updated.ticketStatus,
               occurrenceNumber: updated.occurrenceNumber,
               correctiveActionFlag: updated.correctiveActionFlag,
+              qaValidatedAt: null,
+              qaValidationStatus: null,
+              reopenedAt: nowIso,
             }
           : ticket
       )
     );
   };
 
-  const handleValidateTicket = async (ticketId: string) => {
-    const { error } = await supabase
-      .from("qa_audit_tickets")
-      .update({
-        ticket_status: "Validated",
-        qa_validation_status: "Validated",
-        intervention_required: false,
-      })
-      .eq("ticket_id", ticketId);
-
-    if (!error) {
-      const ticket = tickets.find((item) => item.ticketId === ticketId);
-      setTickets((prev) =>
-        prev.map((t) =>
-          t.ticketId === ticketId
-            ? {
-                ...t,
-                ticketStatus: "Validated",
-                qaValidationStatus: "Validated",
-                interventionRequired: false,
-              }
-            : t
-        )
-      );
-      await supabase.from("qa_notifications").insert({
-        ticket_id: ticketId,
-        coaching_status: "Validated",
-        target_role: "trainer",
-        actor_name: operatorName,
-        message: `QA ${operatorName} validated coaching for ${ticketId}.`,
-        is_read: false,
-        created_at: new Date().toISOString(),
-      });
-      if (ticket) {
-        await notifyPulseEvent({
-          eventType: "ticket_closed",
-          ticketId,
-          account: ticket.account,
-          agentName: ticket.agentName,
-          agentId: ticket.agentId,
-          priorityLevel: ticket.priorityLevel,
-          actorName: operatorName,
-          actorRole: "QA",
-          headline: `Ticket Validated (${ticketId})`,
-          summary: `QA ${operatorName} validated coaching for ticket ${ticketId}.`,
-          details: {
-            "Final Status": "Closed / Validated",
-            "Intervention Required": "No additional action needed",
-          },
-          targetPath: "/dashboard/intake",
-          focusAction: "ticket",
-          actionButtonLabel: "View Closed Ticket in Pulse",
-        });
-      }
-    }
-  };
-
   const handleConfirmCoachingValidation = async (
-    ticket: QaAuditTicket,
+    ticket: ExtendedQaAuditTicket,
     mode: "close_ticket" | "keep_open" | "require_intervention",
     comments: string
   ) => {
@@ -894,6 +930,7 @@ function DashboardIntakePageContent() {
           ? {
               ...item,
               ticketStatus: nextTicketStatus,
+              qaValidatedAt: nowIso,
               qaValidationStatus,
               interventionRequired,
               interventionNotes: interventionRequired
@@ -993,92 +1030,9 @@ function DashboardIntakePageContent() {
     await loadSessionAndTickets();
   };
 
-  const handleRequestIntervention = async (
-    logId: number,
-    ticketId: string,
-    priorityLevel: string,
-    notes: string
+  const handleMarkInterventionRequired = async (
+    ticket: ExtendedQaAuditTicket
   ) => {
-    const { error } = await supabase
-      .from("trainer_coaching_logs")
-      .update({
-        qa_validation_status: "Intervention Required",
-        intervention_required: true,
-        intervention_notes: notes,
-      })
-      .eq("id", logId);
-    if (error) return;
-
-    await supabase
-      .from("qa_audit_tickets")
-      .update({
-        qa_validation_status: "Intervention Required",
-        intervention_required: true,
-        intervention_notes: notes,
-      })
-      .eq("ticket_id", ticketId);
-
-    const now = new Date().toISOString();
-    await supabase.from("qa_notifications").insert([
-      {
-        ticket_id: ticketId,
-        coaching_status: `Intervention Required (${priorityLevel})`,
-        target_role: "trainer",
-        actor_name: operatorName,
-        message: `QA (${operatorName}) flagged a ${priorityLevel}-priority intervention on ${ticketId}: ${notes}. Please coordinate with QA and execute retraining.`,
-        is_read: false,
-        created_at: now,
-      },
-      {
-        ticket_id: ticketId,
-        coaching_status: `Intervention Required (${priorityLevel})`,
-        target_role: "management",
-        actor_name: operatorName,
-        message: `QA flagged a ${priorityLevel}-priority intervention on ${ticketId} with Trainer.`,
-        is_read: false,
-        created_at: now,
-      },
-    ]);
-
-    setCoachingLogs((previous) =>
-      previous.map((log) =>
-        log.id === logId
-          ? {
-              ...log,
-              qa_validation_status: "Intervention Required",
-              intervention_required: true,
-              intervention_notes: notes,
-            }
-          : log
-      )
-    );
-
-    const ticket = tickets.find((item) => item.ticketId === ticketId);
-    if (ticket) {
-      await notifyPulseEvent({
-        eventType: "intervention_required",
-        ticketId,
-        account: ticket.account,
-        agentName: ticket.agentName,
-        agentId: ticket.agentId,
-        priorityLevel,
-        actorName: operatorName,
-        actorRole: "QA",
-        headline: `Priority Intervention Required (${ticketId})`,
-        summary: `QA ${operatorName} flagged a ${priorityLevel}-priority intervention for ${ticketId}: ${notes}`,
-        details: {
-          "Priority": priorityLevel,
-          "QA Status": "Intervention Required",
-          "Intervention Notes": notes,
-        },
-        targetPath: "/dashboard/coaching",
-        focusAction: "intervention",
-        actionButtonLabel: "Coordinate Intervention in Pulse",
-      });
-    }
-  };
-
-  const handleMarkInterventionRequired = async (ticket: QaAuditTicket) => {
     if (!interventionNotes.trim()) return;
     const now = new Date().toISOString();
     const { error } = await supabase
@@ -1139,7 +1093,7 @@ function DashboardIntakePageContent() {
       headline: `Priority Intervention Required (${ticket.ticketId})`,
       summary: message,
       details: {
-        "Priority": ticket.priorityLevel,
+        Priority: ticket.priorityLevel,
         "QA Status": "Intervention Required",
         "Intervention Notes": interventionNotes.trim(),
       },
@@ -1155,7 +1109,9 @@ function DashboardIntakePageContent() {
   const handleSubmitTicket = async (
     input: NewQaAuditTicketInput
   ): Promise<QaAuditTicket> => {
-    const canonicalAccount = canonicalizeAccountName(input.account) as AccountName;
+    const canonicalAccount = canonicalizeAccountName(
+      input.account
+    ) as AccountName;
     const normalizedInput =
       canonicalAccount === input.account
         ? input
@@ -1218,7 +1174,7 @@ function DashboardIntakePageContent() {
       throw new Error(insertError.message);
     }
 
-    const createdTicket: QaAuditTicket = {
+    const createdTicket: ExtendedQaAuditTicket = {
       ...normalizedInput,
       account: canonicalAccount,
       ticketId,
@@ -1291,7 +1247,10 @@ function DashboardIntakePageContent() {
     };
     window.addEventListener("pulse:open-notifications", onOpenNotifications);
     return () => {
-      window.removeEventListener("pulse:open-notifications", onOpenNotifications);
+      window.removeEventListener(
+        "pulse:open-notifications",
+        onOpenNotifications
+      );
     };
   }, [tickets]);
 
@@ -1325,11 +1284,11 @@ function DashboardIntakePageContent() {
               Welcome, {operatorName}
             </h2>
             <p className="mt-1 text-sm text-slate-500">
-              Log QA audit findings and validate completed coaching interventions.
+              Log QA audit findings and validate completed coaching
+              interventions.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-            {/* Team Leader reset controls are rendered in the dedicated leadership workspace. */}
             {false && resetAllowed && !confirmReset && (
               <button
                 type="button"
@@ -1391,8 +1350,10 @@ function DashboardIntakePageContent() {
                       : document.getElementById(
                           `action-${actionKey}-${item.ticketId}`
                         );
-                  (actionEl || document.getElementById(`ticket-row-${item.ticketId}`))
-                    ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  (
+                    actionEl ||
+                    document.getElementById(`ticket-row-${item.ticketId}`)
+                  )?.scrollIntoView({ behavior: "smooth", block: "center" });
                   if (focus === "reopen") {
                     const ticket = tickets.find(
                       (entry) => entry.ticketId === item.ticketId
@@ -1495,7 +1456,11 @@ function DashboardIntakePageContent() {
             ["In Progress", accountSummary.inProgress, "text-indigo-700"],
             ["Closed", accountSummary.closed, "text-emerald-700"],
             ["Reopen #", accountSummary.reopenCount, "text-slate-900"],
-            ["Intervention #", accountSummary.interventionCount, "text-slate-900"],
+            [
+              "Intervention #",
+              accountSummary.interventionCount,
+              "text-slate-900",
+            ],
             ["Follow-Up #", accountSummary.followUpCount, "text-slate-900"],
           ].map(([label, value, valueClass]) => (
             <div
@@ -1509,6 +1474,7 @@ function DashboardIntakePageContent() {
             </div>
           ))}
         </section>
+
         <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
           <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4 mb-6">
             <div>
@@ -1528,7 +1494,9 @@ function DashboardIntakePageContent() {
               onClick={() => setIntakeFormOpen((open) => !open)}
               className="shrink-0 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
             >
-              {intakeFormOpen ? "Close QA Audit Intake" : "Open QA Audit Intake"}
+              {intakeFormOpen
+                ? "Close QA Audit Intake"
+                : "Open QA Audit Intake"}
             </button>
           </div>
 
@@ -1561,7 +1529,9 @@ function DashboardIntakePageContent() {
                   Export .xlsx
                 </button>
                 <p className="max-w-64 text-right text-[10px] leading-relaxed text-slate-500">
-                  Tip: If desktop Excel prompts for a license, upload the file to Excel on the web / OneDrive or Google Sheets to edit directly in your browser.
+                  Tip: If desktop Excel prompts for a license, upload the file
+                  to Excel on the web / OneDrive or Google Sheets to edit
+                  directly in your browser.
                 </p>
               </div>
               <button
@@ -1610,7 +1580,10 @@ function DashboardIntakePageContent() {
                       isReadOnlyTicket && focusedTicketId === t.ticketId;
                     const qaMutationAllowed = canQaSpecialistMutateTicket({
                       isReadOnlyFromPulse: isFocusedReadOnly,
-                      hasAccountAccess: canAccessAccount(t.account, allowedAccounts),
+                      hasAccountAccess: canAccessAccount(
+                        t.account,
+                        allowedAccounts
+                      ),
                       roleCategory: activeOperator?.role_category,
                       jobTitle: `${activeOperator?.job_title || ""} ${rawUserRole}`,
                     });
@@ -1618,8 +1591,12 @@ function DashboardIntakePageContent() {
                       t,
                       ticketLog
                     );
+                    const alreadyValidatedOrClosed =
+                      isTicketAlreadyValidatedOrClosed(t, ticketLog);
                     const canValidateCoachingLog =
-                      qaMutationAllowed && hasTrainerResponse;
+                      qaMutationAllowed &&
+                      hasTrainerResponse &&
+                      !alreadyValidatedOrClosed;
                     const reasonCode: ReasonIconCode =
                       inferReasonCodeFromTicket({
                         ticketStatus: t.ticketStatus,
@@ -1717,91 +1694,83 @@ function DashboardIntakePageContent() {
                             })()}
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap text-xs">
-                          <div className="flex flex-wrap items-center gap-2">
-                            {t.qaValidationStatus && (
-                              <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700">
+                        <td className="px-4 py-3 whitespace-nowrap text-xs">
+                          <div className="flex flex-col items-start gap-1.5">
+                            {t.qaValidationStatus ? (
+                              <span className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
                                 {t.qaValidationStatus}
                               </span>
-                            )}
-                            {t.ticketStatus === "Closed" ? (
-                              <button
-                                type="button"
-                                onClick={() => handleValidateTicket(t.ticketId)}
-                                disabled={!qaMutationAllowed}
-                                className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700 transition"
-                              >
-                                Validate Coaching
-                              </button>
-                            ) : t.ticketStatus === "Validated" ? (
-                              <span className="font-semibold text-emerald-700">
-                                Validated ✓
-                              </span>
-                            ) : (
-                              <span className="text-slate-400">
+                            ) : !hasTrainerResponse ? (
+                              <span className="text-[11px] font-medium text-slate-400">
                                 Awaiting Trainer
                               </span>
-                            )}
-                            {t.ticketStatus !== "Validated" && (
-                              <button
-                                type="button"
-                                id={`action-intervention-${t.ticketId}`}
-                                onClick={() => {
-                                  setInterventionTargetId(t.ticketId);
-                                  setInterventionNotes(t.interventionNotes || "");
-                                }}
-                                disabled={!qaMutationAllowed}
-                                className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition"
-                              >
-                                Intervention Needed
-                              </button>
-                            )}
+                            ) : null}
+
                             <button
                               type="button"
                               id={`action-validate-${t.ticketId}`}
                               disabled={!canValidateCoachingLog}
                               title={
-                                hasTrainerResponse
-                                  ? "Validate coaching log submitted or acknowledged by Trainer"
-                                  : "Available once Trainer acknowledges or submits a coaching log"
+                                alreadyValidatedOrClosed
+                                  ? "Already validated & closed — click Reopen if a new coaching cycle is needed"
+                                  : hasTrainerResponse
+                                    ? "Validate coaching log submitted or acknowledged by Trainer"
+                                    : "Available once Trainer acknowledges or submits a coaching log"
                               }
                               onClick={() => {
                                 setValidationTargetTicket(t);
-                                setValidationClosureMode(
-                                  t.ticketStatus === "Closed"
-                                    ? "close_ticket"
-                                    : "keep_open"
-                                );
+                                setValidationClosureMode("close_ticket");
                                 setValidationComments(
                                   t.interventionNotes || ""
                                 );
                               }}
-                              className="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 transition disabled:cursor-not-allowed disabled:opacity-45"
+                              className="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 transition disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
                             >
                               Validate Coaching Log
                             </button>
-                            <button
-                              type="button"
-                              id={`action-reopen-${t.ticketId}`}
-                              onClick={() =>
-                                setReopenTarget({
-                                  ticketId: t.ticketId,
-                                  account: t.account,
-                                  agentName: t.agentName,
-                                  agentId: t.agentId,
-                                  issueCategory: t.issueCategory,
-                                  priorityLevel: t.priorityLevel,
-                                  ticketStatus: t.ticketStatus,
-                                  occurrenceNumber: t.occurrenceNumber ?? 1,
-                                  correctiveActionFlag:
-                                    t.correctiveActionFlag ?? "Coaching",
-                                })
-                              }
-                              disabled={!qaMutationAllowed}
-                              className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100 transition"
-                            >
-                              Reopen Thread
-                            </button>
+
+                            <div className="flex items-center gap-1.5">
+                              {t.ticketStatus !== "Validated" &&
+                                t.qaValidationStatus !==
+                                  "Validated & Closed" && (
+                                  <button
+                                    type="button"
+                                    id={`action-intervention-${t.ticketId}`}
+                                    disabled={!qaMutationAllowed}
+                                    onClick={() => {
+                                      setInterventionTargetId(t.ticketId);
+                                      setInterventionNotes(
+                                        t.interventionNotes || ""
+                                      );
+                                    }}
+                                    className="rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 transition disabled:cursor-not-allowed disabled:opacity-45"
+                                  >
+                                    Intervention
+                                  </button>
+                                )}
+                              <button
+                                type="button"
+                                id={`action-reopen-${t.ticketId}`}
+                                disabled={!qaMutationAllowed}
+                                onClick={() =>
+                                  setReopenTarget({
+                                    ticketId: t.ticketId,
+                                    account: t.account,
+                                    agentName: t.agentName,
+                                    agentId: t.agentId,
+                                    issueCategory: t.issueCategory,
+                                    priorityLevel: t.priorityLevel,
+                                    ticketStatus: t.ticketStatus,
+                                    occurrenceNumber: t.occurrenceNumber ?? 1,
+                                    correctiveActionFlag:
+                                      t.correctiveActionFlag ?? "Coaching",
+                                  })
+                                }
+                                className="rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 transition disabled:cursor-not-allowed disabled:opacity-45"
+                              >
+                                Reopen
+                              </button>
+                            </div>
                           </div>
                         </td>
                       </tr>
@@ -1811,6 +1780,7 @@ function DashboardIntakePageContent() {
               </table>
             </div>
           )}
+
           {validationTargetTicket && (
             <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
               <div className="flex items-center justify-between gap-3">
@@ -1819,7 +1789,8 @@ function DashboardIntakePageContent() {
                     Validate Coaching Log — {validationTargetTicket.ticketId}
                   </p>
                   <p className="mt-0.5 text-xs text-slate-600">
-                    Choose post-validation action and notify the assigned Trainer.
+                    Choose post-validation action and notify the assigned
+                    Trainer.
                   </p>
                 </div>
                 <button
@@ -1884,6 +1855,7 @@ function DashboardIntakePageContent() {
               </button>
             </div>
           )}
+
           {interventionTargetId &&
             (() => {
               const targetTicket = tickets.find(
@@ -1915,16 +1887,19 @@ function DashboardIntakePageContent() {
                   <textarea
                     rows={3}
                     value={interventionNotes}
-                    disabled={!canQaSpecialistMutateTicket({
-                      isReadOnlyFromPulse:
-                        isReadOnlyTicket && focusedTicketId === targetTicket.ticketId,
-                      hasAccountAccess: canAccessAccount(
-                        targetTicket.account,
-                        allowedAccounts
-                      ),
-                      roleCategory: activeOperator?.role_category,
-                      jobTitle: activeOperator?.job_title,
-                    })}
+                    disabled={
+                      !canQaSpecialistMutateTicket({
+                        isReadOnlyFromPulse:
+                          isReadOnlyTicket &&
+                          focusedTicketId === targetTicket.ticketId,
+                        hasAccountAccess: canAccessAccount(
+                          targetTicket.account,
+                          allowedAccounts
+                        ),
+                        roleCategory: activeOperator?.role_category,
+                        jobTitle: activeOperator?.job_title,
+                      })
+                    }
                     onChange={(event) =>
                       setInterventionNotes(event.target.value)
                     }
