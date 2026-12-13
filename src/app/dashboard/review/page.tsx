@@ -6,7 +6,14 @@ import { createClient } from "@/lib/supabase/client";
 import { useActiveOperator } from "@/components/ActiveOperatorProvider";
 import { resolveDisplayRoleTitle } from "@/lib/accountScope";
 import {
+  ACCOUNT_DIRECTORY,
+  QA_ROSTER,
+  resolveAccountRecipients,
+} from "@/lib/accountDirectory";
+import { notifyPulseEvent, type PulseMentionTarget } from "@/lib/notifyLoop";
+import {
   CoachingLogForReview,
+  ManagerReviewMeta,
   ManagerReviewPanel,
 } from "@/components/ManagerReviewPanel";
 import {
@@ -18,19 +25,24 @@ import {
   exportTrainerSlaToPdf,
 } from "@/lib/exportLogs";
 
-type DatePeriodFilter = "all" | "week" | "month" | "year";
-
 interface TicketSlaSource {
   ticket_id: string;
   account: string;
+  account_code?: string | null;
   agent_name: string;
+  agent_id?: string | null;
   priority_level: string;
   ticket_status: string;
+  issue_category?: string | null;
+  trigger_source?: string | null;
+  qa_notes?: string | null;
+  qa_name?: string | null;
+  created_by_name?: string | null;
+  assigned_trainer_name?: string | null;
   ack_due_at: string | null;
   intervention_due_at: string | null;
   acknowledged_at: string | null;
   escalation_stage: string | null;
-  created_at?: string | null;
   occurrence_number?: number | null;
   reopened_count?: number | null;
   intervention_required?: boolean | null;
@@ -39,7 +51,6 @@ interface TicketSlaSource {
 interface InterventionCountRow {
   ticket_id: string;
   entry_type?: string | null;
-  created_at?: string | null;
 }
 
 const TRAINING_MANAGEMENT_EMAILS = new Set([
@@ -48,31 +59,81 @@ const TRAINING_MANAGEMENT_EMAILS = new Set([
   "mark.ignacio@gicf.ph",
 ]);
 
-function isWithinPeriod(
-  dateInput: string | null | undefined,
-  period: DatePeriodFilter
-): boolean {
-  if (period === "all") return true;
-  if (!dateInput) return false;
-  const parsed = new Date(dateInput);
-  if (Number.isNaN(parsed.getTime())) return false;
+const ACCOUNT_CANONICAL_NAMES: Record<string, string> = {
+  phc: "PhilCare",
+  philcare: "PhilCare",
+  laz: "Lazada PSC",
+  "laz-psc": "Lazada PSC",
+  "lazada psc": "Lazada PSC",
+  wtsn: "Watsons",
+  watsons: "Watsons",
+  hw: "Healthway",
+  healthway: "Healthway",
+  spavi: "SPAVI",
+  amber: "Amber",
+  amc: "AMC",
+  miravia: "Miravia",
+  sroci: "Sroci",
+  tmc: "TMC",
+  yakap: "Yakap",
+  collections: "Collections",
+};
 
-  const now = new Date();
-  if (period === "week") {
-    const sevenDaysAgo = new Date(now);
-    sevenDaysAgo.setDate(now.getDate() - 7);
-    return parsed >= sevenDaysAgo;
+function normalizeDisplayAccount(raw?: string | null): string {
+  const cleaned = (raw || "").trim();
+  if (!cleaned) return "General";
+  return ACCOUNT_CANONICAL_NAMES[cleaned.toLowerCase()] || cleaned;
+}
+
+function buildRoleMentions(
+  accountLabel: string,
+  trainerName: string,
+  qaName: string
+): PulseMentionTarget[] {
+  const canonical = normalizeDisplayAccount(accountLabel);
+  const acctEntry = ACCOUNT_DIRECTORY.find(
+    (e) => e.account.toLowerCase() === canonical.toLowerCase()
+  );
+  const rosterQa = QA_ROSTER.filter((q) =>
+    q.accounts.some(
+      (a) =>
+        a.toLowerCase() === canonical.toLowerCase() ||
+        a.toLowerCase().includes(canonical.toLowerCase())
+    )
+  );
+
+  const mentions: PulseMentionTarget[] = [
+    {
+      name: trainerName || acctEntry?.trainerName || `${canonical} Trainer`,
+      email: acctEntry?.trainerEmail,
+      role: "trainer",
+    },
+  ];
+
+  if (rosterQa.length > 0) {
+    for (const q of rosterQa) {
+      mentions.push({
+        name: q.name,
+        email: q.email,
+        role: "qa",
+      });
+    }
+  } else if (acctEntry?.qaEmails && acctEntry.qaEmails.length > 0) {
+    for (const qEmail of acctEntry.qaEmails) {
+      mentions.push({
+        name: qEmail,
+        email: qEmail,
+        role: "qa",
+      });
+    }
+  } else if (qaName && qaName !== "Assigned QA") {
+    mentions.push({
+      name: qaName,
+      role: "qa",
+    });
   }
-  if (period === "month") {
-    return (
-      parsed.getFullYear() === now.getFullYear() &&
-      parsed.getMonth() === now.getMonth()
-    );
-  }
-  if (period === "year") {
-    return parsed.getFullYear() === now.getFullYear();
-  }
-  return true;
+
+  return mentions;
 }
 
 function computeAckSla(
@@ -133,15 +194,12 @@ export default function DashboardReviewPage() {
 
   const [displayName, setDisplayName] = useState("Training Manager");
   const [roleLabel, setRoleLabel] = useState("Training Manager");
-  const [logs, setLogs] = useState<
-    (CoachingLogForReview & { created_at?: string | null })[]
-  >([]);
+  const [logs, setLogs] = useState<CoachingLogForReview[]>([]);
   const [tickets, setTickets] = useState<TicketSlaSource[]>([]);
   const [interventionRows, setInterventionRows] = useState<
     InterventionCountRow[]
   >([]);
   const [scopeMode, setScopeMode] = useState<"mine" | "all">("all");
-  const [datePeriod, setDatePeriod] = useState<DatePeriodFilter>("all");
   const [nowMs, setNowMs] = useState<number>(0);
   const [loading, setLoading] = useState(true);
 
@@ -214,16 +272,13 @@ export default function DashboardReviewPage() {
         .order("created_at", { ascending: false }),
     ]);
 
-    setLogs(
-      ((logsData as (CoachingLogForReview & { created_at?: string | null })[]) ||
-        [])
-    );
+    setLogs((logsData as CoachingLogForReview[]) || []);
     setTickets((ticketsData as TicketSlaSource[]) || []);
 
     try {
       const { data: intData } = await supabase
         .from("qa_intervention_logs")
-        .select("ticket_id, entry_type, created_at");
+        .select("ticket_id, entry_type");
       setInterventionRows((intData as InterventionCountRow[]) || []);
     } catch {
       setInterventionRows([]);
@@ -237,31 +292,135 @@ export default function DashboardReviewPage() {
     void loadReviewData();
   }, [loadReviewData]);
 
+  const ticketMetaById = useMemo(() => {
+    const map: Record<string, ManagerReviewMeta> = {};
+    for (const t of tickets) {
+      const canonicalAcct = normalizeDisplayAccount(
+        t.account_code || t.account
+      );
+      const acctDirectoryEntry = ACCOUNT_DIRECTORY.find(
+        (e) => e.account.toLowerCase() === canonicalAcct.toLowerCase()
+      );
+      const rosterQa = QA_ROSTER.filter((q) =>
+        q.accounts.some(
+          (a) =>
+            a.toLowerCase() === canonicalAcct.toLowerCase() ||
+            a.toLowerCase().includes(canonicalAcct.toLowerCase())
+        )
+      );
+      const resolvedQaName =
+        t.qa_name ||
+        t.created_by_name ||
+        (rosterQa.length > 0
+          ? rosterQa.map((q) => `${q.name} (${q.email})`).join(", ")
+          : acctDirectoryEntry?.qaEmails.join(", ") || "Assigned QA");
+
+      map[t.ticket_id] = {
+        trainerName:
+          t.assigned_trainer_name ||
+          acctDirectoryEntry?.trainerName ||
+          undefined,
+        qaName: resolvedQaName,
+        account: canonicalAcct,
+        agentName: t.agent_name || "Agent",
+        agentId: t.agent_id || "",
+        priorityLevel: t.priority_level || "Medium",
+        ticketStatus: t.ticket_status || "Open",
+        issueCategory: t.issue_category || "Process Error",
+        triggerSource: t.trigger_source || "QA Audit",
+        qaNotes: t.qa_notes || "—",
+      };
+    }
+    return map;
+  }, [tickets]);
+
   const handleReviewSaved = async (
     updated: CoachingLogForReview,
-    notificationMessage?: string
+    notificationMessage?: string,
+    meta?: ManagerReviewMeta
   ) => {
     setLogs((prev) =>
-      prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
+      prev.map((item) => (item.id === updated.id ? updated : item))
     );
 
-    if (notificationMessage) {
-      try {
-        await supabase.from("qa_notifications").insert({
+    const actor = activeOperator?.full_name || displayName;
+    const resolvedMeta = meta || ticketMetaById[updated.ticket_id] || {};
+    const accountLabel = normalizeDisplayAccount(
+      updated.account || updated.account_code || resolvedMeta.account
+    );
+    const { trainerName: directoryTrainer } = resolveAccountRecipients(
+      accountLabel
+    );
+    const trainerLabel =
+      updated.trainer_name ||
+      resolvedMeta.trainerName ||
+      directoryTrainer ||
+      "Assigned Trainer";
+    const qaLabel = resolvedMeta.qaName || "Assigned QA";
+    const mentions = buildRoleMentions(accountLabel, trainerLabel, qaLabel);
+
+    const enrichedMessage = notificationMessage
+      ? `${notificationMessage} · Assigned Trainer: ${trainerLabel} · Assigned QA: ${qaLabel}`
+      : `Coaching review "${updated.review_status || "Updated"}" for ${updated.ticket_id} by ${actor} · Assigned Trainer: ${trainerLabel} · Assigned QA: ${qaLabel}`;
+
+    try {
+      await supabase.from("qa_notifications").insert([
+        {
           ticket_id: updated.ticket_id,
           coaching_status: updated.review_status,
-          message: notificationMessage,
+          message: enrichedMessage,
           target_role: "trainer",
-          actor_name: activeOperator?.full_name || displayName,
+          actor_name: actor,
           is_read: false,
-        });
-      } catch {
-        // Non-blocking notification insert
-      }
+        },
+        {
+          ticket_id: updated.ticket_id,
+          coaching_status: updated.review_status,
+          message: enrichedMessage,
+          target_role: "qa",
+          actor_name: actor,
+          is_read: false,
+        },
+      ]);
+    } catch {
+      // Non-blocking notification insert
+    }
+
+    try {
+      await notifyPulseEvent({
+        eventType: "manager_review",
+        ticketId: updated.ticket_id,
+        account: accountLabel,
+        agentName: resolvedMeta.agentName || "Agent",
+        agentId: resolvedMeta.agentId,
+        priorityLevel: resolvedMeta.priorityLevel,
+        actorName: actor,
+        actorRole: roleLabel,
+        mentions,
+        headline: `Coaching Review: ${updated.review_status || "Updated"} (${updated.ticket_id}) — ${accountLabel}`,
+        summary: enrichedMessage,
+        details: {
+          Decision: updated.review_status || "Updated",
+          Reviewer: `${actor} (${roleLabel})`,
+          "Assigned Trainer": trainerLabel,
+          "Assigned QA": qaLabel,
+          "Message / Polish Notes": updated.polish_suggestions || "—",
+          "Follow-Up Required": updated.follow_up_required
+            ? `Yes — ${updated.follow_up_details || "Required"}`
+            : "No",
+        },
+        targetPath: "/dashboard/coaching",
+        actionButtonLabel:
+          updated.review_status === "Approved"
+            ? "Close / Submit Ticket in Pulse"
+            : "Redo / Revise Coaching Log in Pulse",
+      });
+    } catch {
+      // Non-blocking webhook notification
     }
   };
 
-  const scopeFilteredLogs = useMemo(() => {
+  const visibleLogs = useMemo(() => {
     if (scopeMode === "all") return logs;
     const lowerName = (activeOperator?.full_name || displayName)
       .trim()
@@ -271,38 +430,11 @@ export default function DashboardReviewPage() {
     );
   }, [logs, scopeMode, activeOperator?.full_name, displayName]);
 
-  const visibleLogs = useMemo(() => {
-    return scopeFilteredLogs.filter((l) =>
-      isWithinPeriod(
-        l.coaching_date || l.reviewed_at || l.created_at,
-        datePeriod
-      )
-    );
-  }, [scopeFilteredLogs, datePeriod]);
-
   const visibleTickets = useMemo(() => {
-    const baseTickets =
-      scopeMode === "all"
-        ? tickets
-        : tickets.filter((t) =>
-            scopeFilteredLogs.some((l) => l.ticket_id === t.ticket_id)
-          );
-
-    if (datePeriod === "all") return baseTickets;
-
-    const matchingLogTicketIds = new Set(visibleLogs.map((l) => l.ticket_id));
-    return baseTickets.filter(
-      (t) =>
-        isWithinPeriod(t.created_at || t.acknowledged_at, datePeriod) ||
-        matchingLogTicketIds.has(t.ticket_id)
-    );
-  }, [tickets, scopeMode, scopeFilteredLogs, datePeriod, visibleLogs]);
-
-  const filteredInterventionRows = useMemo(() => {
-    return interventionRows.filter((row) =>
-      isWithinPeriod(row.created_at, datePeriod)
-    );
-  }, [interventionRows, datePeriod]);
+    if (scopeMode === "all") return tickets;
+    const allowedTicketIds = new Set(visibleLogs.map((l) => l.ticket_id));
+    return tickets.filter((t) => allowedTicketIds.has(t.ticket_id));
+  }, [tickets, visibleLogs, scopeMode]);
 
   const summaryStats = useMemo(() => {
     let open = 0;
@@ -338,7 +470,7 @@ export default function DashboardReviewPage() {
       }
     }
 
-    for (const row of filteredInterventionRows) {
+    for (const row of interventionRows) {
       const entryType = (row.entry_type || "").toUpperCase();
       if (entryType.includes("INTERVENTION")) {
         interventionCount = Math.max(interventionCount, 1);
@@ -363,7 +495,7 @@ export default function DashboardReviewPage() {
       interventionCount,
       followUpCount,
     };
-  }, [visibleTickets, filteredInterventionRows, visibleLogs]);
+  }, [visibleTickets, interventionRows, visibleLogs]);
 
   const coachingExportRows: CoachingExportRow[] = useMemo(
     () =>
@@ -439,7 +571,6 @@ export default function DashboardReviewPage() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
-        {/* Active Session Header */}
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
             Active Session
@@ -453,48 +584,31 @@ export default function DashboardReviewPage() {
           </p>
         </section>
 
-        {/* Scope Switcher + Period Filter + Summary Counters */}
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1">
-                <button
-                  type="button"
-                  onClick={() => setScopeMode("mine")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    scopeMode === "mine"
-                      ? "bg-white text-indigo-700 shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  My Reviewed Logs
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScopeMode("all")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    scopeMode === "all"
-                      ? "bg-white text-indigo-700 shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  All Account Logs
-                </button>
-              </div>
-
-              <select
-                aria-label="Filter logs and summary by date period"
-                value={datePeriod}
-                onChange={(e) =>
-                  setDatePeriod(e.target.value as DatePeriodFilter)
-                }
-                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-2xs"
+            <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => setScopeMode("mine")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  scopeMode === "mine"
+                    ? "bg-white text-indigo-700 shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
               >
-                <option value="all">All Time</option>
-                <option value="week">This Week</option>
-                <option value="month">This Month</option>
-                <option value="year">This Year</option>
-              </select>
+                My Reviewed Logs
+              </button>
+              <button
+                type="button"
+                onClick={() => setScopeMode("all")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  scopeMode === "all"
+                    ? "bg-white text-indigo-700 shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                All Account Logs
+              </button>
             </div>
 
             <span className="text-xs text-slate-500">
@@ -534,7 +648,6 @@ export default function DashboardReviewPage() {
           </section>
         </div>
 
-        {/* Trainer SLA Compliance Report */}
         <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
           <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0 flex-1">
@@ -605,7 +718,7 @@ export default function DashboardReviewPage() {
             </p>
           ) : trainerSlaRows.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 py-8 text-center text-sm text-slate-500">
-              No QA tickets available for SLA tracking in this period.
+              No QA tickets available for SLA tracking yet.
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -665,7 +778,6 @@ export default function DashboardReviewPage() {
           )}
         </section>
 
-        {/* Coaching Log Reviews + Export Controls */}
         <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
           <div className="mb-6 flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0 flex-1">
@@ -710,6 +822,7 @@ export default function DashboardReviewPage() {
               logs={visibleLogs}
               reviewerName={activeReviewerName}
               reviewerRole={roleLabel}
+              ticketMetaById={ticketMetaById}
               onReviewSaved={handleReviewSaved}
             />
           )}
