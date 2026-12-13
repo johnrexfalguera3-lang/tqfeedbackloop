@@ -454,6 +454,7 @@ export function NelsonQaTeamLeaderWorkspace() {
       const cleanDetail = String(detail ?? "");
       const cleanStatus = String(actionStatus ?? "");
       const cleanPath = String(targetPath ?? "/dashboard/intake");
+      const qaNotesText = String(ticket.qaNotes ?? "").trim();
 
       try {
         await supabase.from("qa_notifications").insert({
@@ -493,8 +494,16 @@ export function NelsonQaTeamLeaderWorkspace() {
             recipientName: trainerInfo.name,
             recipientEmail: trainerInfo.email || undefined,
             statusLabel: cleanStatus,
-            summary: cleanTitle,
-            details: cleanDetail,
+            headline: cleanTitle,
+            summary: cleanDetail,
+            comments: qaNotesText
+              ? `${cleanDetail} · QA Notes: ${qaNotesText}`
+              : cleanDetail,
+            qaNotes: qaNotesText,
+            details: {
+              Remarks: cleanDetail,
+              ...(qaNotesText ? { "QA Notes": qaNotesText } : {}),
+            },
             actionUrl: cleanPath,
           }),
         });
@@ -1562,7 +1571,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         ticket: row,
         eventType: "ticket_created",
         title: `${row.ticketId} · New Audit Ticket (${row.agentName})`,
-        detail: `${row.issueCategory} (${row.priorityLevel}) · Status: ${row.ticketStatus}`,
+        detail: `${row.issueCategory} (${row.priorityLevel}) · Status: ${row.ticketStatus}${row.qaNotes ? ` · QA Notes: ${row.qaNotes}` : ""}`,
         actionStatus: row.ticketStatus,
         targetPath: `/dashboard/intake?ticket=${encodeURIComponent(
           row.ticketId

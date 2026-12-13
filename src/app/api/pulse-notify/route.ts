@@ -88,6 +88,7 @@ export async function POST(req: NextRequest) {
   const actorRole = toStr(body.actorRole);
   const eventType = toStr(body.eventType);
   const statusLabel = toStr(body.statusLabel);
+  const qaNotes = toStr(body.qaNotes);
   const actionUrl = resolveTargetUrl(req, body);
 
   const extraFacts: Array<{ title: string; value: string }> = [];
@@ -102,6 +103,15 @@ export async function POST(req: NextRequest) {
         if (cleanV) {
           extraFacts.push({ title: toStr(k), value: cleanV });
         }
+      }
+    }
+
+    if (qaNotes) {
+      const hasQaNotesFact = extraFacts.some(
+        (fact) => fact.title.toLowerCase() === "qa notes"
+      );
+      if (!hasQaNotesFact) {
+        extraFacts.push({ title: "QA Notes", value: qaNotes });
       }
     }
   }
@@ -196,6 +206,7 @@ export async function POST(req: NextRequest) {
       ok: true,
       skipped: true,
       teamsSent: false,
+      teamsError: "TEAMS_TQ_FEEDBACK_WEBHOOK_URL is not configured",
       actionUrl,
     });
   }
@@ -209,29 +220,29 @@ export async function POST(req: NextRequest) {
 
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
-      return NextResponse.json(
-        {
-          ok: false,
-          teamsSent: false,
-          error: `Teams webhook error (${res.status}): ${errText || res.statusText}`,
-        },
-        { status: 502 }
-      );
+      const teamsError = `Teams webhook error (${res.status}): ${errText || res.statusText}`;
+      return NextResponse.json({
+        ok: false,
+        teamsSent: false,
+        teamsError,
+        actionUrl,
+      });
     }
 
     return NextResponse.json({
       ok: true,
       teamsSent: true,
+      teamsError: null,
       actionUrl,
     });
   } catch (err) {
-    return NextResponse.json(
-      {
-        ok: false,
-        teamsSent: false,
-        error: err instanceof Error ? err.message : "Failed to post to Teams webhook",
-      },
-      { status: 502 }
-    );
+    const teamsError =
+      err instanceof Error ? err.message : "Failed to post to Teams webhook";
+    return NextResponse.json({
+      ok: false,
+      teamsSent: false,
+      teamsError,
+      actionUrl,
+    });
   }
 }
