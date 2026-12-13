@@ -48,7 +48,13 @@ import {
   computeCoordinatingCounts,
   matchesQaSpecialist,
 } from "@/lib/philcareWorkflow";
-import { NelsonQaTeamLeaderWorkspace } from "@/components/NelsonQaTeamLeaderWorkspace";
+import {
+  NelsonQaTeamLeaderWorkspace,
+  REASON_ICON_META,
+  StatusReasonIcon,
+  inferReasonCodeFromTicket,
+  type ReasonIconCode,
+} from "@/components/NelsonQaTeamLeaderWorkspace";
 import {
   evaluateOpenInPulseAccess,
   canQaSpecialistMutateTicket,
@@ -176,29 +182,6 @@ function statusBadgeClass(status: TicketStatus) {
   return "bg-slate-100 text-slate-700 border-slate-200";
 }
 
-function inferPendingReason(
-  ticket: QaAuditTicket,
-  trainerStatusMap: Record<string, "VACATION_LEAVE" | "UNAVAILABLE">
-): "PENDING_ACK" | "VACATION_LEAVE" | "ABSENT" | "UNAVAILABLE" | null {
-  const status = ticket.ticketStatus.toLowerCase();
-  if (status === "closed" || status === "validated") return null;
-  const accountStatus =
-    trainerStatusMap[ticket.account.trim().toLowerCase()];
-  if (accountStatus) return accountStatus;
-  if (
-    ticket.agentAcknowledgedAt ||
-    status.includes("acknowledged") ||
-    status.includes("progress")
-  ) {
-    return null;
-  }
-  const createdMs = new Date(ticket.createdAt).getTime();
-  if (!Number.isNaN(createdMs) && Date.now() - createdMs >= 24 * 60 * 60 * 1000) {
-    return "ABSENT";
-  }
-  return "PENDING_ACK";
-}
-
 function DashboardIntakePageContent() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
@@ -225,7 +208,6 @@ function DashboardIntakePageContent() {
   const [resetMessage, setResetMessage] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState<string>("qatestuser");
   const operatorName = activeOperator?.full_name || displayName;
-  const [roleLabel, setRoleLabel] = useState<string>("QA");
   const [agentProfileOpen, setAgentProfileOpen] = useState(false);
   const [selectedProfileAgentId, setSelectedProfileAgentId] =
     useState<string | null>(null);
@@ -441,18 +423,6 @@ function DashboardIntakePageContent() {
 
     const fallbackName = user.email ? user.email.split("@")[0] : "qatestuser";
     setDisplayName(profile?.full_name || fallbackName);
-    if (profile?.role) {
-      const r = profile.role.toLowerCase().trim();
-      setRoleLabel(
-        r === "qa_team_leader"
-          ? "QA Team Leader"
-          : r === "qa_specialist"
-            ? "QA Specialist"
-            : r === "qa"
-              ? "QA"
-              : profile.role.toUpperCase()
-      );
-    }
 
     let ticketQuery = supabase
       .from("qa_audit_tickets")
@@ -1196,10 +1166,6 @@ function DashboardIntakePageContent() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-            <span className="text-xs font-medium text-slate-500">Role:</span>
-            <span className="inline-flex items-center rounded-md bg-indigo-50 border border-indigo-200 px-2.5 py-1 text-xs font-semibold uppercase tracking-wide text-indigo-700">
-              {roleLabel}
-            </span>
             {/* Team Leader reset controls are rendered in the dedicated leadership workspace. */}
             {false && resetAllowed && !confirmReset && (
               <button
@@ -1485,7 +1451,14 @@ function DashboardIntakePageContent() {
                       roleCategory: activeOperator?.role_category,
                       jobTitle: activeOperator?.job_title,
                     });
-                    const pendingReason = inferPendingReason(t, trainerStatusMap);
+                    const reasonCode: ReasonIconCode =
+                      inferReasonCodeFromTicket({
+                        ticketStatus: t.ticketStatus,
+                        createdAt: t.createdAt,
+                        agentAcknowledgedAt: t.agentAcknowledgedAt,
+                        trainerStatusMap,
+                        trainerCandidates: [t.account],
+                      });
                     return (
                       <tr
                         key={t.ticketId}
@@ -1561,37 +1534,18 @@ function DashboardIntakePageContent() {
                             >
                               {t.ticketStatus}
                             </span>
-                            {pendingReason && (
-                              <span
-                                title={
-                                  pendingReason === "ABSENT"
-                                    ? "Assigned trainer absent / unresponsive"
-                                    : pendingReason === "VACATION_LEAVE"
-                                      ? "Assigned trainer on vacation leave"
-                                      : pendingReason === "UNAVAILABLE"
-                                        ? "Assigned trainer unavailable"
-                                        : "Pending acknowledgement or coaching log"
-                                }
-                                aria-label={pendingReason}
-                                className={`inline-flex h-6 w-6 items-center justify-center rounded-full border text-[9px] font-black ${
-                                  pendingReason === "ABSENT"
-                                    ? "border-rose-300 bg-rose-50 text-rose-700"
-                                    : pendingReason === "VACATION_LEAVE"
-                                      ? "border-sky-300 bg-sky-50 text-sky-700"
-                                      : pendingReason === "UNAVAILABLE"
-                                        ? "border-violet-300 bg-violet-50 text-violet-700"
-                                        : "border-amber-300 bg-amber-50 text-amber-700"
-                                }`}
-                              >
-                                {pendingReason === "ABSENT"
-                                  ? "A"
-                                  : pendingReason === "VACATION_LEAVE"
-                                    ? "V"
-                                    : pendingReason === "UNAVAILABLE"
-                                      ? "U"
-                                      : "P"}
-                              </span>
-                            )}
+                            {(() => {
+                              const meta = REASON_ICON_META[reasonCode];
+                              return (
+                                <span
+                                  title={`${meta.label} — ${meta.description}`}
+                                  aria-label={reasonCode}
+                                  className={`inline-flex h-7 w-7 items-center justify-center rounded-full border ${meta.badgeClass}`}
+                                >
+                                  <StatusReasonIcon code={reasonCode} />
+                                </span>
+                              );
+                            })()}
                           </div>
                         </td>
                         <td className="px-4 py-3.5 whitespace-nowrap text-xs">

@@ -37,21 +37,21 @@ const CODE_TO_ACCOUNT_MAP: Record<string, AccountName> = {
   MRV: "Miravia",
 };
 
-type ReasonIconCode =
+export type ReasonIconCode =
   | "PENDING_ACK"
   | "ACKNOWLEDGED"
   | "VACATION_LEAVE"
   | "ABSENT"
   | "UNAVAILABLE";
 
-interface ReasonIconMeta {
+export interface ReasonIconMeta {
   code: ReasonIconCode;
   label: string;
   description: string;
   badgeClass: string;
 }
 
-const REASON_ICON_META: Record<ReasonIconCode, ReasonIconMeta> = {
+export const REASON_ICON_META: Record<ReasonIconCode, ReasonIconMeta> = {
   PENDING_ACK: {
     code: "PENDING_ACK",
     label: "Pending Acknowledgement / Log",
@@ -89,7 +89,7 @@ const REASON_ICON_META: Record<ReasonIconCode, ReasonIconMeta> = {
   },
 };
 
-function StatusReasonIcon({
+export function StatusReasonIcon({
   code,
   className = "h-3.5 w-3.5",
 }: {
@@ -250,7 +250,7 @@ function getTatSummary(priority: string): { ack: string; intervention: string } 
   return { ack: g.ackTat, intervention: g.interventionTat };
 }
 
-function inferReasonCodeFromTicket(params: {
+export function inferReasonCodeFromTicket(params: {
   ticketStatus: string;
   createdAt: string;
   agentAcknowledgedAt?: string | null;

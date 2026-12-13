@@ -78,7 +78,6 @@ export function QaAuditIntakeForm({
   const [callReference, setCallReference] = useState("");
   const [qaNotes, setQaNotes] = useState("");
   const [ticketStatus, setTicketStatus] = useState<TicketStatus>("Open");
-  const [unclosedReason, setUnclosedReason] = useState("");
   const [lastCreatedId, setLastCreatedId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -117,7 +116,7 @@ export function QaAuditIntakeForm({
         callReference: callReference.trim() || "N/A",
         qaNotes: qaNotes.trim(),
         ticketStatus,
-        unclosedReason: ticketStatus !== "Closed" ? unclosedReason.trim() : "",
+        unclosedReason: "",
       });
 
       if (created?.ticketId) {
@@ -128,7 +127,6 @@ export function QaAuditIntakeForm({
       setAgentId("");
       setCallReference("");
       setQaNotes("");
-      setUnclosedReason("");
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Failed to save ticket."
@@ -349,22 +347,6 @@ export function QaAuditIntakeForm({
         </p>
       </div>
 
-      {/* Conditional Unclosed / Pending Reason */}
-      {ticketStatus !== "Closed" && (
-        <div>
-          <label htmlFor="unclosedReason" className={labelClass}>
-            Unclosed / Pending Reason
-          </label>
-          <input
-            id="unclosedReason"
-            type="text"
-            value={unclosedReason}
-            onChange={(e) => setUnclosedReason(e.target.value)}
-            placeholder="Reason ticket is still open (for TAT tracking)"
-            className={inputClass}
-          />
-        </div>
-      )}
 
       {/* Call Reference */}
       <div>
