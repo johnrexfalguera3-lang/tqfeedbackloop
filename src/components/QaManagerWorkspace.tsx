@@ -9,6 +9,7 @@ import {
   type QaAssignedMember,
 } from "@/components/QaAccountsCoverageCard";
 import { UniversalNotificationBell } from "@/components/UniversalNotificationBell";
+import type { UniversalActivityNotification } from "@/components/UniversalNotificationBell";
 
 function normalizeManagerAccount(raw?: string | null): string {
   const cleaned = (raw || "").trim().toLowerCase();
@@ -276,6 +277,56 @@ export function QaManagerWorkspace({
       (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
     );
   }, [audits]);
+
+  const managerActivities = useMemo<UniversalActivityNotification[]>(
+    () => [
+      ...sortedAudits.map((item): UniversalActivityNotification => {
+        const status = item.ticket_status || "Open";
+        const category =
+          status.toLowerCase().includes("reopen")
+            ? "Reopen"
+            : status.toLowerCase().includes("closed") ||
+                status.toLowerCase().includes("validated")
+              ? "Coaching Update"
+              : item.priority_level === "High"
+                ? "Request / Update"
+                : "Audit Created";
+        return {
+          id: `manager-audit-${item.id}`,
+          ticketId: item.ticket_id,
+          account: item.account,
+          actorName: item.qa_name,
+          actorRole: item.qa_role || "QA",
+          category,
+          title: `${item.ticket_id} · ${item.priority_level} Priority`,
+          detail: `${status} · ${item.finding_category}`,
+          createdAt: item.created_at,
+          targetPath: "/dashboard/intake",
+          source: "ticket",
+        };
+      }),
+      ...coachingLogs.map((item, index): UniversalActivityNotification => {
+        const status = item.coaching_status || "Coaching Update";
+        return {
+          id: `manager-log-${item.id || index}`,
+          ticketId: item.ticket_id || item.id,
+          account: item.account || "Account",
+          actorName: item.trainer_name || item.qa_name || "Trainer",
+          actorRole: "Trainer",
+          category: "Coaching Update",
+          title: `${item.ticket_id || item.id} · Coaching Update`,
+          detail: `${status} · ${item.summary || "Trainer coaching log updated"}`,
+          createdAt: item.created_at || new Date(0).toISOString(),
+          targetPath: "/dashboard/intake",
+          source: "notification",
+        };
+      }),
+    ].sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    ),
+    [sortedAudits, coachingLogs]
+  );
 
   const [logAccountFilter, setLogAccountFilter] = useState<string>("ALL");
   const [logStatusFilter, setLogStatusFilter] = useState<string>("ALL");
@@ -671,7 +722,10 @@ export function QaManagerWorkspace({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <UniversalNotificationBell />
+          <UniversalNotificationBell
+            activities={managerActivities}
+            managerOnly
+          />
         </div>
       </section>
 

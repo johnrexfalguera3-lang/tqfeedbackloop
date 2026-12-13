@@ -26,10 +26,37 @@ export interface UniversalActivityNotification {
   source?: "notification" | "ticket";
 }
 
-interface UniversalNotificationBellProps {
+export interface UniversalNotificationBellProps {
   activities?: UniversalActivityNotification[];
   defaultPath?: string;
   onSelectActivity?: (item: UniversalActivityNotification) => void;
+  managerOnly?: boolean;
+}
+
+function isQaManagerRelevantItem(
+  item: UniversalActivityNotification
+): boolean {
+  const combined =
+    `${item.category} ${item.title} ${item.detail} ${item.actorRole || ""}`.toLowerCase();
+  const relevantKeywords = [
+    "approved",
+    "declined",
+    "update requested",
+    "escalat",
+    "training supervisor",
+    "senior training manager",
+    "abandon",
+    "archive",
+    "tat",
+    "overdue",
+    "breach",
+    "reopen",
+    "closed",
+    "high priority",
+    "high",
+    "urgent",
+  ];
+  return relevantKeywords.some((keyword) => combined.includes(keyword));
 }
 
 function BellIcon({ className = "h-4 w-4" }: { className?: string }) {
@@ -54,6 +81,7 @@ export function UniversalNotificationBell({
   activities = [],
   defaultPath = "/dashboard/intake",
   onSelectActivity,
+  managerOnly = false,
 }: UniversalNotificationBellProps) {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
@@ -103,6 +131,13 @@ export function UniversalNotificationBell({
 
   const [readIds, setReadIds] = useState<Set<string>>(() =>
     readPersistedIds()
+  );
+  const visibleActivities = useMemo(
+    () =>
+      managerOnly
+        ? activities.filter(isQaManagerRelevantItem)
+        : activities,
+    [activities, managerOnly]
   );
 
   useEffect(() => {
@@ -179,17 +214,17 @@ export function UniversalNotificationBell({
 
   const handleMarkAllRead = useCallback(async () => {
     const next = new Set(readPersistedIds());
-    activities.forEach((item) => next.add(item.id));
+    visibleActivities.forEach((item) => next.add(item.id));
     writePersistedIds(next);
     setReadIds(new Set(next));
     await Promise.all(
-      activities.map((item) => syncDatabaseReadState(item, true))
+      visibleActivities.map((item) => syncDatabaseReadState(item, true))
     );
-  }, [activities, readPersistedIds, syncDatabaseReadState, writePersistedIds]);
+  }, [readPersistedIds, syncDatabaseReadState, visibleActivities, writePersistedIds]);
 
   const unreadCount = useMemo(
-    () => activities.filter((item) => !readIds.has(item.id)).length,
-    [activities, readIds]
+    () => visibleActivities.filter((item) => !readIds.has(item.id)).length,
+    [visibleActivities, readIds]
   );
 
   const handleToggleRead = (
@@ -271,12 +306,12 @@ export function UniversalNotificationBell({
           </div>
 
           <div className="mt-2.5 max-h-72 space-y-2 overflow-y-auto pr-0.5">
-            {activities.length === 0 ? (
+            {visibleActivities.length === 0 ? (
               <p className="py-4 text-center text-xs text-slate-500">
                 No activity notifications yet.
               </p>
             ) : (
-              activities.map((item) => {
+              visibleActivities.map((item) => {
                 const isRead = readIds.has(item.id);
                 return (
                   <div
