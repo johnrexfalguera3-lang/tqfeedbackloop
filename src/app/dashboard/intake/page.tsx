@@ -257,7 +257,6 @@ function DashboardIntakePageContent() {
     const jobTitle = activeOperator?.job_title?.toLowerCase().trim() || "";
     if (
       normalizedProfileRole === "qa_team_leader" ||
-      normalizedProfileRole === "qa_manager" ||
       jobTitle.includes("qa team leader") ||
       jobTitle.includes("quality assurance team leader")
     ) {
@@ -786,6 +785,8 @@ function DashboardIntakePageContent() {
     comments: string
   ) => {
     const trimmedComments = comments.trim();
+    const nowIso = new Date().toISOString();
+    const actorName = activeOperator?.full_name || operatorName || "QA";
     const nextTicketStatus: TicketStatus =
       mode === "close_ticket"
         ? "Closed"
@@ -800,18 +801,55 @@ function DashboardIntakePageContent() {
           : "Validated";
     const interventionRequired = mode === "require_intervention";
 
-    const { error } = await supabase
+    const fullTicketPatch: Record<string, unknown> = {
+      ticket_status: nextTicketStatus,
+      qa_validated_at: nowIso,
+      qa_validated_by: actorName,
+      qa_validation_status: qaValidationStatus,
+      qa_validation_notes: trimmedComments || null,
+      intervention_required: interventionRequired,
+      intervention_notes: interventionRequired
+        ? trimmedComments || "Follow-up intervention required by QA."
+        : null,
+      qa_notified_at: nowIso,
+      last_qa_notification: `${qaValidationStatus} by ${actorName}${trimmedComments ? `: ${trimmedComments}` : ""}`,
+    };
+
+    let { error: ticketUpdateError } = await supabase
       .from("qa_audit_tickets")
-      .update({
-        ticket_status: nextTicketStatus,
-        qa_validation_status: qaValidationStatus,
-        intervention_required: interventionRequired,
-        intervention_notes: interventionRequired
-          ? trimmedComments || "Follow-up intervention required by QA."
-          : null,
-      })
+      .update(fullTicketPatch)
       .eq("ticket_id", ticket.ticketId);
-    if (error) return;
+
+    if (ticketUpdateError) {
+      const errorCode = String(
+        (ticketUpdateError as { code?: string }).code || ""
+      ).toUpperCase();
+      const errorMessage = ticketUpdateError.message.toLowerCase();
+      const isMissingColumnError =
+        errorCode === "42703" ||
+        errorCode === "PGRST204" ||
+        errorMessage.includes("column") ||
+        errorMessage.includes("could not find");
+
+      if (isMissingColumnError) {
+        const { error: fallbackError } = await supabase
+          .from("qa_audit_tickets")
+          .update({
+            ticket_status: nextTicketStatus,
+            qa_notified_at: nowIso,
+            last_qa_notification: `${qaValidationStatus} by ${actorName}${trimmedComments ? `: ${trimmedComments}` : ""}`,
+          })
+          .eq("ticket_id", ticket.ticketId);
+        ticketUpdateError = fallbackError;
+      }
+    }
+
+    if (ticketUpdateError) {
+      alert(
+        `Could not save validation for ${ticket.ticketId}: ${ticketUpdateError.message}`
+      );
+      return;
+    }
 
     const matchingLog = coachingLogs.find(
       (log) => log.ticket_id === ticket.ticketId
@@ -876,74 +914,83 @@ function DashboardIntakePageContent() {
       ? ` QA Comments: ${trimmedComments}`
       : "";
     const trainerMessage = `QA ${operatorName} ${actionSummary}.${commentSuffix}`;
-    const nowIso = new Date().toISOString();
 
-    await supabase.from("qa_notifications").insert([
-      {
-        ticket_id: ticket.ticketId,
-        coaching_status: nextTicketStatus,
-        target_role: "trainer",
-        actor_name: operatorName,
-        message: trainerMessage,
-        is_read: false,
-        created_at: nowIso,
-      },
-      ...(mode === "close_ticket"
-        ? [
-            {
-              ticket_id: ticket.ticketId,
-              coaching_status: "Closed",
-              target_role: "management",
-              actor_name: operatorName,
-              message: `QA ${operatorName} closed and validated ticket ${ticket.ticketId}.${commentSuffix}`,
-              is_read: false,
-              created_at: nowIso,
-            },
-          ]
-        : []),
-    ]);
-
-    await notifyPulseEvent({
-      eventType:
-        mode === "require_intervention"
-          ? "intervention_required"
-          : mode === "close_ticket"
-            ? "ticket_closed"
-            : "coaching_forwarded_to_qa",
-      ticketId: ticket.ticketId,
-      account: ticket.account,
-      agentName: ticket.agentName,
-      agentId: ticket.agentId,
-      priorityLevel: ticket.priorityLevel,
-      actorName: operatorName,
-      actorRole: "QA",
-      headline:
-        mode === "close_ticket"
-          ? `Ticket Validated & Closed (${ticket.ticketId}) — ${ticket.account}`
-          : mode === "require_intervention"
-            ? `Coaching Validated · Follow-Up Intervention (${ticket.ticketId})`
-            : `Coaching Log Validated (${ticket.ticketId}) — ${ticket.account}`,
-      summary: trainerMessage,
-      details: {
-        "QA Validation": qaValidationStatus,
-        "Ticket Status": nextTicketStatus,
-        "QA Comments": trimmedComments || "None provided",
-      },
-      targetPath:
-        mode === "require_intervention"
-          ? "/dashboard/coaching"
-          : "/dashboard/intake",
-      focusAction:
-        mode === "require_intervention" ? "intervention" : "validate",
-      actionButtonLabel:
-        mode === "require_intervention"
-          ? "Coordinate Intervention in Pulse"
-          : "View Validated Ticket in Pulse",
-    });
+    try {
+      await supabase.from("qa_notifications").insert([
+        {
+          ticket_id: ticket.ticketId,
+          coaching_status: nextTicketStatus,
+          target_role: "trainer",
+          actor_name: actorName,
+          message: trainerMessage,
+          is_read: false,
+          created_at: nowIso,
+        },
+        ...(mode === "close_ticket"
+          ? [
+              {
+                ticket_id: ticket.ticketId,
+                coaching_status: "Closed",
+                target_role: "management",
+                actor_name: actorName,
+                message: `QA ${actorName} closed and validated ticket ${ticket.ticketId}.${commentSuffix}`,
+                is_read: false,
+                created_at: nowIso,
+              },
+            ]
+          : []),
+      ]);
+    } catch {
+      // Notification insert is non-blocking.
+    }
 
     setValidationTargetTicket(null);
     setValidationComments("");
     setValidationClosureMode("close_ticket");
+
+    try {
+      await notifyPulseEvent({
+        eventType:
+          mode === "require_intervention"
+            ? "intervention_required"
+            : mode === "close_ticket"
+              ? "ticket_closed"
+              : "coaching_forwarded_to_qa",
+        ticketId: ticket.ticketId,
+        account: ticket.account,
+        agentName: ticket.agentName,
+        agentId: ticket.agentId,
+        priorityLevel: ticket.priorityLevel,
+        actorName: actorName,
+        actorRole: "QA",
+        headline:
+          mode === "close_ticket"
+            ? `Ticket Validated & Closed (${ticket.ticketId}) — ${ticket.account}`
+            : mode === "require_intervention"
+              ? `Coaching Validated · Follow-Up Intervention (${ticket.ticketId})`
+              : `Coaching Log Validated (${ticket.ticketId}) — ${ticket.account}`,
+        summary: trainerMessage,
+        details: {
+          "QA Validation": qaValidationStatus,
+          "Ticket Status": nextTicketStatus,
+          "QA Comments": trimmedComments || "None provided",
+        },
+        targetPath:
+          mode === "require_intervention"
+            ? "/dashboard/coaching"
+            : "/dashboard/intake",
+        focusAction:
+          mode === "require_intervention" ? "intervention" : "validate",
+        actionButtonLabel:
+          mode === "require_intervention"
+            ? "Coordinate Intervention in Pulse"
+            : "View Validated Ticket in Pulse",
+      });
+    } catch {
+      // Pulse notification is non-blocking.
+    }
+
+    await loadSessionAndTickets();
   };
 
   const handleRequestIntervention = async (
@@ -1565,7 +1612,7 @@ function DashboardIntakePageContent() {
                       isReadOnlyFromPulse: isFocusedReadOnly,
                       hasAccountAccess: canAccessAccount(t.account, allowedAccounts),
                       roleCategory: activeOperator?.role_category,
-                      jobTitle: activeOperator?.job_title,
+                      jobTitle: `${activeOperator?.job_title || ""} ${rawUserRole}`,
                     });
                     const hasTrainerResponse = hasTrainerResponseForTicket(
                       t,
