@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useActiveOperator } from "@/components/ActiveOperatorProvider";
 import { resolveDisplayRoleTitle } from "@/lib/accountScope";
@@ -16,6 +16,10 @@ import {
   ManagerReviewMeta,
   ManagerReviewPanel,
 } from "@/components/ManagerReviewPanel";
+import {
+  UniversalNotificationBell,
+  type UniversalActivityNotification,
+} from "@/components/UniversalNotificationBell";
 import {
   CoachingExportRow,
   TrainerSlaRow,
@@ -46,12 +50,34 @@ interface TicketSlaSource {
   occurrence_number?: number | null;
   reopened_count?: number | null;
   intervention_required?: boolean | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 interface InterventionCountRow {
   ticket_id: string;
   entry_type?: string | null;
+  created_at?: string | null;
 }
+
+interface QaNotificationRow {
+  id: number | string;
+  ticket_id: string;
+  coaching_status?: string | null;
+  message?: string | null;
+  target_role?: string | null;
+  actor_name?: string | null;
+  created_at?: string | null;
+}
+
+type DatePeriodFilter = "all" | "week" | "month" | "year";
+
+const DATE_PERIOD_OPTIONS: Array<{ value: DatePeriodFilter; label: string }> = [
+  { value: "all", label: "All Time" },
+  { value: "week", label: "This Week" },
+  { value: "month", label: "This Month" },
+  { value: "year", label: "This Year" },
+];
 
 const TRAINING_MANAGEMENT_EMAILS = new Set([
   "john.borromeo@gicf.ph",
@@ -83,6 +109,74 @@ function normalizeDisplayAccount(raw?: string | null): string {
   const cleaned = (raw || "").trim();
   if (!cleaned) return "General";
   return ACCOUNT_CANONICAL_NAMES[cleaned.toLowerCase()] || cleaned;
+}
+
+function isWithinDatePeriod(
+  dateInput: string | null | undefined,
+  period: DatePeriodFilter
+): boolean {
+  if (period === "all") return true;
+  if (!dateInput) return false;
+  const parsed = new Date(dateInput);
+  if (Number.isNaN(parsed.getTime())) return false;
+
+  const now = new Date();
+  if (period === "year") {
+    return parsed.getFullYear() === now.getFullYear();
+  }
+  if (period === "month") {
+    return (
+      parsed.getFullYear() === now.getFullYear() &&
+      parsed.getMonth() === now.getMonth()
+    );
+  }
+  // Start of current week (Monday 00:00)
+  const startOfWeek = new Date(now);
+  const day = startOfWeek.getDay();
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  startOfWeek.setDate(startOfWeek.getDate() + diffToMonday);
+  startOfWeek.setHours(0, 0, 0, 0);
+  return parsed.getTime() >= startOfWeek.getTime();
+}
+
+function isRelevantToTrainingManager(params: {
+  text: string;
+  targetRole?: string | null;
+}): boolean {
+  const role = (params.targetRole || "").trim().toLowerCase();
+  if (
+    role === "management" ||
+    role === "training_manager" ||
+    role === "senior_training_manager" ||
+    role === "training" ||
+    role === "all"
+  ) {
+    return true;
+  }
+
+  const lower = params.text.toLowerCase();
+  const relevantKeywords = [
+    "coaching",
+    "approved",
+    "declined",
+    "update requested",
+    "redo",
+    "forwarded to qa",
+    "escalat",
+    "training supervisor",
+    "senior training manager",
+    "intervention",
+    "reopen",
+    "closed",
+    "validated",
+    "tat",
+    "overdue",
+    "breach",
+    "acknowledge",
+    "high priority",
+    "urgent",
+  ];
+  return relevantKeywords.some((kw) => lower.includes(kw));
 }
 
 function buildRoleMentions(
@@ -187,8 +281,9 @@ function slaBadgeClass(status: string) {
   return "bg-amber-50 text-amber-800 border-amber-200";
 }
 
-export default function DashboardReviewPage() {
+function DashboardReviewContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const supabase = useMemo(() => createClient(), []);
   const { activeOperator, authEmail } = useActiveOperator();
 
@@ -199,7 +294,12 @@ export default function DashboardReviewPage() {
   const [interventionRows, setInterventionRows] = useState<
     InterventionCountRow[]
   >([]);
+  const [notificationRows, setNotificationRows] = useState<QaNotificationRow[]>(
+    []
+  );
   const [scopeMode, setScopeMode] = useState<"mine" | "all">("all");
+  const [datePeriod, setDatePeriod] = useState<DatePeriodFilter>("all");
+  const [slaModalOpen, setSlaModalOpen] = useState(false);
   const [nowMs, setNowMs] = useState<number>(0);
   const [loading, setLoading] = useState(true);
 
@@ -210,6 +310,18 @@ export default function DashboardReviewPage() {
     return TRAINING_MANAGEMENT_EMAILS.has(email);
   }, [activeOperator?.email, authEmail]);
 
+  // Department/account scope for the active Training Manager (empty set = all departments)
+  const managerDepartmentAccounts = useMemo(() => {
+    const rawAccounts = activeOperator?.accounts;
+    if (!Array.isArray(rawAccounts) || rawAccounts.length === 0) {
+      return new Set<string>();
+    }
+    const normalized = rawAccounts
+      .map((acc) => normalizeDisplayAccount(String(acc)).toLowerCase())
+      .filter((acc) => acc && acc !== "all" && acc !== "general");
+    return new Set(normalized);
+  }, [activeOperator?.accounts]);
+
   useEffect(() => {
     setNowMs(Date.now());
   }, []);
@@ -219,6 +331,27 @@ export default function DashboardReviewPage() {
       setScopeMode("all");
     }
   }, [isTrainingManagement]);
+
+  useEffect(() => {
+    if (searchParams.get("view") === "sla") {
+      setSlaModalOpen(true);
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    const onOpenSlaModal = () => setSlaModalOpen(true);
+    window.addEventListener("pulse:open-trainer-sla", onOpenSlaModal);
+    return () => {
+      window.removeEventListener("pulse:open-trainer-sla", onOpenSlaModal);
+    };
+  }, []);
+
+  const closeSlaModal = useCallback(() => {
+    setSlaModalOpen(false);
+    if (searchParams.get("view") === "sla") {
+      router.replace("/dashboard/review", { scroll: false });
+    }
+  }, [router, searchParams]);
 
   const loadReviewData = useCallback(async () => {
     setLoading(true);
@@ -278,10 +411,21 @@ export default function DashboardReviewPage() {
     try {
       const { data: intData } = await supabase
         .from("qa_intervention_logs")
-        .select("ticket_id, entry_type");
+        .select("ticket_id, entry_type, created_at");
       setInterventionRows((intData as InterventionCountRow[]) || []);
     } catch {
       setInterventionRows([]);
+    }
+
+    try {
+      const { data: notifData } = await supabase
+        .from("qa_notifications")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(60);
+      setNotificationRows((notifData as QaNotificationRow[]) || []);
+    } catch {
+      setNotificationRows([]);
     }
 
     setNowMs(Date.now());
@@ -381,6 +525,14 @@ export default function DashboardReviewPage() {
           actor_name: actor,
           is_read: false,
         },
+        {
+          ticket_id: updated.ticket_id,
+          coaching_status: updated.review_status,
+          message: enrichedMessage,
+          target_role: "management",
+          actor_name: actor,
+          is_read: false,
+        },
       ]);
     } catch {
       // Non-blocking notification insert
@@ -420,21 +572,170 @@ export default function DashboardReviewPage() {
     }
   };
 
+  // Dedicated department/account-scoped notifications for all Training Managers
+  const trainingManagerNotifications = useMemo<
+    UniversalActivityNotification[]
+  >(() => {
+    const ticketAccountById = new Map<string, string>();
+    for (const t of tickets) {
+      ticketAccountById.set(
+        t.ticket_id,
+        normalizeDisplayAccount(t.account_code || t.account)
+      );
+    }
+
+    const matchesDepartment = (accountName: string): boolean => {
+      if (managerDepartmentAccounts.size === 0) return true;
+      const key = normalizeDisplayAccount(accountName).toLowerCase();
+      if (key === "general") return true;
+      return managerDepartmentAccounts.has(key);
+    };
+
+    const dbItems: UniversalActivityNotification[] = notificationRows
+      .filter((row) => {
+        const acct =
+          ticketAccountById.get(row.ticket_id) ||
+          ticketMetaById[row.ticket_id]?.account ||
+          "General";
+        if (!matchesDepartment(acct)) return false;
+
+        return isRelevantToTrainingManager({
+          text: `${row.coaching_status || ""} ${row.message || ""}`,
+          targetRole: row.target_role,
+        });
+      })
+      .map((row): UniversalActivityNotification => {
+        const status = row.coaching_status || "Department Update";
+        const lower = `${status} ${row.message || ""}`.toLowerCase();
+        const category: UniversalActivityNotification["category"] =
+          lower.includes("reopen")
+            ? "Reopen"
+            : lower.includes("intervention")
+              ? "Intervention"
+              : lower.includes("approved") ||
+                  lower.includes("declined") ||
+                  lower.includes("update requested")
+                ? "Review Action"
+                : lower.includes("coaching")
+                  ? "Coaching Update"
+                  : "Audit Created";
+
+        const acct =
+          ticketAccountById.get(row.ticket_id) ||
+          ticketMetaById[row.ticket_id]?.account ||
+          "General";
+
+        return {
+          id: `tm-notif-${row.id}`,
+          dbId: row.id,
+          ticketId: row.ticket_id,
+          account: acct,
+          actorName: row.actor_name || "Team Member",
+          actorRole: "Department Activity",
+          category,
+          title: `${row.ticket_id} · ${status}`,
+          detail: row.message || "Department activity update.",
+          createdAt: row.created_at || new Date().toISOString(),
+          targetPath: "/dashboard/review",
+          source: "notification",
+        };
+      });
+
+    const seenTicketIds = new Set(dbItems.map((i) => i.ticketId));
+    const logFallbackItems: UniversalActivityNotification[] = logs
+      .filter((l) => {
+        if (seenTicketIds.has(l.ticket_id)) return false;
+        const acct = normalizeDisplayAccount(
+          l.account ||
+            l.account_code ||
+            ticketAccountById.get(l.ticket_id) ||
+            "General"
+        );
+        return matchesDepartment(acct);
+      })
+      .slice(0, 20)
+      .map((l): UniversalActivityNotification => {
+        const acct = normalizeDisplayAccount(
+          l.account ||
+            l.account_code ||
+            ticketAccountById.get(l.ticket_id) ||
+            "General"
+        );
+        return {
+          id: `tm-log-${l.id}`,
+          ticketId: l.ticket_id,
+          account: acct,
+          actorName: l.trainer_name || l.reviewed_by || "Trainer",
+          actorRole: "Trainer",
+          category:
+            l.review_status && l.review_status !== "Pending Review"
+              ? "Review Action"
+              : "Coaching Update",
+          title: `${l.ticket_id} · ${l.review_status || "Pending Review"}`,
+          detail: `Trainer ${l.trainer_name || "Assigned"} logged coaching (${l.coaching_status}) on ${l.coaching_date}.`,
+          createdAt:
+            l.reviewed_at || l.coaching_date || new Date().toISOString(),
+          targetPath: "/dashboard/review",
+          source: "ticket",
+        };
+      });
+
+    return [...dbItems, ...logFallbackItems].sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }, [
+    tickets,
+    ticketMetaById,
+    managerDepartmentAccounts,
+    notificationRows,
+    logs,
+  ]);
+
   const visibleLogs = useMemo(() => {
-    if (scopeMode === "all") return logs;
     const lowerName = (activeOperator?.full_name || displayName)
       .trim()
       .toLowerCase();
-    return logs.filter(
-      (l) => (l.reviewed_by || "").trim().toLowerCase() === lowerName
-    );
-  }, [logs, scopeMode, activeOperator?.full_name, displayName]);
+
+    return logs.filter((l) => {
+      if (
+        scopeMode === "mine" &&
+        (l.reviewed_by || "").trim().toLowerCase() !== lowerName
+      ) {
+        return false;
+      }
+
+      const logTimestamp = l.reviewed_at || l.coaching_date || null;
+      return isWithinDatePeriod(logTimestamp, datePeriod);
+    });
+  }, [logs, scopeMode, activeOperator?.full_name, displayName, datePeriod]);
 
   const visibleTickets = useMemo(() => {
-    if (scopeMode === "all") return tickets;
-    const allowedTicketIds = new Set(visibleLogs.map((l) => l.ticket_id));
-    return tickets.filter((t) => allowedTicketIds.has(t.ticket_id));
-  }, [tickets, visibleLogs, scopeMode]);
+    const allowedTicketIds =
+      scopeMode === "mine"
+        ? new Set(visibleLogs.map((l) => l.ticket_id))
+        : null;
+    const logDateByTicket = new Map<string, string>();
+    for (const l of logs) {
+      if (!logDateByTicket.has(l.ticket_id)) {
+        const ts = l.reviewed_at || l.coaching_date;
+        if (ts) logDateByTicket.set(l.ticket_id, ts);
+      }
+    }
+
+    return tickets.filter((t) => {
+      if (allowedTicketIds && !allowedTicketIds.has(t.ticket_id)) {
+        return false;
+      }
+      const ticketTimestamp =
+        t.created_at ||
+        t.updated_at ||
+        t.acknowledged_at ||
+        logDateByTicket.get(t.ticket_id) ||
+        null;
+      return isWithinDatePeriod(ticketTimestamp, datePeriod);
+    });
+  }, [tickets, visibleLogs, logs, scopeMode, datePeriod]);
 
   const summaryStats = useMemo(() => {
     let open = 0;
@@ -470,7 +771,12 @@ export default function DashboardReviewPage() {
       }
     }
 
+    const visibleTicketIds = new Set(visibleTickets.map((t) => t.ticket_id));
     for (const row of interventionRows) {
+      if (!visibleTicketIds.has(row.ticket_id)) continue;
+      if (row.created_at && !isWithinDatePeriod(row.created_at, datePeriod)) {
+        continue;
+      }
       const entryType = (row.entry_type || "").toUpperCase();
       if (entryType.includes("INTERVENTION")) {
         interventionCount = Math.max(interventionCount, 1);
@@ -495,7 +801,7 @@ export default function DashboardReviewPage() {
       interventionCount,
       followUpCount,
     };
-  }, [visibleTickets, interventionRows, visibleLogs]);
+  }, [visibleTickets, interventionRows, visibleLogs, datePeriod]);
 
   const coachingExportRows: CoachingExportRow[] = useMemo(
     () =>
@@ -572,43 +878,83 @@ export default function DashboardReviewPage() {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Active Session
-          </p>
-          <h2 className="mt-1 text-2xl font-bold text-slate-900">
-            Welcome, {activeReviewerName}
-          </h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Review trainer coaching logs, monitor turnaround time against QA
-            SLAs, and export review or SLA compliance reports.
-          </p>
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Active Session
+              </p>
+              <h2 className="mt-1 text-2xl font-bold text-slate-900">
+                Welcome, {activeReviewerName}
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Review trainer coaching logs, monitor turnaround time against QA
+                SLAs, and export review or SLA compliance reports.
+              </p>
+            </div>
+
+            <UniversalNotificationBell
+              activities={trainingManagerNotifications}
+              defaultPath="/dashboard/review"
+              onSelectActivity={(item) => {
+                setScopeMode("all");
+                setDatePeriod("all");
+                router.replace(
+                  `/dashboard/review?ticket=${encodeURIComponent(item.ticketId)}`,
+                  { scroll: false }
+                );
+              }}
+            />
+          </div>
         </section>
 
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1">
-              <button
-                type="button"
-                onClick={() => setScopeMode("mine")}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                  scopeMode === "mine"
-                    ? "bg-white text-indigo-700 shadow-2xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setScopeMode("mine")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    scopeMode === "mine"
+                      ? "bg-white text-indigo-700 shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  My Reviewed Logs
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScopeMode("all")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    scopeMode === "all"
+                      ? "bg-white text-indigo-700 shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  All Account Logs
+                </button>
+              </div>
+
+              <div
+                role="group"
+                aria-label="Filter logs and counters by date period"
+                className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1"
               >
-                My Reviewed Logs
-              </button>
-              <button
-                type="button"
-                onClick={() => setScopeMode("all")}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                  scopeMode === "all"
-                    ? "bg-white text-indigo-700 shadow-2xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                All Account Logs
-              </button>
+                {DATE_PERIOD_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => setDatePeriod(option.value)}
+                    className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                      datePeriod === option.value
+                        ? "bg-white text-indigo-700 shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <span className="text-xs text-slate-500">
@@ -647,136 +993,6 @@ export default function DashboardReviewPage() {
             ))}
           </section>
         </div>
-
-        <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
-          <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0 flex-1">
-              <h3 className="text-lg font-bold text-slate-900">
-                Trainer SLA Compliance Report ({trainerSlaRows.length})
-              </h3>
-              <p className="mt-1 text-xs text-slate-500">
-                Tracks trainer acknowledgment and coaching intervention
-                turnaround times against QA priority TAT deadlines.
-              </p>
-            </div>
-
-            <div className="flex shrink-0 flex-col items-start gap-1.5 sm:items-end">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => exportTrainerSlaToExcel(trainerSlaRows)}
-                  disabled={trainerSlaRows.length === 0}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
-                >
-                  Export SLA .xlsx
-                </button>
-                <button
-                  type="button"
-                  onClick={() => exportTrainerSlaToPdf(trainerSlaRows)}
-                  disabled={trainerSlaRows.length === 0}
-                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
-                >
-                  Export SLA PDF
-                </button>
-              </div>
-              <p className="text-[11px] text-slate-400">
-                Opens in Excel, Excel on the web, or Google Sheets.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-              <div className="text-[11px] font-bold uppercase text-slate-500">
-                Tracked QA Tickets
-              </div>
-              <div className="mt-0.5 text-xl font-bold text-slate-900">
-                {trainerSlaRows.length}
-              </div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-              <div className="text-[11px] font-bold uppercase text-slate-500">
-                Both TATs Met
-              </div>
-              <div className="mt-0.5 text-xl font-bold text-emerald-700">
-                {metBothCount}
-              </div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-              <div className="text-[11px] font-bold uppercase text-slate-500">
-                Overdue / TAT Breached
-              </div>
-              <div className="mt-0.5 text-xl font-bold text-rose-700">
-                {overdueCount}
-              </div>
-            </div>
-          </div>
-
-          {loading ? (
-            <p className="text-sm text-slate-500">
-              Loading Trainer SLA report...
-            </p>
-          ) : trainerSlaRows.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 py-8 text-center text-sm text-slate-500">
-              No QA tickets available for SLA tracking yet.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                    <th className="px-3 py-2.5">Ticket ID</th>
-                    <th className="px-3 py-2.5">Account / Agent</th>
-                    <th className="px-3 py-2.5">Priority</th>
-                    <th className="px-3 py-2.5">Trainer</th>
-                    <th className="px-3 py-2.5">Ack SLA</th>
-                    <th className="px-3 py-2.5">Intervention SLA</th>
-                    <th className="px-3 py-2.5">Escalation Stage</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {trainerSlaRows.map((row) => (
-                    <tr key={row.ticketId} className="hover:bg-slate-50/70">
-                      <td className="px-3 py-2.5 font-mono font-bold text-indigo-700">
-                        {row.ticketId}
-                      </td>
-                      <td className="px-3 py-2.5 text-slate-800">
-                        <strong>{row.account}</strong> · {row.agentName}
-                      </td>
-                      <td className="px-3 py-2.5 font-semibold text-slate-700">
-                        {row.priorityLevel}
-                      </td>
-                      <td className="px-3 py-2.5 text-slate-700">
-                        {row.trainerName}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <span
-                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${slaBadgeClass(
-                            row.ackSlaStatus
-                          )}`}
-                        >
-                          {row.ackSlaStatus}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <span
-                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${slaBadgeClass(
-                            row.interventionSlaStatus
-                          )}`}
-                        >
-                          {row.interventionSlaStatus}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5 text-slate-600">
-                        {row.escalationStage}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
 
         <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
           <div className="mb-6 flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
@@ -828,6 +1044,164 @@ export default function DashboardReviewPage() {
           )}
         </section>
       </main>
+
+      {slaModalOpen && (
+        <div
+          onClick={closeSlaModal}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Trainer SLA Compliance Report"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[88vh] w-full max-w-5xl space-y-5 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-2xl"
+          >
+            <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 flex-1">
+                <h3 className="text-lg font-bold text-slate-900">
+                  Trainer SLA Compliance Report ({trainerSlaRows.length})
+                </h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  Tracks trainer acknowledgment and coaching intervention
+                  turnaround times against QA priority TAT deadlines.
+                </p>
+              </div>
+
+              <div className="flex shrink-0 flex-col items-start gap-1.5 sm:items-end">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => exportTrainerSlaToExcel(trainerSlaRows)}
+                    disabled={trainerSlaRows.length === 0}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    Export SLA .xlsx
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => exportTrainerSlaToPdf(trainerSlaRows)}
+                    disabled={trainerSlaRows.length === 0}
+                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    Export SLA PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={closeSlaModal}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                  >
+                    Close
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Opens in Excel, Excel on the web, or Google Sheets.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                <div className="text-[11px] font-bold uppercase text-slate-500">
+                  Tracked QA Tickets
+                </div>
+                <div className="mt-0.5 text-xl font-bold text-slate-900">
+                  {trainerSlaRows.length}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                <div className="text-[11px] font-bold uppercase text-slate-500">
+                  Both TATs Met
+                </div>
+                <div className="mt-0.5 text-xl font-bold text-emerald-700">
+                  {metBothCount}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                <div className="text-[11px] font-bold uppercase text-slate-500">
+                  Overdue / TAT Breached
+                </div>
+                <div className="mt-0.5 text-xl font-bold text-rose-700">
+                  {overdueCount}
+                </div>
+              </div>
+            </div>
+
+            {loading ? (
+              <p className="text-sm text-slate-500">
+                Loading Trainer SLA report...
+              </p>
+            ) : trainerSlaRows.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 py-8 text-center text-sm text-slate-500">
+                No QA tickets available for SLA tracking yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                      <th className="px-3 py-2.5">Ticket ID</th>
+                      <th className="px-3 py-2.5">Account / Agent</th>
+                      <th className="px-3 py-2.5">Priority</th>
+                      <th className="px-3 py-2.5">Trainer</th>
+                      <th className="px-3 py-2.5">Ack SLA</th>
+                      <th className="px-3 py-2.5">Intervention SLA</th>
+                      <th className="px-3 py-2.5">Escalation Stage</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {trainerSlaRows.map((row) => (
+                      <tr key={row.ticketId} className="hover:bg-slate-50/70">
+                        <td className="px-3 py-2.5 font-mono font-bold text-indigo-700">
+                          {row.ticketId}
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-800">
+                          <strong>{row.account}</strong> · {row.agentName}
+                        </td>
+                        <td className="px-3 py-2.5 font-semibold text-slate-700">
+                          {row.priorityLevel}
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-700">
+                          {row.trainerName}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${slaBadgeClass(
+                              row.ackSlaStatus
+                            )}`}
+                          >
+                            {row.ackSlaStatus}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${slaBadgeClass(
+                              row.interventionSlaStatus
+                            )}`}
+                          >
+                            {row.interventionSlaStatus}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-600">
+                          {row.escalationStage}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+export default function DashboardReviewPage() {
+  return (
+    <React.Suspense fallback={null}>
+      <DashboardReviewContent />
+    </React.Suspense>
   );
 }

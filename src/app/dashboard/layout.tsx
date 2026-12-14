@@ -196,7 +196,6 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
 
     if (fromAudits.length > 0) return fromAudits;
 
-    // Fallback from coaching logs if audit tickets table is empty
     return coachingLogs.map((log, idx) => ({
       ticketId: log.ticket_id || `LOG-${log.id || idx + 1}`,
       account: log.account_code || log.account || "General",
@@ -254,6 +253,14 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
     activeRoleLabel
   );
 
+  const showTrainerSlaReport =
+    pathname === "/dashboard/review" ||
+    normalizedRole === "training_manager" ||
+    normalizedRole === "training manager" ||
+    normalizedRole === "senior_manager" ||
+    normalizedRole === "senior manager" ||
+    isSeniorManager;
+
   const isWorkspaceWithOwnAgentModal =
     normalizedRole === "qa_team_leader" ||
     pathname === "/dashboard/intake" ||
@@ -268,6 +275,8 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
         isSeniorManager={isSeniorManager}
         activeSeniorSection={seniorSection}
         onSelectSeniorSection={(section) => setSeniorSection(section)}
+        showTrainerSlaReport={showTrainerSlaReport}
+        onOpenTrainerSlaReport={() => setSeniorSection("none")}
         onOpenQaIntake={() =>
           window.dispatchEvent(new Event("pulse:open-qa-intake"))
         }

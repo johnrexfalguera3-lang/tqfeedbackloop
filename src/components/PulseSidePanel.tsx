@@ -27,6 +27,8 @@ export interface PulseSidePanelProps {
   unreadCount?: number;
   onOpenNotifications?: () => void;
   onOpenAgentProfiles?: () => void;
+  onOpenTrainerSlaReport?: () => void;
+  showTrainerSlaReport?: boolean;
   onSignOut: () => void;
   isQaManager?: boolean;
   activeManagerSection?: QaManagerSection;
@@ -47,6 +49,8 @@ export function PulseSidePanel({
   unreadCount,
   onOpenNotifications,
   onOpenAgentProfiles,
+  onOpenTrainerSlaReport,
+  showTrainerSlaReport = false,
   onSignOut,
   isQaManager = false,
   activeManagerSection,
@@ -150,11 +154,28 @@ export function PulseSidePanel({
 
   const handleOpenProfiles = () => {
     onSelectSeniorSection?.("none");
-    window.dispatchEvent(new CustomEvent("pulse:open-senior-section", { detail: { section: "none" } }));
+    window.dispatchEvent(
+      new CustomEvent("pulse:open-senior-section", { detail: { section: "none" } })
+    );
     if (onOpenAgentProfiles) {
       onOpenAgentProfiles();
     }
     window.dispatchEvent(new CustomEvent("pulse:open-agent-profiles"));
+  };
+
+  const handleOpenTrainerSla = () => {
+    onSelectSeniorSection?.("none");
+    window.dispatchEvent(
+      new CustomEvent("pulse:open-senior-section", { detail: { section: "none" } })
+    );
+    if (onOpenTrainerSlaReport) {
+      onOpenTrainerSlaReport();
+    }
+    if (pathname !== "/dashboard/review") {
+      router.push("/dashboard/review?view=sla");
+      return;
+    }
+    window.dispatchEvent(new CustomEvent("pulse:open-trainer-sla"));
   };
 
   const handleSelectSeniorView = (section: "managers" | "trainers") => {
@@ -342,6 +363,16 @@ export function PulseSidePanel({
             >
               <span>Agent Profiles</span>
             </button>
+
+            {showTrainerSlaReport && (
+              <button
+                type="button"
+                onClick={handleOpenTrainerSla}
+                className="w-full flex items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+              >
+                <span>Trainer SLA Compliance Report</span>
+              </button>
+            )}
 
             {isSeniorManager && (
               <>

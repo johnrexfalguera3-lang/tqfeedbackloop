@@ -45,6 +45,70 @@ const CODE_TO_ACCOUNT_MAP: Record<string, AccountName> = {
   MRV: "Miravia",
 };
 
+type CounterPeriodFilter = "all" | "week" | "month" | "year";
+
+const COUNTER_PERIOD_OPTIONS: Array<{
+  value: CounterPeriodFilter;
+  label: string;
+}> = [
+  { value: "all", label: "All Time" },
+  { value: "week", label: "This Week" },
+  { value: "month", label: "This Month" },
+  { value: "year", label: "This Year" },
+];
+
+function isWithinCounterPeriod(
+  dateString: string | null | undefined,
+  period: CounterPeriodFilter
+): boolean {
+  if (period === "all") return true;
+  if (!dateString) return false;
+  const date = new Date(dateString);
+  if (Number.isNaN(date.getTime())) return false;
+
+  const now = new Date();
+  if (period === "year") {
+    return date.getFullYear() === now.getFullYear();
+  }
+  if (period === "month") {
+    return (
+      date.getFullYear() === now.getFullYear() &&
+      date.getMonth() === now.getMonth()
+    );
+  }
+  const startOfWeek = new Date(now);
+  const day = startOfWeek.getDay();
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  startOfWeek.setDate(startOfWeek.getDate() + diffToMonday);
+  startOfWeek.setHours(0, 0, 0, 0);
+  return date.getTime() >= startOfWeek.getTime();
+}
+
+function normalizeTeamLeaderIssueCategory(raw?: string | null): string {
+  const cleaned = String(raw ?? "").trim().toLowerCase();
+  if (
+    cleaned === "soft skills" ||
+    cleaned === "soft_skills" ||
+    cleaned === "soft skill"
+  ) {
+    return "Soft Skills";
+  }
+  if (cleaned === "behavioral" || cleaned === "behavior") {
+    return "Behavioral";
+  }
+  if (
+    cleaned === "product knowledge" ||
+    cleaned === "product_knowledge" ||
+    cleaned === "knowledge"
+  ) {
+    return "Product Knowledge";
+  }
+  if (cleaned === "compliance") {
+    return "Compliance";
+  }
+  return "Process Error";
+}
+
 export type ReasonIconCode =
   | "PENDING_ACK"
   | "ACKNOWLEDGED"
@@ -369,6 +433,8 @@ export function NelsonQaTeamLeaderWorkspace() {
   }, [assignedAccounts, selectedAccountFilter]);
 
   const [scopeMode, setScopeMode] = useState<"mine" | "all">("all");
+  const [counterPeriod, setCounterPeriod] =
+    useState<CounterPeriodFilter>("all");
   const [selectedSpecialist, setSelectedSpecialist] = useState<string | null>(
     null
   );
@@ -441,6 +507,12 @@ export function NelsonQaTeamLeaderWorkspace() {
   const [priorityLevel, setPriorityLevel] = useState<string>("Medium");
   const [callReference, setCallReference] = useState<string>("");
   const [qaNotes, setQaNotes] = useState<string>("");
+
+  useEffect(() => {
+    if (assignedAccounts.length > 0 && !assignedAccounts.includes(account)) {
+      setAccount(assignedAccounts[0]);
+    }
+  }, [assignedAccounts, account]);
 
   const sendAccountNotification = useCallback(
     async (params: {
@@ -1096,13 +1168,21 @@ export function NelsonQaTeamLeaderWorkspace() {
     selectedSpecialist,
   ]);
 
+  const periodFilteredSummaryTickets = useMemo(
+    () =>
+      visibleTickets.filter((t) =>
+        isWithinCounterPeriod(t.createdAt, counterPeriod)
+      ),
+    [visibleTickets, counterPeriod]
+  );
+
   const summary = useMemo(() => {
     let open = 0;
     let inProgress = 0;
     let closed = 0;
     let reopenedTickets = 0;
 
-    for (const t of accountTickets) {
+    for (const t of periodFilteredSummaryTickets) {
       const s = (t.ticketStatus || "").toLowerCase();
       if (s === "closed" || s === "validated") closed += 1;
       else if (
@@ -1118,14 +1198,18 @@ export function NelsonQaTeamLeaderWorkspace() {
       if (s === "reopened" || t.occurrenceNumber > 1) reopenedTickets += 1;
     }
 
-    const accountTicketIds = new Set(accountTickets.map((t) => t.ticketId));
-    const scopedLogs = interventionLogs.filter((l) =>
-      accountTicketIds.has(l.ticket_id)
+    const scopedTicketIds = new Set(
+      periodFilteredSummaryTickets.map((t) => t.ticketId)
+    );
+    const scopedLogs = interventionLogs.filter(
+      (l) =>
+        scopedTicketIds.has(l.ticket_id) &&
+        isWithinCounterPeriod(l.created_at, counterPeriod)
     );
     const coord = computeCoordinatingCounts(reopenedTickets, scopedLogs);
 
     return {
-      totalTickets: accountTickets.length,
+      totalTickets: periodFilteredSummaryTickets.length,
       open,
       inProgress,
       closed,
@@ -1133,7 +1217,7 @@ export function NelsonQaTeamLeaderWorkspace() {
       interventionCount: coord.interventionCount,
       followUpCount: coord.followUpCount,
     };
-  }, [accountTickets, interventionLogs]);
+  }, [periodFilteredSummaryTickets, interventionLogs, counterPeriod]);
 
   const profileTickets = useMemo<AgentTicketSummary[]>(
     () =>
@@ -1222,7 +1306,9 @@ export function NelsonQaTeamLeaderWorkspace() {
     setValidationComments("");
   };
 
-  const handleConfirmValidateCoaching = async (e: React.FormEvent) => {
+  const handleConfirmValidateCoaching = async (
+    e: React.FormEvent<HTMLFormElement>
+  ) => {
     e.preventDefault();
     if (!validateTarget) return;
     setValidateSubmitting(true);
@@ -1357,7 +1443,9 @@ export function NelsonQaTeamLeaderWorkspace() {
     setReopenActionFlag(suggestProgressiveAction(nextOcc));
   };
 
-  const handleConfirmReopen = async (e: React.FormEvent) => {
+  const handleConfirmReopen = async (
+    e: React.FormEvent<HTMLFormElement>
+  ) => {
     e.preventDefault();
     if (!reopenTarget) return;
     setReopenSubmitting(true);
@@ -1470,7 +1558,9 @@ export function NelsonQaTeamLeaderWorkspace() {
     setInterventionNotes("");
   };
 
-  const handleConfirmIntervention = async (e: React.FormEvent) => {
+  const handleConfirmIntervention = async (
+    e: React.FormEvent<HTMLFormElement>
+  ) => {
     e.preventDefault();
     if (!interventionTarget) return;
     setInterventionSubmitting(true);
@@ -1570,7 +1660,7 @@ export function NelsonQaTeamLeaderWorkspace() {
     setInterventionTarget(null);
   };
 
-  const handleCreateTicket = async (e: React.FormEvent) => {
+  const handleCreateTicket = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!agentName.trim()) return;
     setSubmitting(true);
@@ -1585,6 +1675,8 @@ export function NelsonQaTeamLeaderWorkspace() {
           : "Philcare";
       const prefix = ACCOUNT_CODE[accountKey] || "PHC";
       const pattern = `${prefix}-${year}-%`;
+      const normalizedCategory =
+        normalizeTeamLeaderIssueCategory(issueCategory);
 
       const { data: existingRows, error: seqErr } = await supabase
         .from("qa_audit_tickets")
@@ -1618,7 +1710,7 @@ export function NelsonQaTeamLeaderWorkspace() {
           agent_id: agentId.trim() || `${prefix}-AGENT`,
           agent_tenure: agentTenure,
           trigger_source: triggerSource,
-          issue_category: issueCategory,
+          issue_category: normalizedCategory,
           priority_level: priorityLevel,
           ticket_status: initialStatus,
           call_reference: callReference.trim() || "N/A",
@@ -1643,7 +1735,7 @@ export function NelsonQaTeamLeaderWorkspace() {
         agentId: agentId.trim() || `${prefix}-AGENT`,
         agentTenure,
         triggerSource,
-        issueCategory,
+        issueCategory: normalizedCategory,
         priorityLevel,
         ticketStatus: initialStatus,
         callReference: callReference.trim() || "N/A",
@@ -1825,50 +1917,71 @@ export function NelsonQaTeamLeaderWorkspace() {
         </div>
       </section>
 
-      <section
-        aria-label="Account Ticket Summary"
-        className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7"
-      >
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
-          <div className="text-[11px] text-slate-500">Total Tickets</div>
-          <div className="mt-1 text-xl font-bold text-slate-900">
-            {summary.totalTickets}
+      <section aria-label="Account Ticket Summary" className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-slate-500">
+            Summary Period
+          </span>
+          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1">
+            {COUNTER_PERIOD_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => setCounterPeriod(option.value)}
+                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                  counterPeriod === option.value
+                    ? "bg-white text-indigo-700 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
-          <div className="text-[11px] text-slate-500">Open</div>
-          <div className="mt-1 text-xl font-bold text-amber-700">
-            {summary.open}
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+            <div className="text-[11px] text-slate-500">Total Tickets</div>
+            <div className="mt-1 text-xl font-bold text-slate-900">
+              {summary.totalTickets}
+            </div>
           </div>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
-          <div className="text-[11px] text-slate-500">In Progress</div>
-          <div className="mt-1 text-xl font-bold text-indigo-700">
-            {summary.inProgress}
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+            <div className="text-[11px] text-slate-500">Open</div>
+            <div className="mt-1 text-xl font-bold text-amber-700">
+              {summary.open}
+            </div>
           </div>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
-          <div className="text-[11px] text-slate-500">Closed</div>
-          <div className="mt-1 text-xl font-bold text-emerald-700">
-            {summary.closed}
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+            <div className="text-[11px] text-slate-500">In Progress</div>
+            <div className="mt-1 text-xl font-bold text-indigo-700">
+              {summary.inProgress}
+            </div>
           </div>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
-          <div className="text-[11px] text-slate-500">Reopen #</div>
-          <div className="mt-1 text-xl font-bold text-slate-900">
-            {summary.reopenCount}
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+            <div className="text-[11px] text-slate-500">Closed</div>
+            <div className="mt-1 text-xl font-bold text-emerald-700">
+              {summary.closed}
+            </div>
           </div>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
-          <div className="text-[11px] text-slate-500">Intervention #</div>
-          <div className="mt-1 text-xl font-bold text-slate-900">
-            {summary.interventionCount}
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+            <div className="text-[11px] text-slate-500">Reopen #</div>
+            <div className="mt-1 text-xl font-bold text-slate-900">
+              {summary.reopenCount}
+            </div>
           </div>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
-          <div className="text-[11px] text-slate-500">Follow-Up #</div>
-          <div className="mt-1 text-xl font-bold text-slate-900">
-            {summary.followUpCount}
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+            <div className="text-[11px] text-slate-500">Intervention #</div>
+            <div className="mt-1 text-xl font-bold text-slate-900">
+              {summary.interventionCount}
+            </div>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+            <div className="text-[11px] text-slate-500">Follow-Up #</div>
+            <div className="mt-1 text-xl font-bold text-slate-900">
+              {summary.followUpCount}
+            </div>
           </div>
         </div>
       </section>
@@ -2494,7 +2607,8 @@ export function NelsonQaTeamLeaderWorkspace() {
                   <select
                     value={account}
                     onChange={(e) => setAccount(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                    disabled={assignedAccounts.length <= 1}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
                   >
                     {assignedAccounts.map((assignedAccount) => (
                       <option key={assignedAccount} value={assignedAccount}>
@@ -2514,10 +2628,7 @@ export function NelsonQaTeamLeaderWorkspace() {
                     className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                   >
                     <option value="Regular">Regular</option>
-                    <option value="New Hire / Nesting">
-                      New Hire / Nesting
-                    </option>
-                    <option value="Probationary">Probationary</option>
+                    <option value="Trainee">Trainee</option>
                   </select>
                 </div>
 
@@ -2541,6 +2652,7 @@ export function NelsonQaTeamLeaderWorkspace() {
                   </label>
                   <input
                     type="text"
+                    required
                     value={agentId}
                     onChange={(e) => setAgentId(e.target.value)}
                     placeholder="e.g., 2026070051"
@@ -2557,14 +2669,16 @@ export function NelsonQaTeamLeaderWorkspace() {
                     onChange={(e) => setTriggerSource(e.target.value)}
                     className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                   >
+                    <option value="Call Out">Call Out</option>
                     <option value="Error">Error</option>
-                    <option value="QA Audit">QA Audit</option>
-                    <option value="Escalation / Complaint">
-                      Escalation / Complaint
+                    <option value="Complaint">Complaint</option>
+                    <option value="CSAT/DSAT">CSAT/DSAT</option>
+                    <option value="Calibration">Calibration</option>
+                    <option value="Cascades">Cascades</option>
+                    <option value="Floor Walks - Nesting">
+                      Floor Walks - Nesting
                     </option>
-                    <option value="Follow-Up Re-Audit">
-                      Follow-Up Re-Audit
-                    </option>
+                    <option value="Floor Walks - PTI">Floor Walks - PTI</option>
                   </select>
                 </div>
 
@@ -2574,16 +2688,18 @@ export function NelsonQaTeamLeaderWorkspace() {
                   </label>
                   <select
                     value={issueCategory}
-                    onChange={(e) => setIssueCategory(e.target.value)}
+                    onChange={(e) =>
+                      setIssueCategory(
+                        normalizeTeamLeaderIssueCategory(e.target.value)
+                      )
+                    }
                     className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                   >
                     <option value="Process Error">Process Error</option>
-                    <option value="Markdowns">Markdowns</option>
-                    <option value="Complaints">Complaints</option>
-                    <option value="Call-outs">Call-outs</option>
-                    <option value="Charges">Charges</option>
+                    <option value="Behavioral">Behavioral</option>
+                    <option value="Soft Skills">Soft Skills</option>
+                    <option value="Product Knowledge">Product Knowledge</option>
                     <option value="Compliance">Compliance</option>
-                    <option value="Documentation">Documentation</option>
                   </select>
                 </div>
 
@@ -2635,6 +2751,7 @@ export function NelsonQaTeamLeaderWorkspace() {
                 </label>
                 <textarea
                   rows={3}
+                  required
                   value={qaNotes}
                   onChange={(e) => setQaNotes(e.target.value)}
                   placeholder="Audit observations and coaching focus areas..."

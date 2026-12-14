@@ -26,6 +26,21 @@ interface AccountTrainerAssignment {
   trainerEmail?: string;
 }
 
+type ExtendedPulseNotifyPayload = PulseNotifyEventInput & {
+  qaName?: string | null;
+  qaEmail?: string | null;
+  assignedQaName?: string | null;
+  assignedQaEmail?: string | null;
+  trainerName?: string | null;
+  trainerEmail?: string | null;
+  assignedTrainerName?: string | null;
+  assignedTrainerEmail?: string | null;
+  ticketQaName?: string | null;
+  ticketQaEmail?: string | null;
+  ticketTrainerName?: string | null;
+  ticketTrainerEmail?: string | null;
+};
+
 const ACCOUNT_ALIAS_MAP: Record<string, string> = {
   alk: "alaska",
   alaska: "alaska",
@@ -196,9 +211,90 @@ function cleanCardText(val: unknown, fallback = "—"): string {
   return str.length > 0 ? str : fallback;
 }
 
+function formatRoleMentionsForCard(
+  items: ResolvedMention[],
+  fallbackLabel: string,
+  maxVisible = 1
+): string {
+  if (items.length === 0) return fallbackLabel;
+  if (items.length <= maxVisible) {
+    return items.map((m) => m.cardToken).join(", ");
+  }
+
+  const visible = items.slice(0, maxVisible).map((m) => m.cardToken).join(", ");
+  const remainingCount = items.length - maxVisible;
+  return `${visible} +${remainingCount} more`;
+}
+
+function buildCleanCardSummary(payload: PulseNotifyEventInput): string {
+  const rawSummary = cleanCardText(payload.summary, "");
+  if (!rawSummary) {
+    return `${cleanCardText(payload.actorName)} (${cleanCardText(payload.actorRole)}) updated ${cleanCardText(payload.ticketId)}.`;
+  }
+
+  // Remove verbose "(Trainer: ..., QA: ...)" roster dumps and trailing assignment blocks
+  let cleaned = rawSummary
+    .replace(/\s*\(Trainer:[^)]*\)/gi, "")
+    .split(/\s*[·•-]\s*Assigned Trainer:/i)[0]
+    .trim();
+
+  // Separate trailing "Polish notes: ..." onto its own clean line with proper spacing
+  cleaned = cleaned.replace(
+    /\s*(Polish notes:\s*.+)$/i,
+    (_match, notesPart: string) => `\n\n${notesPart.trim()}`
+  );
+
+  return cleaned;
+}
+
+function extractTicketSpecificMentions(
+  payload: ExtendedPulseNotifyPayload
+): PulseMentionTarget[] {
+  const specific: PulseMentionTarget[] = [];
+
+  const trainerName = cleanCardText(
+    payload.ticketTrainerName ||
+      payload.assignedTrainerName ||
+      payload.trainerName,
+    ""
+  );
+  const trainerEmail = cleanCardText(
+    payload.ticketTrainerEmail ||
+      payload.assignedTrainerEmail ||
+      payload.trainerEmail,
+    ""
+  );
+  if (trainerName || trainerEmail) {
+    specific.push({
+      name: trainerName || trainerEmail,
+      email: trainerEmail || undefined,
+      role: "trainer",
+    });
+  }
+
+  const qaName = cleanCardText(
+    payload.ticketQaName || payload.assignedQaName || payload.qaName,
+    ""
+  );
+  const qaEmail = cleanCardText(
+    payload.ticketQaEmail || payload.assignedQaEmail || payload.qaEmail,
+    ""
+  );
+  if (qaName || qaEmail) {
+    specific.push({
+      name: qaName || qaEmail,
+      email: qaEmail || undefined,
+      role: "qa",
+    });
+  }
+
+  return specific;
+}
+
 function resolveIntendedMentions(
   accountName: string,
-  explicitMentions?: PulseMentionTarget[]
+  explicitMentions?: PulseMentionTarget[],
+  ticketSpecificMentions?: PulseMentionTarget[]
 ): ResolvedMention[] {
   const canonical = canonicalAccountKey(accountName);
   const acct = ACCOUNT_DIRECTORY.find(
@@ -214,10 +310,15 @@ function resolveIntendedMentions(
 
   const combined: PulseMentionTarget[] = [];
 
-  // Filter any caller-supplied mentions so QA accounts are never misclassified as trainers
-  for (const item of explicitMentions || []) {
+  // 1. Prioritize specific QA and Trainer who submitted/logged or are assigned to this ticket
+  for (const item of [
+    ...(ticketSpecificMentions || []),
+    ...(explicitMentions || []),
+  ]) {
     const cleanName = cleanCardText(item.name, "");
     const cleanEmail = cleanCardText(item.email, "");
+    if (!cleanName && !cleanEmail) continue;
+
     const inferredRole =
       item.role === "trainer" && isKnownQaIdentity(cleanName, cleanEmail)
         ? "qa"
@@ -230,7 +331,7 @@ function resolveIntendedMentions(
     });
   }
 
-  // Always include the dedicated trainer(s) assigned to this account
+  // 2. Fallback to account trainer only if no specific trainer was provided
   const mappedTrainers = ASSIGNED_TRAINERS_BY_ACCOUNT[canonical] || [];
   const hasExplicitTrainer = combined.some(
     (m) => normalizeRoleTag(m.role) === "trainer"
@@ -254,7 +355,7 @@ function resolveIntendedMentions(
     }
   }
 
-  // Include account QA roster and shared/TL QA aliases with role "qa"
+  // 3. Fallback to account QA only if no specific QA was provided
   const hasExplicitQa = combined.some((m) => normalizeRoleTag(m.role) === "qa");
   if (!hasExplicitQa) {
     for (const q of rosterQa) {
@@ -337,12 +438,14 @@ function getStagePresentation(
   const qaMentions = mentions.filter((m) => m.role === "qa");
   const managerMentions = mentions.filter((m) => m.role === "manager");
 
-  const trainerText =
-    trainerMentions.map((m) => m.cardToken).join(", ") || "Assigned Trainer";
-  const qaText =
-    qaMentions.map((m) => m.cardToken).join(", ") || "Assigned QA";
-  const managerText =
-    managerMentions.map((m) => m.cardToken).join(", ") || "";
+  const trainerText = formatRoleMentionsForCard(
+    trainerMentions,
+    "Assigned Trainer",
+    1
+  );
+  const qaText = formatRoleMentionsForCard(qaMentions, "Assigned QA", 1);
+  const managerText = formatRoleMentionsForCard(managerMentions, "", 1);
+  const actorLabel = `${cleanCardText(payload.actorName)} (${cleanCardText(payload.actorRole)})`;
 
   switch (payload.eventType) {
     case "ticket_created":
@@ -353,7 +456,7 @@ function getStagePresentation(
             ? "TICKET REOPENED · TRAINER ACTION NEEDED"
             : "QA AUDIT LOG · TRAINER ACTION NEEDED",
         accent: "Accent" as const,
-        mentionBlock: `**Intended Trainer:** ${trainerText}  \n**Logged By QA:** ${cleanCardText(payload.actorName)} (${cleanCardText(payload.actorRole)})  \n**Account QA:** ${qaText}`,
+        mentionBlock: `**Intended Trainer:** ${trainerText}\n\n**Account QA:** ${qaText}\n\n**Logged By:** ${actorLabel}`,
       };
     case "ticket_acknowledged":
     case "coaching_logged":
@@ -361,25 +464,25 @@ function getStagePresentation(
       return {
         badge: "TRAINER COACHING UPDATE · READY FOR MANAGER REVIEW",
         accent: "Good" as const,
-        mentionBlock: `**Trainer:** ${cleanCardText(payload.actorName)} (${trainerText})  \n**QA Looped In:** ${qaText}${managerText ? `  \n**Managers:** ${managerText}` : ""}`,
+        mentionBlock: `**Trainer:** ${actorLabel}\n\n**Account QA (Looped In):** ${qaText}${managerText ? `\n\n**Managers:** ${managerText}` : ""}`,
       };
     case "manager_review":
       return {
         badge: "MANAGEMENT REVIEW DECISION · TRAINER & QA LOOPED",
         accent: "Warning" as const,
-        mentionBlock: `**Intended Trainer:** ${trainerText}  \n**QA Looped In:** ${qaText}  \n**Reviewed By:** ${cleanCardText(payload.actorName)} (${cleanCardText(payload.actorRole)})`,
+        mentionBlock: `**Intended Trainer:** ${trainerText}\n\n**Account QA (Looped In):** ${qaText}\n\n**Reviewed By:** ${actorLabel}`,
       };
     case "coaching_forwarded_to_qa":
       return {
         badge: "COACHING LOG FORWARDED TO QA · VALIDATION / INTERVENTION",
         accent: "Accent" as const,
-        mentionBlock: `**Intended QA:** ${qaText}  \n**Forwarded By Trainer:** ${cleanCardText(payload.actorName)} (${trainerText})`,
+        mentionBlock: `**Intended QA:** ${qaText}\n\n**Forwarded By:** ${actorLabel} (${trainerText})`,
       };
     case "intervention_required":
       return {
         badge: "PRIORITY INTERVENTION REQUIRED · TRAINER & QA",
         accent: "Attention" as const,
-        mentionBlock: `**Intended Trainer:** ${trainerText}  \n**QA Coordinating:** ${qaText}`,
+        mentionBlock: `**Intended Trainer:** ${trainerText}\n\n**Account QA (Coordinating):** ${qaText}`,
       };
     case "coaching_validated":
     case "ticket_closed":
@@ -387,7 +490,7 @@ function getStagePresentation(
       return {
         badge: "TICKET CLOSED & VALIDATED · MANAGERS, QA & TRAINER NOTIFIED",
         accent: "Good" as const,
-        mentionBlock: `**Intended QA:** ${qaText}  \n**Intended Trainer:** ${trainerText}  \n**Updated By:** ${cleanCardText(payload.actorName)} (${cleanCardText(payload.actorRole)})`,
+        mentionBlock: `**Intended Trainer:** ${trainerText}\n\n**Account QA:** ${qaText}\n\n**Updated By:** ${actorLabel}`,
       };
   }
 }
@@ -503,8 +606,7 @@ async function postToTeamsWebhook(
 ) {
   const stage = getStagePresentation(payload, mentions);
   const mentionEntities = buildMsTeamsMentionEntities(mentions);
-  const trainerMentions = mentions.filter((m) => m.role === "trainer");
-  const qaMentions = mentions.filter((m) => m.role === "qa");
+  const compactSummary = buildCleanCardSummary(payload);
 
   const facts: Array<{ title: string; value: string }> = [
     { title: "Ticket", value: cleanCardText(payload.ticketId) },
@@ -512,10 +614,6 @@ async function postToTeamsWebhook(
     {
       title: "Agent",
       value: `${cleanCardText(payload.agentName, "Agent")}${payload.agentId ? ` (${payload.agentId})` : ""}`,
-    },
-    {
-      title: "Actor",
-      value: `${cleanCardText(payload.actorName)} (${cleanCardText(payload.actorRole)})`,
     },
   ];
 
@@ -526,24 +624,15 @@ async function postToTeamsWebhook(
     });
   }
 
-  if (trainerMentions.length > 0) {
-    facts.push({
-      title: "Assigned Trainer",
-      value: trainerMentions.map((m) => m.plainLabel).join(", "),
-    });
-  }
-
-  if (qaMentions.length > 0) {
-    facts.push({
-      title: "Account QA",
-      value: qaMentions.map((m) => m.plainLabel).join(", "),
-    });
-  }
-
+  const seenTitles = new Set(facts.map((f) => f.title.toLowerCase()));
   if (payload.details) {
     for (const [k, v] of Object.entries(payload.details)) {
       if (v !== undefined && v !== null && String(v).trim() !== "") {
-        facts.push({ title: cleanCardText(k), value: cleanCardText(v) });
+        const cleanKey = cleanCardText(k);
+        if (!seenTitles.has(cleanKey.toLowerCase())) {
+          seenTitles.add(cleanKey.toLowerCase());
+          facts.push({ title: cleanKey, value: cleanCardText(v) });
+        }
       }
     }
   }
@@ -575,7 +664,7 @@ async function postToTeamsWebhook(
       },
       {
         type: "TextBlock",
-        text: cleanCardText(payload.summary),
+        text: compactSummary,
         wrap: true,
         spacing: "Small",
       },
@@ -639,7 +728,7 @@ async function postToTeamsWebhook(
 
 export async function POST(req: NextRequest) {
   try {
-    const payload = (await req.json()) as PulseNotifyEventInput;
+    const payload = (await req.json()) as ExtendedPulseNotifyPayload;
 
     if (!payload?.ticketId || !payload?.headline) {
       return NextResponse.json(
@@ -664,9 +753,11 @@ export async function POST(req: NextRequest) {
     const actionLabel =
       payload.actionButtonLabel || "Acknowledge & Log Coaching in Pulse";
 
+    const ticketSpecificMentions = extractTicketSpecificMentions(payload);
     const mentions = resolveIntendedMentions(
       payload.account || "",
-      payload.mentions
+      payload.mentions,
+      ticketSpecificMentions
     );
     const email = buildEmailContent(
       payload,

@@ -47,7 +47,7 @@ interface QaAuditIntakeFormProps {
 }
 
 const inputClass =
-  "mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 shadow-xs transition focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20";
+  "mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 shadow-xs transition focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20 disabled:bg-slate-100 disabled:text-slate-700";
 
 const labelClass =
   "block text-xs font-semibold uppercase tracking-wider text-slate-600";
@@ -62,32 +62,70 @@ function priorityCalloutClass(priority: PriorityLevel) {
   return "border-emerald-200 bg-emerald-50/70 text-emerald-950";
 }
 
+function normalizeIssueCategory(raw: IssueCategory | string): IssueCategory {
+  const cleaned = String(raw ?? "").trim().toLowerCase();
+  if (
+    cleaned === "soft skills" ||
+    cleaned === "soft_skills" ||
+    cleaned === "soft skill"
+  ) {
+    return "Soft Skills";
+  }
+  if (cleaned === "behavioral" || cleaned === "behavior") {
+    return "Behavioral";
+  }
+  if (
+    cleaned === "process error" ||
+    cleaned === "process_error" ||
+    cleaned === "process"
+  ) {
+    return "Process Error";
+  }
+  if (
+    cleaned === "product knowledge" ||
+    cleaned === "product_knowledge" ||
+    cleaned === "knowledge"
+  ) {
+    return "Product Knowledge";
+  }
+  if (cleaned === "compliance") {
+    return "Compliance";
+  }
+  const matched = ISSUE_CATEGORIES.find(
+    (category) => category.toLowerCase() === cleaned
+  );
+  return matched ?? "Process Error";
+}
+
 export function QaAuditIntakeForm({
   onSubmitTicket,
   allowedAccounts,
 }: QaAuditIntakeFormProps) {
-  const availableAccounts = useMemo<AccountName[]>(
-    () => {
-      const source =
-        allowedAccounts && allowedAccounts.length > 0
-          ? allowedAccounts
-          : ACCOUNTS;
-      return source
-        .flatMap((allowed) =>
-          allowed
-            .split(/[;,]/)
-            .map((part) => canonicalizeAccountName(part))
-            .filter((name): name is AccountName =>
-              ACCOUNTS.includes(name as AccountName)
-            )
-        )
-        .filter(
-          (name, index, accounts) =>
-            accounts.findIndex((candidate) => candidate === name) === index
-        );
-    },
-    [allowedAccounts]
-  );
+  const allowedAccountsKey = allowedAccounts?.join("|") ?? "";
+
+  const availableAccounts = useMemo<AccountName[]>(() => {
+    const source =
+      allowedAccounts && allowedAccounts.length > 0
+        ? allowedAccounts
+        : ACCOUNTS;
+
+    const parsed = source
+      .flatMap((allowed) =>
+        String(allowed ?? "")
+          .split(/[;,]/)
+          .map((part) => canonicalizeAccountName(part))
+          .filter((name): name is AccountName =>
+            ACCOUNTS.includes(name as AccountName)
+          )
+      )
+      .filter(
+        (name, index, list) =>
+          list.findIndex((candidate) => candidate === name) === index
+      );
+
+    return parsed.length > 0 ? parsed : [...ACCOUNTS];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allowedAccountsKey]);
 
   const [account, setAccount] = useState<AccountName>(
     () => availableAccounts[0] ?? "SPAVI"
@@ -105,11 +143,10 @@ export function QaAuditIntakeForm({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const selectedRule = PRIORITY_MATRIX[priorityLevel];
+  const selectedRule = PRIORITY_MATRIX[priorityLevel] ?? PRIORITY_MATRIX.Medium;
+
   useEffect(() => {
     if (!availableAccounts.includes(account)) {
-      // This state must follow asynchronously loaded profile accounts.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setAccount(availableAccounts[0] ?? "SPAVI");
     }
   }, [availableAccounts, account]);
@@ -120,13 +157,18 @@ export function QaAuditIntakeForm({
     setSubmitting(true);
 
     try {
+      const normalizedCategory = normalizeIssueCategory(issueCategory);
+      const selectedAccount = availableAccounts.includes(account)
+        ? account
+        : availableAccounts[0] ?? "SPAVI";
+
       const created = await onSubmitTicket({
-        account,
+        account: selectedAccount,
         agentName: agentName.trim(),
         agentId: agentId.trim(),
         agentTenure,
         triggerSource,
-        issueCategory,
+        issueCategory: normalizedCategory,
         priorityLevel,
         callReference: callReference.trim() || "N/A",
         qaNotes: qaNotes.trim(),
@@ -191,11 +233,11 @@ export function QaAuditIntakeForm({
           </label>
           <select
             id="account"
-            value={account}
+            value={account ?? availableAccounts[0] ?? "SPAVI"}
             onChange={(e) => setAccount(e.target.value as AccountName)}
             className={inputClass}
             required
-            disabled={availableAccounts.length === 1}
+            disabled={availableAccounts.length <= 1}
           >
             {availableAccounts.map((acct) => (
               <option key={acct} value={acct}>
@@ -211,7 +253,7 @@ export function QaAuditIntakeForm({
           </label>
           <select
             id="agentTenure"
-            value={agentTenure}
+            value={agentTenure ?? "Regular"}
             onChange={(e) => setAgentTenure(e.target.value as AgentTenure)}
             className={inputClass}
             required
@@ -263,7 +305,7 @@ export function QaAuditIntakeForm({
           </label>
           <select
             id="triggerSource"
-            value={triggerSource}
+            value={triggerSource ?? "Error"}
             onChange={(e) => setTriggerSource(e.target.value as TriggerSource)}
             className={inputClass}
             required
@@ -282,8 +324,10 @@ export function QaAuditIntakeForm({
           </label>
           <select
             id="issueCategory"
-            value={issueCategory}
-            onChange={(e) => setIssueCategory(e.target.value as IssueCategory)}
+            value={issueCategory ?? "Process Error"}
+            onChange={(e) =>
+              setIssueCategory(normalizeIssueCategory(e.target.value))
+            }
             className={inputClass}
             required
           >
@@ -303,7 +347,7 @@ export function QaAuditIntakeForm({
         </label>
         <select
           id="priorityLevel"
-          value={priorityLevel}
+          value={priorityLevel ?? "Medium"}
           onChange={(e) => setPriorityLevel(e.target.value as PriorityLevel)}
           className={inputClass}
           required

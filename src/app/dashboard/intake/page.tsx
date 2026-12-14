@@ -74,6 +74,70 @@ const CODE_TO_ACCOUNT: Record<string, AccountName> = {
   MRV: "Miravia",
 };
 
+type CounterPeriodFilter = "all" | "week" | "month" | "year";
+
+const COUNTER_PERIOD_OPTIONS: Array<{
+  value: CounterPeriodFilter;
+  label: string;
+}> = [
+  { value: "all", label: "All Time" },
+  { value: "week", label: "This Week" },
+  { value: "month", label: "This Month" },
+  { value: "year", label: "This Year" },
+];
+
+function isWithinCounterPeriod(
+  dateString: string | null | undefined,
+  period: CounterPeriodFilter
+): boolean {
+  if (period === "all") return true;
+  if (!dateString) return false;
+  const date = new Date(dateString);
+  if (Number.isNaN(date.getTime())) return false;
+
+  const now = new Date();
+  if (period === "year") {
+    return date.getFullYear() === now.getFullYear();
+  }
+  if (period === "month") {
+    return (
+      date.getFullYear() === now.getFullYear() &&
+      date.getMonth() === now.getMonth()
+    );
+  }
+  const startOfWeek = new Date(now);
+  const day = startOfWeek.getDay();
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  startOfWeek.setDate(startOfWeek.getDate() + diffToMonday);
+  startOfWeek.setHours(0, 0, 0, 0);
+  return date.getTime() >= startOfWeek.getTime();
+}
+
+function normalizeIssueCategoryValue(raw?: string | null): IssueCategory {
+  const cleaned = String(raw ?? "").trim().toLowerCase();
+  if (
+    cleaned === "soft skills" ||
+    cleaned === "soft_skills" ||
+    cleaned === "soft skill"
+  ) {
+    return "Soft Skills";
+  }
+  if (cleaned === "behavioral" || cleaned === "behavior") {
+    return "Behavioral";
+  }
+  if (
+    cleaned === "product knowledge" ||
+    cleaned === "product_knowledge" ||
+    cleaned === "knowledge"
+  ) {
+    return "Product Knowledge";
+  }
+  if (cleaned === "compliance") {
+    return "Compliance";
+  }
+  return "Process Error";
+}
+
 interface DbTicketRow {
   ticket_id: string;
   account_code: string;
@@ -136,7 +200,6 @@ function hasTrainerResponseForTicket(
   const reopenedMs = toTimestampMs(ticket.reopenedAt);
   const cycleStartMs = Math.max(lastValidatedMs, reopenedMs);
 
-  // If ticket was reopened after a prior validation, require a newer trainer log or ack in the new cycle
   if (cycleStartMs > 0 && statusLower === "reopened") {
     const latestLogMs = Math.max(
       toTimestampMs(ticketLog?.updated_at),
@@ -181,7 +244,6 @@ function isTicketAlreadyValidatedOrClosed(
     return false;
   }
 
-  // Only allow re-validation if a newer trainer log/ack arrived after validation
   const lastValidatedMs = toTimestampMs(ticket.qaValidatedAt);
   if (lastValidatedMs > 0) {
     const latestTrainerMs = Math.max(
@@ -279,7 +341,8 @@ function DashboardIntakePageContent() {
   const supabase = useMemo(() => createClient(), []);
   const { activeOperator, authEmail } = useActiveOperator();
   const [rawUserRole, setRawUserRole] = useState<string>("qa");
-  const allowedAccounts = useMemo(
+
+  const rawAllowedAccounts = useMemo(
     () =>
       resolveAllowedAccounts({
         role: rawUserRole,
@@ -288,7 +351,17 @@ function DashboardIntakePageContent() {
       }),
     [rawUserRole, activeOperator?.accounts, authEmail]
   );
+
+  const allowedAccountsKey = rawAllowedAccounts?.join("|") ?? "";
+  const allowedAccounts = useMemo(
+    () => rawAllowedAccounts,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allowedAccountsKey]
+  );
+
   const [scopeMode, setScopeMode] = useState<"mine" | "all">("mine");
+  const [counterPeriod, setCounterPeriod] =
+    useState<CounterPeriodFilter>("all");
   const searchParams = useSearchParams();
   const ticketParam = searchParams.get("ticket");
   const focusParam = searchParams.get("focus");
@@ -376,23 +449,35 @@ function DashboardIntakePageContent() {
     activeAccountFilter,
   ]);
 
+  const periodFilteredTickets = useMemo(
+    () =>
+      visibleTickets.filter((ticket) =>
+        isWithinCounterPeriod(ticket.createdAt, counterPeriod)
+      ),
+    [visibleTickets, counterPeriod]
+  );
+
   const coordinatingCounts = useMemo(() => {
-    const visibleIds = new Set(visibleTickets.map((ticket) => ticket.ticketId));
-    const scopedLogs = interventionLogs.filter((log) =>
-      visibleIds.has(log.ticket_id)
+    const visibleIds = new Set(
+      periodFilteredTickets.map((ticket) => ticket.ticketId)
     );
-    const reopenedCount = visibleTickets
+    const scopedLogs = interventionLogs.filter(
+      (log) =>
+        visibleIds.has(log.ticket_id) &&
+        isWithinCounterPeriod(log.created_at, counterPeriod)
+    );
+    const reopenedCount = periodFilteredTickets
       .filter((ticket) => ticket.ticketStatus === "Reopened")
       .reduce((sum, ticket) => sum + (ticket.occurrenceNumber ?? 1), 0);
     return computeCoordinatingCounts(reopenedCount, scopedLogs);
-  }, [interventionLogs, visibleTickets]);
+  }, [interventionLogs, periodFilteredTickets, counterPeriod]);
 
   const accountSummary = useMemo(() => {
     let open = 0;
     let inProgress = 0;
     let closed = 0;
 
-    for (const ticket of visibleTickets) {
+    for (const ticket of periodFilteredTickets) {
       const status = ticket.ticketStatus.toLowerCase();
       if (status === "closed" || status === "validated") {
         closed += 1;
@@ -409,7 +494,7 @@ function DashboardIntakePageContent() {
     }
 
     return {
-      totalTickets: visibleTickets.length,
+      totalTickets: periodFilteredTickets.length,
       open,
       inProgress,
       closed,
@@ -417,7 +502,7 @@ function DashboardIntakePageContent() {
       interventionCount: coordinatingCounts.interventionCount,
       followUpCount: coordinatingCounts.followUpCount,
     };
-  }, [coordinatingCounts, visibleTickets]);
+  }, [coordinatingCounts, periodFilteredTickets]);
 
   const [focusedTicketId, setFocusedTicketId] = useState<string>("");
 
@@ -1112,10 +1197,14 @@ function DashboardIntakePageContent() {
     const canonicalAccount = canonicalizeAccountName(
       input.account
     ) as AccountName;
-    const normalizedInput =
-      canonicalAccount === input.account
-        ? input
-        : ({ ...input, account: canonicalAccount } as NewQaAuditTicketInput);
+    const normalizedIssueCategory = normalizeIssueCategoryValue(
+      input.issueCategory
+    );
+    const normalizedInput: NewQaAuditTicketInput = {
+      ...input,
+      account: canonicalAccount,
+      issueCategory: normalizedIssueCategory,
+    };
     const year = new Date().getFullYear();
     const prefix = ACCOUNT_CODE[canonicalAccount];
     if (!prefix) {
@@ -1157,7 +1246,7 @@ function DashboardIntakePageContent() {
         agent_id: normalizedInput.agentId,
         agent_tenure: normalizedInput.agentTenure,
         trigger_source: normalizedInput.triggerSource,
-        issue_category: normalizedInput.issueCategory,
+        issue_category: normalizedIssueCategory,
         priority_level: normalizedInput.priorityLevel,
         call_reference: normalizedInput.callReference,
         qa_notes: normalizedInput.qaNotes,
@@ -1203,7 +1292,7 @@ function DashboardIntakePageContent() {
             ? "Immediate coaching required"
             : "Standard coaching",
         "Trigger Source": normalizedInput.triggerSource || "QA Audit",
-        "Issue Category": normalizedInput.issueCategory,
+        "Issue Category": normalizedIssueCategory,
         "Urgent Coaching":
           normalizedInput.priorityLevel === "High"
             ? "Yes (Immediate)"
@@ -1446,33 +1535,54 @@ function DashboardIntakePageContent() {
           />
         ) : null}
 
-        <section
-          aria-label="Account Ticket Summary"
-          className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7"
-        >
-          {[
-            ["Total Tickets", accountSummary.totalTickets, "text-slate-900"],
-            ["Open", accountSummary.open, "text-amber-700"],
-            ["In Progress", accountSummary.inProgress, "text-indigo-700"],
-            ["Closed", accountSummary.closed, "text-emerald-700"],
-            ["Reopen #", accountSummary.reopenCount, "text-slate-900"],
-            [
-              "Intervention #",
-              accountSummary.interventionCount,
-              "text-slate-900",
-            ],
-            ["Follow-Up #", accountSummary.followUpCount, "text-slate-900"],
-          ].map(([label, value, valueClass]) => (
-            <div
-              key={String(label)}
-              className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"
-            >
-              <div className="text-[11px] text-slate-500">{label}</div>
-              <div className={`mt-1 text-xl font-bold ${valueClass}`}>
-                {value}
-              </div>
+        <section aria-label="Account Ticket Summary" className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-500">
+              Summary Period
+            </span>
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1">
+              {COUNTER_PERIOD_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => setCounterPeriod(option.value)}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                    counterPeriod === option.value
+                      ? "bg-white text-indigo-700 shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
             </div>
-          ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
+            {[
+              ["Total Tickets", accountSummary.totalTickets, "text-slate-900"],
+              ["Open", accountSummary.open, "text-amber-700"],
+              ["In Progress", accountSummary.inProgress, "text-indigo-700"],
+              ["Closed", accountSummary.closed, "text-emerald-700"],
+              ["Reopen #", accountSummary.reopenCount, "text-slate-900"],
+              [
+                "Intervention #",
+                accountSummary.interventionCount,
+                "text-slate-900",
+              ],
+              ["Follow-Up #", accountSummary.followUpCount, "text-slate-900"],
+            ].map(([label, value, valueClass]) => (
+              <div
+                key={String(label)}
+                className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"
+              >
+                <div className="text-[11px] text-slate-500">{label}</div>
+                <div className={`mt-1 text-xl font-bold ${valueClass}`}>
+                  {value}
+                </div>
+              </div>
+            ))}
+          </div>
         </section>
 
         <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
