@@ -3,21 +3,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 
-export interface TicketThreadHistoryItem {
-  id: string;
-  entryType: string;
-  occurrenceNumber: number;
-  actorName: string;
-  actorRole: string;
-  notes: string;
-  createdAt: string;
-}
-
 export interface AgentTicketSummary {
   ticketId: string;
   account: string;
   agentName: string;
   agentId: string;
+  agentEmail?: string | null;
   agentTenure?: string;
   triggerSource?: string;
   issueCategory: string;
@@ -30,7 +21,6 @@ export interface AgentTicketSummary {
   agentAcknowledgedAt?: string | null;
   agentAcknowledgedBy?: string | null;
   agentAcknowledgmentNote?: string | null;
-  threadHistory?: TicketThreadHistoryItem[];
 }
 
 interface AgentCoachingLogItem {
@@ -51,38 +41,53 @@ interface AgentCoachingLogItem {
 }
 
 interface TicketThreadEntryItem {
-  id: number | string;
+  id: number;
   ticket_id: string;
   entry_type: string;
   occurrence_number: number;
   actor_name: string;
   actor_role: string;
   summary: string;
-  corrective_action_flag?: string | null;
+  corrective_action_flag: string | null;
   created_at: string;
 }
 
-export interface AgentProfileModalProps {
+interface AgentProfileModalProps {
   isOpen: boolean;
   onClose: () => void;
   selectedAgentId: string | null;
   onSelectAgentId: (agentId: string) => void;
   allTickets: AgentTicketSummary[];
-  recordedByRole: "QA" | "Trainer" | "Manager";
-  onSendAcknowledgmentEmail?: (input: {
-    agentId: string;
-    agentName: string;
-    agentEmail: string;
-    subject: string;
-    body: string;
-    recordedByRole: "QA" | "Trainer" | "Manager";
-  }) => Promise<void> | void;
+  recordedByRole: "QA" | "Trainer";
   onAcknowledged?: (
     ticketId: string,
     acknowledgedAt: string,
     acknowledgedBy: string,
     note: string
   ) => void;
+}
+
+const INTERNAL_DOMAIN = "gicf.ph";
+const ZIMBRA_WEBMAIL_URL =
+  process.env.NEXT_PUBLIC_ZIMBRA_WEBMAIL_URL || "https://mail1.gicf.cloud";
+
+function toInternalGicfEmail(raw?: string | null): string {
+  const trimmed = (raw || "").trim().toLowerCase();
+  if (!trimmed) return "";
+  const localPart =
+    trimmed.split("@")[0]?.replace(/[^a-z0-9._-]/g, "") || "";
+  return localPart ? `${localPart}@${INTERNAL_DOMAIN}` : "";
+}
+
+function buildZimbraComposeHref(): string {
+  try {
+    const url = new URL(ZIMBRA_WEBMAIL_URL);
+    url.search = "";
+    url.searchParams.set("view", "compose");
+    return url.toString();
+  } catch {
+    return "https://mail1.gicf.cloud/?view=compose";
+  }
 }
 
 export function AgentProfileModal({
@@ -92,7 +97,6 @@ export function AgentProfileModal({
   onSelectAgentId,
   allTickets,
   recordedByRole,
-  onSendAcknowledgmentEmail,
   onAcknowledged,
 }: AgentProfileModalProps) {
   const supabase = useMemo(() => createClient(), []);
@@ -102,9 +106,10 @@ export function AgentProfileModal({
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [targetTicketId, setTargetTicketId] = useState<string>("");
   const [ackNote, setAckNote] = useState<string>("");
-  const [ackEmail, setAckEmail] = useState<string>("");
+  const [lastSentNote, setLastSentNote] = useState<string>("");
   const [savingAck, setSavingAck] = useState(false);
   const [ackFeedback, setAckFeedback] = useState<string | null>(null);
+  const [copiedSummary, setCopiedSummary] = useState(false);
 
   const agentDirectory = useMemo(() => {
     const map = new Map<
@@ -156,6 +161,10 @@ export function AgentProfileModal({
   );
 
   const activeAgentInfo = agentTickets[0];
+  const selectedTicket = useMemo(
+    () => agentTickets.find((t) => t.ticketId === targetTicketId) || agentTickets[0],
+    [agentTickets, targetTicketId]
+  );
 
   useEffect(() => {
     if (agentTickets.length > 0) {
@@ -164,6 +173,8 @@ export function AgentProfileModal({
     } else {
       setTargetTicketId("");
     }
+    setLastSentNote("");
+    setCopiedSummary(false);
   }, [agentTickets]);
 
   const loadAgentDetails = useCallback(async () => {
@@ -176,54 +187,91 @@ export function AgentProfileModal({
     setLoadingDetails(true);
     const ticketIds = agentTickets.map((t) => t.ticketId);
 
-    const fallbackThreads: TicketThreadEntryItem[] = agentTickets.flatMap((t) =>
-      (t.threadHistory ?? []).map((item) => ({
-        id: item.id,
-        ticket_id: t.ticketId,
-        entry_type: item.entryType,
-        occurrence_number: item.occurrenceNumber,
-        actor_name: item.actorName,
-        actor_role: item.actorRole,
-        summary: item.notes,
-        corrective_action_flag: t.correctiveActionFlag ?? null,
-        created_at: item.createdAt,
-      }))
-    );
+    const [{ data: logsData }, { data: threadsData }] = await Promise.all([
+      supabase
+        .from("trainer_coaching_logs")
+        .select("*")
+        .in("ticket_id", ticketIds)
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("ticket_thread_entries")
+        .select("*")
+        .in("ticket_id", ticketIds)
+        .order("created_at", { ascending: false }),
+    ]);
 
-    try {
-      const [{ data: logsData }, { data: threadsData }] = await Promise.all([
-        supabase
-          .from("trainer_coaching_logs")
-          .select("*")
-          .in("ticket_id", ticketIds)
-          .order("created_at", { ascending: false }),
-        supabase
-          .from("ticket_thread_entries")
-          .select("*")
-          .in("ticket_id", ticketIds)
-          .order("created_at", { ascending: false }),
-      ]);
-
-      setCoachingLogs((logsData as AgentCoachingLogItem[]) || []);
-      const dbThreads = (threadsData as TicketThreadEntryItem[]) || [];
-      setThreadEntries(dbThreads.length > 0 ? dbThreads : fallbackThreads);
-    } catch {
-      setCoachingLogs([]);
-      setThreadEntries(fallbackThreads);
-    } finally {
-      setLoadingDetails(false);
-    }
+    setCoachingLogs((logsData as AgentCoachingLogItem[]) || []);
+    setThreadEntries((threadsData as TicketThreadEntryItem[]) || []);
+    setLoadingDetails(false);
   }, [isOpen, agentTickets, supabase]);
 
   useEffect(() => {
-    void loadAgentDetails();
+    loadAgentDetails();
   }, [loadAgentDetails]);
+
+  const internalAgentEmail = useMemo(() => {
+    if (!selectedTicket || !activeAgentInfo) return "";
+    return toInternalGicfEmail(
+      selectedTicket.agentEmail || activeAgentInfo.agentEmail
+    );
+  }, [selectedTicket, activeAgentInfo]);
+
+  const emailSummaryText = useMemo(() => {
+    if (!selectedTicket || !activeAgentInfo) return "";
+
+    const noteToInclude = (
+      ackNote.trim() ||
+      lastSentNote ||
+      selectedTicket.agentAcknowledgmentNote ||
+      ""
+    ).trim();
+    const subject = `[${selectedTicket.ticketId}] Audit & Coaching Acknowledgment — ${activeAgentInfo.agentName}`;
+    const bodyLines = [
+      ...(internalAgentEmail ? [`To: ${internalAgentEmail}`] : []),
+      `Subject: ${subject}`,
+      "",
+      `Hi ${activeAgentInfo.agentName},`,
+      "",
+      `Here is a summary of your audit and coaching acknowledgment for Ticket ${selectedTicket.ticketId} (${selectedTicket.account}):`,
+      `- Category: ${selectedTicket.issueCategory}`,
+      `- Occurrence #: ${selectedTicket.occurrenceNumber ?? 1}`,
+      `- Status / Flag: ${selectedTicket.ticketStatus} · ${selectedTicket.correctiveActionFlag || "Coaching"}`,
+      `- Acknowledgment Status: ${selectedTicket.agentAcknowledgedAt || ackFeedback ? "Acknowledged" : "Pending"}`,
+      noteToInclude ? `- Acknowledgment Note: ${noteToInclude}` : null,
+      "",
+      `Sent via Pulse (${recordedByRole} View).`,
+    ].filter((line): line is string => line !== null);
+
+    return bodyLines.join("\n");
+  }, [
+    selectedTicket,
+    activeAgentInfo,
+    ackNote,
+    lastSentNote,
+    ackFeedback,
+    recordedByRole,
+    internalAgentEmail,
+  ]);
+
+  const zimbraComposeHref = useMemo(() => {
+    if (!selectedTicket || !activeAgentInfo) return null;
+    return buildZimbraComposeHref();
+  }, [selectedTicket, activeAgentInfo]);
+
+  const handleCopySummary = async () => {
+    if (!emailSummaryText) return;
+    try {
+      await navigator.clipboard.writeText(emailSummaryText);
+      setCopiedSummary(true);
+      setTimeout(() => setCopiedSummary(false), 2000);
+    } catch {
+      setCopiedSummary(false);
+    }
+  };
 
   if (!isOpen) return null;
 
-  const acknowledgedCount = agentTickets.filter(
-    (t) => t.agentAcknowledgedAt
-  ).length;
+  const acknowledgedCount = agentTickets.filter((t) => t.agentAcknowledgedAt).length;
   const completedCount = agentTickets.filter(
     (t) => t.ticketStatus === "Closed" || t.ticketStatus === "Validated"
   ).length;
@@ -237,11 +285,11 @@ export function AgentProfileModal({
 
     const acknowledgedAt = new Date().toISOString();
     const cleanedNote = ackNote.trim();
-    const selectedTicket = agentTickets.find(
-      (t) => t.ticketId === targetTicketId
-    );
-    const occurrence = selectedTicket?.occurrenceNumber ?? 1;
-    const flag = selectedTicket?.correctiveActionFlag ?? "Coaching";
+    const occurrence =
+      agentTickets.find((t) => t.ticketId === targetTicketId)?.occurrenceNumber ?? 1;
+    const flag =
+      agentTickets.find((t) => t.ticketId === targetTicketId)
+        ?.correctiveActionFlag ?? "Coaching";
 
     const { error } = await supabase
       .from("qa_audit_tickets")
@@ -273,36 +321,7 @@ export function AgentProfileModal({
         .single();
 
       if (insertedThread) {
-        setThreadEntries((prev) => [
-          insertedThread as TicketThreadEntryItem,
-          ...prev,
-        ]);
-      } else {
-        setThreadEntries((prev) => [
-          {
-            id: `ack-${Date.now()}`,
-            ticket_id: targetTicketId,
-            entry_type: "Agent Acknowledgment",
-            occurrence_number: occurrence,
-            actor_name: activeAgentInfo.agentName,
-            actor_role: `Agent (via ${recordedByRole})`,
-            summary: summaryText,
-            corrective_action_flag: flag,
-            created_at: acknowledgedAt,
-          },
-          ...prev,
-        ]);
-      }
-
-      if (onSendAcknowledgmentEmail && ackEmail.trim()) {
-        await onSendAcknowledgmentEmail({
-          agentId: activeAgentInfo.agentId,
-          agentName: activeAgentInfo.agentName,
-          agentEmail: ackEmail.trim(),
-          subject: `Acknowledgment Recorded — ${targetTicketId}`,
-          body: summaryText,
-          recordedByRole,
-        });
+        setThreadEntries((prev) => [insertedThread as TicketThreadEntryItem, ...prev]);
       }
 
       onAcknowledged?.(
@@ -311,8 +330,8 @@ export function AgentProfileModal({
         activeAgentInfo.agentName,
         cleanedNote
       );
+      setLastSentNote(cleanedNote);
       setAckNote("");
-      setAckEmail("");
       setAckFeedback(
         `Recorded agent acknowledgment for ${targetTicketId} on ${new Date(
           acknowledgedAt
@@ -324,9 +343,10 @@ export function AgentProfileModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto">
-      <div className="w-full max-w-5xl rounded-2xl border border-slate-200 bg-white shadow-xl my-8 overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4 bg-slate-50">
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/50 p-3 sm:p-6 overflow-y-auto">
+      <div className="w-full max-w-6xl max-h-[92vh] rounded-2xl border border-slate-200 bg-white shadow-xl my-auto flex flex-col overflow-hidden">
+        {/* Top Modal Header */}
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4 bg-slate-50">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-600">
               Agent Profiles Directory · {recordedByRole} View
@@ -339,9 +359,7 @@ export function AgentProfileModal({
             {activeAgentInfo && (
               <p className="text-xs text-slate-500">
                 Account:{" "}
-                <strong className="text-slate-700">
-                  {activeAgentInfo.account}
-                </strong>
+                <strong className="text-slate-700">{activeAgentInfo.account}</strong>
                 {activeAgentInfo.agentTenure
                   ? ` · Tenure: ${activeAgentInfo.agentTenure}`
                   : ""}
@@ -352,14 +370,15 @@ export function AgentProfileModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
           >
             Close
           </button>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 max-h-[82vh]">
-          <aside className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-50/60 p-4 overflow-y-auto">
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+          {/* Left Column: List of Agents in Account */}
+          <aside className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-50/60 p-4 sm:p-5 overflow-y-auto max-h-64 lg:max-h-none">
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
               Agents List ({agentDirectory.length})
             </h4>
@@ -369,7 +388,7 @@ export function AgentProfileModal({
                 No audited agents found yet.
               </p>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-2.5 pr-1">
                 {agentDirectory.map((agent) => {
                   const isSelected = agent.agentId === activeAgentId;
                   return (
@@ -378,9 +397,11 @@ export function AgentProfileModal({
                       type="button"
                       onClick={() => {
                         setAckFeedback(null);
+                        setLastSentNote("");
+                        setCopiedSummary(false);
                         onSelectAgentId(agent.agentId);
                       }}
-                      className={`w-full text-left rounded-xl border p-3 transition ${
+                      className={`w-full text-left rounded-xl border p-3.5 transition cursor-pointer ${
                         isSelected
                           ? "border-indigo-500 bg-indigo-50/80 shadow-2xs"
                           : "border-slate-200 bg-white hover:border-slate-300"
@@ -390,18 +411,15 @@ export function AgentProfileModal({
                         <span className="text-xs font-bold text-slate-900">
                           {agent.agentName}
                         </span>
-                        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                          {agent.ticketCount}{" "}
-                          {agent.ticketCount === 1 ? "ticket" : "tickets"}
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                          {agent.ticketCount} {agent.ticketCount === 1 ? "ticket" : "tickets"}
                         </span>
                       </div>
                       <div className="mt-1 text-[11px] text-slate-500">
                         ID: {agent.agentId} · {agent.account}
                       </div>
                       <div className="mt-1.5 flex items-center justify-between text-[10px] font-semibold">
-                        <span className="text-slate-600">
-                          {agent.latestStatus}
-                        </span>
+                        <span className="text-slate-600">{agent.latestStatus}</span>
                         <span
                           className={
                             agent.highestFlag === "NTE Recommended"
@@ -421,66 +439,70 @@ export function AgentProfileModal({
             )}
           </aside>
 
-          <div className="lg:col-span-8 p-6 space-y-6 overflow-y-auto">
+          {/* Right Column: Progress, Agent Acknowledgment, Tickets, Threads & Coaching Logs */}
+          <div className="lg:col-span-8 p-5 sm:p-7 space-y-7 overflow-y-auto">
+            {/* Progress Bar / Summary Cards */}
             {activeAgentInfo && (
-              <div className="grid grid-cols-3 gap-3">
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
                   <div className="text-[10px] font-bold uppercase text-slate-500">
                     Total Tickets
                   </div>
-                  <div className="mt-0.5 text-lg font-bold text-slate-900">
+                  <div className="mt-1 text-lg font-bold text-slate-900">
                     {agentTickets.length}
                   </div>
                 </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
                   <div className="text-[10px] font-bold uppercase text-slate-500">
                     Agent Acknowledged
                   </div>
-                  <div className="mt-0.5 text-lg font-bold text-indigo-700">
+                  <div className="mt-1 text-lg font-bold text-indigo-700">
                     {acknowledgedCount} / {agentTickets.length}
                   </div>
                 </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
                   <div className="text-[10px] font-bold uppercase text-slate-500">
                     Closed / Validated
                   </div>
-                  <div className="mt-0.5 text-lg font-bold text-emerald-700">
+                  <div className="mt-1 text-lg font-bold text-emerald-700">
                     {completedCount} / {agentTickets.length}
                   </div>
                 </div>
               </div>
             )}
 
+            {/* Agent On-Screen Acknowledgment */}
             {activeAgentInfo && (
-              <section className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4">
+              <section className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 sm:p-5">
                 <h4 className="text-sm font-bold text-slate-900">
                   Agent Acknowledgment (On-Screen Sign-Off)
                 </h4>
-                <p className="mt-0.5 text-xs text-slate-600">
+                <p className="mt-1 text-xs text-slate-600 leading-relaxed">
                   Separate from QA &amp; Trainer commitments—records that{" "}
-                  <strong>{activeAgentInfo.agentName}</strong> reviewed their
-                  audit and coaching progress.
+                  <strong>{activeAgentInfo.agentName}</strong> reviewed their audit
+                  and coaching progress.
                 </p>
 
                 {ackFeedback && (
-                  <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-800">
+                  <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
                     {ackFeedback}
                   </div>
                 )}
 
-                <form
-                  onSubmit={(e) => void handleAcknowledgeSubmit(e)}
-                  className="mt-3 space-y-3"
-                >
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <form onSubmit={handleAcknowledgeSubmit} className="mt-3.5 space-y-3.5">
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                     <div>
                       <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600">
                         Ticket to Acknowledge
                       </label>
                       <select
                         value={targetTicketId}
-                        onChange={(e) => setTargetTicketId(e.target.value)}
-                        className="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                        onChange={(e) => {
+                          setTargetTicketId(e.target.value);
+                          setLastSentNote("");
+                          setCopiedSummary(false);
+                        }}
+                        className="mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
                       >
                         {agentTickets.map((t) => (
                           <option key={t.ticketId} value={t.ticketId}>
@@ -500,41 +522,52 @@ export function AgentProfileModal({
                         value={ackNote}
                         onChange={(e) => setAckNote(e.target.value)}
                         placeholder="Agent's remarks or acknowledgment note..."
-                        className="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                        className="mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
                       />
                     </div>
                   </div>
 
-                  {onSendAcknowledgmentEmail && (
-                    <div>
-                      <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600">
-                        Agent Email for Copy (Optional)
-                      </label>
-                      <input
-                        type="email"
-                        value={ackEmail}
-                        onChange={(e) => setAckEmail(e.target.value)}
-                        placeholder="agent@company.com"
-                        className="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
-                      />
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="submit"
+                      disabled={savingAck || !targetTicketId}
+                      className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 transition disabled:opacity-50 cursor-pointer"
+                    >
+                      {savingAck
+                        ? "Recording Acknowledgment..."
+                        : "Acknowledge Audit & Coaching"}
+                    </button>
 
-                  <button
-                    type="submit"
-                    disabled={savingAck || !targetTicketId}
-                    className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 transition disabled:opacity-50"
-                  >
-                    {savingAck
-                      ? "Recording Acknowledgment..."
-                      : "Acknowledge Audit & Coaching"}
-                  </button>
+                    {zimbraComposeHref &&
+                      Boolean(selectedTicket?.agentAcknowledgedAt || ackFeedback) && (
+                        <>
+                          <a
+                            href={zimbraComposeHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-white px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 transition"
+                          >
+                            {internalAgentEmail
+                              ? `Zimbra (${internalAgentEmail})`
+                              : "Zimbra (@gicf.ph)"}
+                          </a>
+                          <button
+                            type="button"
+                            onClick={handleCopySummary}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                          >
+                            {copiedSummary ? "Copied Summary" : "Copy Summary"}
+                          </button>
+                        </>
+                      )}
+                  </div>
                 </form>
               </section>
             )}
 
+            {/* Agent Tickets & Occurrences */}
             <section>
-              <h4 className="text-sm font-bold text-slate-900 mb-2.5">
+              <h4 className="text-sm font-bold text-slate-900 mb-3">
                 Tickets &amp; Progress ({agentTickets.length})
               </h4>
               {agentTickets.length === 0 ? (
@@ -542,28 +575,29 @@ export function AgentProfileModal({
                   Select an agent from the list to view tickets.
                 </p>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-3">
                   {agentTickets.map((t) => (
                     <div
                       key={t.ticketId}
-                      className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs space-y-1"
+                      className="rounded-xl border border-slate-200 bg-white p-4 text-xs space-y-1.5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-mono font-bold text-indigo-700">
                           {t.ticketId} · Occurrence #{t.occurrenceNumber ?? 1}
                         </span>
-                        <span className="rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
-                          {t.ticketStatus} ·{" "}
-                          {t.correctiveActionFlag || "Coaching"}
+                        <span className="rounded-md bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-700">
+                          {t.ticketStatus} · {t.correctiveActionFlag || "Coaching"}
                         </span>
                       </div>
                       <div className="font-medium text-slate-800">
                         {t.issueCategory}
-                        {t.triggerSource ? ` · ${t.triggerSource}` : ""} ·
-                        Priority: {t.priorityLevel}
+                        {t.triggerSource ? ` · ${t.triggerSource}` : ""} · Priority:{" "}
+                        {t.priorityLevel}
                       </div>
                       {t.qaNotes && (
-                        <p className="text-slate-500">QA Notes: {t.qaNotes}</p>
+                        <p className="text-slate-500 leading-relaxed">
+                          QA Notes: {t.qaNotes}
+                        </p>
                       )}
                       <div className="pt-1 text-[11px]">
                         {t.agentAcknowledgedAt ? (
@@ -586,24 +620,23 @@ export function AgentProfileModal({
               )}
             </section>
 
+            {/* Ticket Thread History */}
             <section>
-              <h4 className="text-sm font-bold text-slate-900 mb-2.5">
+              <h4 className="text-sm font-bold text-slate-900 mb-3">
                 Ticket Thread History ({threadEntries.length})
               </h4>
               {loadingDetails ? (
-                <p className="text-xs text-slate-500">
-                  Loading thread entries...
-                </p>
+                <p className="text-xs text-slate-500">Loading thread entries...</p>
               ) : threadEntries.length === 0 ? (
                 <p className="text-xs text-slate-500">
                   No thread entries logged yet for this agent.
                 </p>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-3">
                   {threadEntries.map((entry) => (
                     <div
                       key={entry.id}
-                      className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 text-xs"
+                      className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs space-y-1"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-mono font-bold text-indigo-700">
@@ -615,31 +648,30 @@ export function AgentProfileModal({
                           {new Date(entry.created_at).toLocaleString()}
                         </span>
                       </div>
-                      <p className="mt-1 text-slate-700">{entry.summary}</p>
+                      <p className="text-slate-700 leading-relaxed">{entry.summary}</p>
                     </div>
                   ))}
                 </div>
               )}
             </section>
 
+            {/* Coaching Logs for This Agent */}
             <section>
-              <h4 className="text-sm font-bold text-slate-900 mb-2.5">
+              <h4 className="text-sm font-bold text-slate-900 mb-3">
                 Coaching Logs ({coachingLogs.length})
               </h4>
               {loadingDetails ? (
-                <p className="text-xs text-slate-500">
-                  Loading coaching logs...
-                </p>
+                <p className="text-xs text-slate-500">Loading coaching logs...</p>
               ) : coachingLogs.length === 0 ? (
                 <p className="text-xs text-slate-500">
                   No coaching logs recorded yet for this agent.
                 </p>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-3">
                   {coachingLogs.map((log) => (
                     <div
                       key={log.id}
-                      className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs space-y-1"
+                      className="rounded-xl border border-slate-200 bg-white p-4 text-xs space-y-1.5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-mono font-bold text-indigo-700">
@@ -653,16 +685,15 @@ export function AgentProfileModal({
                         </span>
                       </div>
                       <p className="font-medium text-slate-800">
-                        Trainer: {log.trainer_name} — Action Plan:{" "}
-                        {log.action_plan}
+                        Trainer: {log.trainer_name} — Action Plan: {log.action_plan}
                       </p>
-                      <p className="text-slate-600">
+                      <p className="text-slate-600 leading-relaxed">
                         <strong>Employee Commitment:</strong>{" "}
                         {log.employee_commitment || "—"} |{" "}
                         <strong>Supervisor Commitment:</strong>{" "}
                         {log.supervisor_commitment || "—"}
                       </p>
-                      <p className="text-slate-500">
+                      <p className="text-slate-500 leading-relaxed">
                         Notes: {log.coaching_notes}
                       </p>
                       {log.review_status && (
