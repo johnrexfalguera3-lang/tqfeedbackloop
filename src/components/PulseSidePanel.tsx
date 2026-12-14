@@ -85,6 +85,21 @@ export function PulseSidePanel({
         ? "sla_report"
         : "audits");
 
+  const showQaIntakeButton = useMemo(() => {
+    if (isQaTeamLeader || (pathname ?? "").startsWith("/dashboard/intake")) {
+      return true;
+    }
+    const roleText =
+      `${activeRoleLabel || ""} ${activeOperator?.role_category || ""} ${activeOperator?.job_title || ""}`.toLowerCase();
+    return roleText.includes("qa");
+  }, [
+    isQaTeamLeader,
+    pathname,
+    activeRoleLabel,
+    activeOperator?.role_category,
+    activeOperator?.job_title,
+  ]);
+
   const fetchNotifications = useCallback(async () => {
     setLoadingNotifs(true);
     setNotifError(null);
@@ -161,6 +176,27 @@ export function PulseSidePanel({
       onOpenAgentProfiles();
     }
     window.dispatchEvent(new CustomEvent("pulse:open-agent-profiles"));
+  };
+
+  const handleOpenQaIntake = () => {
+    onSelectSeniorSection?.("none");
+    window.dispatchEvent(
+      new CustomEvent("pulse:open-senior-section", { detail: { section: "none" } })
+    );
+    if (onOpenQaIntake) {
+      onOpenQaIntake();
+    }
+    const currentPath = pathname || window.location.pathname;
+    if (!currentPath.startsWith("/dashboard/intake")) {
+      router.push("/dashboard/intake?openIntake=1");
+      return;
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set("openIntake", "1");
+    router.replace(`${url.pathname}${url.search}`, { scroll: false });
+    window.dispatchEvent(
+      new CustomEvent("pulse:open-qa-intake", { detail: { open: true } })
+    );
   };
 
   const handleOpenTrainerSla = () => {
@@ -257,11 +293,11 @@ export function PulseSidePanel({
       return;
     }
 
-    if (pathname.startsWith("/dashboard/coaching")) {
+    if (pathname?.startsWith("/dashboard/coaching")) {
       navigateToTarget("/dashboard/coaching", item.ticket_id, item.focus_action);
-    } else if (pathname.startsWith("/dashboard/intake")) {
+    } else if (pathname?.startsWith("/dashboard/intake")) {
       navigateToTarget("/dashboard/intake", item.ticket_id, item.focus_action);
-    } else if (pathname.startsWith("/dashboard/review")) {
+    } else if (pathname?.startsWith("/dashboard/review")) {
       navigateToTarget("/dashboard/review", item.ticket_id, item.focus_action);
     } else {
       navigateToTarget("/dashboard", item.ticket_id, item.focus_action);
@@ -364,6 +400,16 @@ export function PulseSidePanel({
               <span>Agent Profiles</span>
             </button>
 
+            {showQaIntakeButton && (
+              <button
+                type="button"
+                onClick={handleOpenQaIntake}
+                className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+              >
+                <span>QA Audit Intake</span>
+              </button>
+            )}
+
             {showTrainerSlaReport && (
               <button
                 type="button"
@@ -406,22 +452,6 @@ export function PulseSidePanel({
                   </span>
                 </button>
               </>
-            )}
-
-            {isQaTeamLeader && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (onOpenQaIntake) {
-                    onOpenQaIntake();
-                  } else {
-                    window.dispatchEvent(new Event("pulse:open-qa-intake"));
-                  }
-                }}
-                className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-              >
-                <span>QA Audit Intake</span>
-              </button>
             )}
           </div>
 

@@ -5,6 +5,9 @@ import {
   ACCOUNTS,
   AccountName,
   AgentTenure,
+  CATEGORY_PRIORITY_GUIDE,
+  FINDING_CATEGORY_GUIDE_KEYS,
+  FindingCategoryGuideKey,
   IssueCategory,
   PRIORITY_MATRIX,
   PriorityLevel,
@@ -137,6 +140,8 @@ export function QaAuditIntakeForm({
   const [issueCategory, setIssueCategory] =
     useState<IssueCategory>("Process Error");
   const [priorityLevel, setPriorityLevel] = useState<PriorityLevel>("Medium");
+  const [guideCategory, setGuideCategory] =
+    useState<FindingCategoryGuideKey>("Markdowns");
   const [callReference, setCallReference] = useState("");
   const [qaNotes, setQaNotes] = useState("");
   const [lastCreatedId, setLastCreatedId] = useState<string | null>(null);
@@ -144,6 +149,13 @@ export function QaAuditIntakeForm({
   const [submitting, setSubmitting] = useState(false);
 
   const selectedRule = PRIORITY_MATRIX[priorityLevel] ?? PRIORITY_MATRIX.Medium;
+  const selectedGuideRow = CATEGORY_PRIORITY_GUIDE[guideCategory];
+  const selectedGuideCriteria =
+    priorityLevel === "High"
+      ? selectedGuideRow.high
+      : priorityLevel === "Medium"
+        ? selectedGuideRow.medium
+        : selectedGuideRow.low;
 
   useEffect(() => {
     if (!availableAccounts.includes(account)) {
@@ -340,27 +352,52 @@ export function QaAuditIntakeForm({
         </div>
       </div>
 
-      {/* Row 4: Priority Level */}
-      <div>
-        <label htmlFor="priorityLevel" className={labelClass}>
-          Priority Level <span className="text-rose-500">*</span>
-        </label>
-        <select
-          id="priorityLevel"
-          value={priorityLevel ?? "Medium"}
-          onChange={(e) => setPriorityLevel(e.target.value as PriorityLevel)}
-          className={inputClass}
-          required
-        >
-          {PRIORITY_LEVELS.map((prio) => (
-            <option key={prio} value={prio}>
-              {prio}
-            </option>
-          ))}
-        </select>
+      {/* Row 4: Priority Level & Category Priority Guide Reference */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <label htmlFor="priorityLevel" className={labelClass}>
+            Priority Level <span className="text-rose-500">*</span>
+          </label>
+          <select
+            id="priorityLevel"
+            value={priorityLevel ?? "Medium"}
+            onChange={(e) => setPriorityLevel(e.target.value as PriorityLevel)}
+            className={inputClass}
+            required
+          >
+            {PRIORITY_LEVELS.map((prio) => (
+              <option key={prio} value={prio}>
+                {prio}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor="guideCategory" className={labelClass}>
+            Category Priority Guide Reference{" "}
+            <span className="normal-case font-normal text-slate-400">
+              (Helper)
+            </span>
+          </label>
+          <select
+            id="guideCategory"
+            value={guideCategory}
+            onChange={(e) =>
+              setGuideCategory(e.target.value as FindingCategoryGuideKey)
+            }
+            className={inputClass}
+          >
+            {FINDING_CATEGORY_GUIDE_KEYS.map((key) => (
+              <option key={key} value={key}>
+                {key}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
-      {/* Live Training Intervention Matrix Callout */}
+      {/* Live Training Intervention & Category Priority Guide Callout */}
       <div
         className={`rounded-xl border p-4 text-xs space-y-2 ${priorityCalloutClass(
           priorityLevel
@@ -385,6 +422,16 @@ export function QaAuditIntakeForm({
         <p>
           <strong>Recommended Action:</strong> {selectedRule.recommendedAction}
         </p>
+        <div className="pt-1 border-t border-black/10 space-y-1">
+          <p>
+            <strong>{selectedGuideRow.category} ({priorityLevel}):</strong>{" "}
+            {selectedGuideCriteria}
+          </p>
+          <p className="text-[11px] opacity-90">
+            <strong>Classification Note:</strong>{" "}
+            {selectedGuideRow.classificationNote}
+          </p>
+        </div>
       </div>
 
       {/* Call Reference */}

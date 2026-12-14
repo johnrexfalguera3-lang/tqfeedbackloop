@@ -39,6 +39,24 @@ function normalizeAccountKey(raw?: string | null): string {
   return normalizeManagerAccount(raw);
 }
 
+function normalizeFindingCategory(raw?: string | null): string {
+  const cleaned = (raw || "").trim();
+  if (!cleaned) return "Process Error";
+  const lower = cleaned.toLowerCase();
+  if (lower.includes("process")) return "Process Error";
+  if (lower.includes("compliance")) return "Compliance";
+  if (lower.includes("call-out") || lower.includes("callout") || lower.includes("call out")) {
+    return "Call-outs";
+  }
+  if (lower.includes("behav")) return "Behavioral";
+  if (lower.includes("soft")) return "Soft Skills";
+  if (lower.includes("charg")) return "Charges";
+  if (lower.includes("product") || lower.includes("knowledge")) return "Product Knowledge";
+  if (lower.includes("doc")) return "Documentation";
+  if (lower.includes("markdown")) return "Markdowns";
+  return cleaned;
+}
+
 function getLeaderAccountsDisplay(group: QaTeamLeaderGroup): string[] {
   if (
     group.leaderEmail === "josette.hangsitang@gicf.ph" &&
@@ -142,6 +160,18 @@ export const ALL_QA_ACCOUNTS = [
   "SPAVI",
   "Watsons (L4)",
   "Yakap",
+] as const;
+
+export const STANDARD_FINDING_CATEGORIES = [
+  "Process Error",
+  "Compliance",
+  "Call-outs",
+  "Behavioral",
+  "Soft Skills",
+  "Charges",
+  "Product Knowledge",
+  "Documentation",
+  "Markdowns",
 ] as const;
 
 export interface QaAuditRecordItem {
@@ -285,6 +315,10 @@ export function QaManagerWorkspace({
 
   // SLA Report filters
   const [priorityFilter, setPriorityFilter] = useState<"ALL" | "Low" | "Medium" | "High">("ALL");
+  const [breakdownView, setBreakdownView] = useState<"account" | "agent">("account");
+  const [breakdownAccountFilter, setBreakdownAccountFilter] = useState<string>("ALL");
+  const [breakdownAgentFilter, setBreakdownAgentFilter] = useState<string>("ALL");
+  const [breakdownCategoryFilter, setBreakdownCategoryFilter] = useState<string>("ALL");
 
   const sortedAudits = useMemo(() => {
     return [...audits].sort(
@@ -492,13 +526,14 @@ export function QaManagerWorkspace({
       const st = item.ticket_status || "Open";
       statusCounts[st] = (statusCounts[st] || 0) + 1;
 
-      const cat = item.finding_category || "Process Error";
+      const cat = normalizeFindingCategory(item.finding_category);
       categoryCounts[cat] = (categoryCounts[cat] || 0) + 1;
 
       priorityCounts[item.priority_level] = (priorityCounts[item.priority_level] || 0) + 1;
     }
 
     return {
+      filteredAudits: filtered,
       total,
       pct,
       statusRows: Object.entries(statusCounts).map(([label, count]) => ({
@@ -520,6 +555,177 @@ export function QaManagerWorkspace({
       })),
     };
   }, [sortedAudits, priorityFilter]);
+
+  const agentFilterOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const item of slaMetrics.filteredAudits) {
+      const agent = (item.agent_name || "").trim();
+      if (agent) names.add(agent);
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [slaMetrics.filteredAudits]);
+
+  const categoryFilterOptions = useMemo(() => {
+    const set = new Set<string>(STANDARD_FINDING_CATEGORIES);
+    for (const item of slaMetrics.filteredAudits) {
+      set.add(normalizeFindingCategory(item.finding_category));
+    }
+    return Array.from(set);
+  }, [slaMetrics.filteredAudits]);
+
+  const accountAndAgentBreakdown = useMemo(() => {
+    const scoped = slaMetrics.filteredAudits.filter((item) => {
+      const acctMatches =
+        breakdownAccountFilter === "ALL" ||
+        normalizeAccountKey(item.account) ===
+          normalizeAccountKey(breakdownAccountFilter);
+      const agentMatches =
+        breakdownAgentFilter === "ALL" ||
+        normalizePersonName(item.agent_name) ===
+          normalizePersonName(breakdownAgentFilter);
+      const catMatches =
+        breakdownCategoryFilter === "ALL" ||
+        normalizeFindingCategory(item.finding_category).toLowerCase() ===
+          breakdownCategoryFilter.toLowerCase();
+      return acctMatches && agentMatches && catMatches;
+    });
+
+    const isClosedOrValidated = (status?: string | null) => {
+      const s = (status || "").trim().toLowerCase();
+      return s === "closed" || s === "validated";
+    };
+
+    const isInProgressOrAck = (status?: string | null) => {
+      const s = (status || "").trim().toLowerCase();
+      return (
+        s.includes("progress") ||
+        s.includes("acknowledged") ||
+        s.includes("intervention") ||
+        s.includes("coaching") ||
+        s.includes("reported")
+      );
+    };
+
+    type BucketAccumulator = {
+      name: string;
+      contextLabel: string;
+      totalAudits: number;
+      openCount: number;
+      inProgressCount: number;
+      closedCount: number;
+      highCount: number;
+      compliantCount: number;
+      categoryCounts: Record<string, number>;
+    };
+
+    const accountBuckets = new Map<string, BucketAccumulator>();
+    const agentBuckets = new Map<string, BucketAccumulator>();
+
+    for (const item of scoped) {
+      const acctLabel = (item.account || "Unassigned").trim();
+      const acctKey = normalizeAccountKey(acctLabel) || acctLabel.toLowerCase();
+      const agentLabel = (item.agent_name || "Unknown Agent").trim();
+      const agentKey = `${acctKey}::${normalizePersonName(agentLabel) || agentLabel.toLowerCase()}`;
+      const catLabel = normalizeFindingCategory(item.finding_category);
+
+      const closed = isClosedOrValidated(item.ticket_status);
+      const inProg = !closed && isInProgressOrAck(item.ticket_status);
+      const open = !closed && !inProg;
+      const high = item.priority_level === "High";
+      const compliant = closed || Boolean(item.trainer_response);
+
+      const acctEntry = accountBuckets.get(acctKey) || {
+        name: acctLabel,
+        contextLabel: acctLabel,
+        totalAudits: 0,
+        openCount: 0,
+        inProgressCount: 0,
+        closedCount: 0,
+        highCount: 0,
+        compliantCount: 0,
+        categoryCounts: {},
+      };
+      acctEntry.totalAudits += 1;
+      if (open) acctEntry.openCount += 1;
+      if (inProg) acctEntry.inProgressCount += 1;
+      if (closed) acctEntry.closedCount += 1;
+      if (high) acctEntry.highCount += 1;
+      if (compliant) acctEntry.compliantCount += 1;
+      acctEntry.categoryCounts[catLabel] =
+        (acctEntry.categoryCounts[catLabel] || 0) + 1;
+      accountBuckets.set(acctKey, acctEntry);
+
+      const agentEntry = agentBuckets.get(agentKey) || {
+        name: agentLabel,
+        contextLabel: item.agent_id ? `${acctLabel} · ${item.agent_id}` : acctLabel,
+        totalAudits: 0,
+        openCount: 0,
+        inProgressCount: 0,
+        closedCount: 0,
+        highCount: 0,
+        compliantCount: 0,
+        categoryCounts: {},
+      };
+      agentEntry.totalAudits += 1;
+      if (open) agentEntry.openCount += 1;
+      if (inProg) agentEntry.inProgressCount += 1;
+      if (closed) agentEntry.closedCount += 1;
+      if (high) agentEntry.highCount += 1;
+      if (compliant) agentEntry.compliantCount += 1;
+      agentEntry.categoryCounts[catLabel] =
+        (agentEntry.categoryCounts[catLabel] || 0) + 1;
+      agentBuckets.set(agentKey, agentEntry);
+    }
+
+    const finalize = (map: Map<string, BucketAccumulator>) =>
+      Array.from(map.values())
+        .map((row) => {
+          const sortedCategories = Object.entries(row.categoryCounts)
+            .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+            .map(([label, count]) => ({
+              label,
+              count,
+              percent:
+                row.totalAudits === 0
+                  ? "0.0%"
+                  : `${((count / row.totalAudits) * 100).toFixed(1)}%`,
+            }));
+
+          const topFinding =
+            sortedCategories.length > 0
+              ? `${sortedCategories[0].label} (${sortedCategories[0].count})`
+              : "—";
+
+          const categoryText =
+            sortedCategories.length === 0
+              ? "—"
+              : sortedCategories
+                  .map((c) => `${c.label}: ${c.count} (${c.percent})`)
+                  .join("; ");
+
+          return {
+            ...row,
+            sortedCategories,
+            topFinding,
+            categoryText,
+            compliancePct:
+              row.totalAudits === 0
+                ? "0.0%"
+                : `${((row.compliantCount / row.totalAudits) * 100).toFixed(1)}%`,
+          };
+        })
+        .sort((a, b) => b.totalAudits - a.totalAudits || a.name.localeCompare(b.name));
+
+    return {
+      byAccount: finalize(accountBuckets),
+      byAgent: finalize(agentBuckets),
+    };
+  }, [
+    slaMetrics.filteredAudits,
+    breakdownAccountFilter,
+    breakdownAgentFilter,
+    breakdownCategoryFilter,
+  ]);
 
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -619,7 +825,10 @@ export function QaManagerWorkspace({
   };
 
   const handleExportCsv = () => {
-    const header = [
+    const escapeCell = (cell: unknown) =>
+      `"${String(cell ?? "").replace(/"/g, '""')}"`;
+
+    const auditHeader = [
       "Ticket ID",
       "Account",
       "QA Name",
@@ -629,20 +838,69 @@ export function QaManagerWorkspace({
       "Ticket Status",
       "Created At",
     ];
-    const rows = sortedAudits.map((r) => [
+    const auditRows = slaMetrics.filteredAudits.map((r) => [
       r.ticket_id,
       r.account,
       r.qa_name,
       r.agent_name,
       r.priority_level,
-      r.finding_category,
+      normalizeFindingCategory(r.finding_category),
       r.ticket_status,
       r.created_at,
     ]);
-    const csvContent = [header, ...rows]
-      .map((line) => line.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(","))
-      .join("\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+
+    const breakdownHeader = [
+      "Group Type",
+      "Name",
+      "Account / Scope",
+      "Top Finding",
+      "Total Audits",
+      "Open",
+      "In Progress",
+      "Closed",
+      "High Priority",
+      ...STANDARD_FINDING_CATEGORIES,
+      "Finding Category Breakdown",
+      "Compliance %",
+    ];
+
+    const buildBreakdownCsvRows = (
+      groupType: "Per Account" | "Per Agent",
+      rows: typeof accountAndAgentBreakdown.byAccount
+    ) =>
+      rows.map((row) => [
+        groupType,
+        row.name,
+        row.contextLabel,
+        row.topFinding,
+        row.totalAudits,
+        row.openCount,
+        row.inProgressCount,
+        row.closedCount,
+        row.highCount,
+        ...STANDARD_FINDING_CATEGORIES.map((cat) => row.categoryCounts[cat] || 0),
+        row.categoryText,
+        row.compliancePct,
+      ]);
+
+    const lines: string[] = [
+      "QA AUDIT RECORDS",
+      auditHeader.map(escapeCell).join(","),
+      ...auditRows.map((line) => line.map(escapeCell).join(",")),
+      "",
+      "PER-ACCOUNT & PER-AGENT BREAKDOWN (NUMERIC)",
+      breakdownHeader.map(escapeCell).join(","),
+      ...buildBreakdownCsvRows("Per Account", accountAndAgentBreakdown.byAccount).map(
+        (line) => line.map(escapeCell).join(",")
+      ),
+      ...buildBreakdownCsvRows("Per Agent", accountAndAgentBreakdown.byAgent).map(
+        (line) => line.map(escapeCell).join(",")
+      ),
+    ];
+
+    const blob = new Blob([lines.join("\n")], {
+      type: "text/csv;charset=utf-8;",
+    });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -682,6 +940,9 @@ export function QaManagerWorkspace({
         .no-print-in-report {
           display: none !important;
         }
+        .print-only-breakdown-block {
+          display: block !important;
+        }
       }
     `;
     document.head.appendChild(styleEl);
@@ -697,6 +958,15 @@ export function QaManagerWorkspace({
       window.setTimeout(cleanup, 1500);
     });
   };
+
+  const activeBreakdownRows =
+    breakdownView === "account"
+      ? accountAndAgentBreakdown.byAccount
+      : accountAndAgentBreakdown.byAgent;
+
+  const showInProgressColumn = activeBreakdownRows.some(
+    (row) => row.inProgressCount > 0
+  );
 
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6">
@@ -834,12 +1104,11 @@ export function QaManagerWorkspace({
                       onChange={(e) => setFindingCategory(e.target.value)}
                       className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
                     >
-                      <option value="Process Error">Process Error</option>
-                      <option value="Compliance">Compliance</option>
-                      <option value="Documentation">Documentation</option>
-                      <option value="Complaint">Complaint</option>
-                      <option value="Call-Outs">Call-Outs</option>
-                      <option value="Markdowns / Charges">Markdowns / Charges</option>
+                      {STANDARD_FINDING_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -1339,7 +1608,7 @@ export function QaManagerWorkspace({
                   QA SLA Compliance Report
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Total QA audits, status distribution, finding categories, and Low / Medium / High priority percentages across rosters.
+                  Audit volume, priority distribution, finding categories, and account/agent compliance metrics.
                 </p>
               </div>
 
@@ -1442,6 +1711,276 @@ export function QaManagerWorkspace({
                     ))}
                   </div>
                 )}
+              </div>
+            </div>
+
+            {/* Polished Per-Account & Per-Agent Totals, Finding Categories & Compliance */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Per-Account &amp; Per-Agent Breakdown
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Audit counts, top &amp; category-level findings, and compliance rate by account or agent.
+                  </p>
+                </div>
+
+                <div className="no-print-in-report flex flex-wrap items-center gap-2">
+                  <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-1">
+                    <button
+                      type="button"
+                      onClick={() => setBreakdownView("account")}
+                      className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                        breakdownView === "account"
+                          ? "bg-white dark:bg-slate-950 text-indigo-700 dark:text-indigo-400 shadow-2xs"
+                          : "text-slate-600 dark:text-slate-300"
+                      }`}
+                    >
+                      Per Account ({accountAndAgentBreakdown.byAccount.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBreakdownView("agent");
+                      }}
+                      className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                        breakdownView === "agent"
+                          ? "bg-white dark:bg-slate-950 text-indigo-700 dark:text-indigo-400 shadow-2xs"
+                          : "text-slate-600 dark:text-slate-300"
+                      }`}
+                    >
+                      Per Agent ({accountAndAgentBreakdown.byAgent.length})
+                    </button>
+                  </div>
+
+                  <select
+                    aria-label="Filter breakdown by account"
+                    value={breakdownAccountFilter}
+                    onChange={(e) => setBreakdownAccountFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-semibold"
+                  >
+                    <option value="ALL">All Accounts</option>
+                    {ALL_QA_ACCOUNTS.map((acc) => (
+                      <option key={acc} value={acc}>
+                        {acc}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="Select agent for breakdown"
+                    value={breakdownAgentFilter}
+                    onChange={(e) => {
+                      const nextAgent = e.target.value;
+                      setBreakdownAgentFilter(nextAgent);
+                      if (nextAgent !== "ALL") {
+                        setBreakdownView("agent");
+                      }
+                    }}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-semibold"
+                  >
+                    <option value="ALL">All Agents ({agentFilterOptions.length})</option>
+                    {agentFilterOptions.map((agent) => (
+                      <option key={agent} value={agent}>
+                        {agent}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="Filter breakdown by finding category"
+                    value={breakdownCategoryFilter}
+                    onChange={(e) => setBreakdownCategoryFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-semibold"
+                  >
+                    <option value="ALL">All Findings</option>
+                    {categoryFilterOptions.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+
+                  {(breakdownAccountFilter !== "ALL" ||
+                    breakdownAgentFilter !== "ALL" ||
+                    breakdownCategoryFilter !== "ALL") && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBreakdownAccountFilter("ALL");
+                        setBreakdownAgentFilter("ALL");
+                        setBreakdownCategoryFilter("ALL");
+                      }}
+                      className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {activeBreakdownRows.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  No audit records match the active filters.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-left text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-800/60 uppercase tracking-wider text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2">
+                          {breakdownView === "account" ? "Account" : "Agent"}
+                        </th>
+                        {breakdownView === "agent" && (
+                          <th className="px-3 py-2">Account</th>
+                        )}
+                        <th className="px-3 py-2">Top Finding</th>
+                        <th className="px-3 py-2 text-right">Total</th>
+                        <th className="px-3 py-2 text-right">Open</th>
+                        {showInProgressColumn && (
+                          <th className="px-3 py-2 text-right">In Progress</th>
+                        )}
+                        <th className="px-3 py-2 text-right">Closed</th>
+                        <th className="px-3 py-2 text-right">High</th>
+                        <th className="px-3 py-2">Finding Categories</th>
+                        <th className="px-3 py-2 text-right">Compliance %</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {activeBreakdownRows.map((row) => (
+                        <tr
+                          key={`${breakdownView}-${row.name}-${row.contextLabel}`}
+                          className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 align-middle"
+                        >
+                          <td className="px-3 py-2.5 font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                            {row.name}
+                          </td>
+                          {breakdownView === "agent" && (
+                            <td className="px-3 py-2.5 text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                              {row.contextLabel}
+                            </td>
+                          )}
+                          <td className="px-3 py-2.5 font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                            {row.topFinding}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                            {row.totalAudits}
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-amber-700 dark:text-amber-400 whitespace-nowrap">
+                            {row.openCount}
+                          </td>
+                          {showInProgressColumn && (
+                            <td className="px-3 py-2.5 text-right text-indigo-700 dark:text-indigo-400 whitespace-nowrap">
+                              {row.inProgressCount}
+                            </td>
+                          )}
+                          <td className="px-3 py-2.5 text-right text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                            {row.closedCount}
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-rose-700 dark:text-rose-400 whitespace-nowrap">
+                            {row.highCount}
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300 min-w-[340px]">
+                            <div className="flex flex-wrap gap-1">
+                              {row.sortedCategories.map((cat) => (
+                                <span
+                                  key={cat.label}
+                                  className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-1.5 py-0.5 text-[11px] text-slate-800 dark:text-slate-200"
+                                >
+                                  <span className="font-semibold mr-1">{cat.label}</span>
+                                  <span>
+                                    {cat.count} ({cat.percent})
+                                  </span>
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                            {row.compliancePct}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Full Numeric Per-Account & Per-Agent Summary Included in PDF Print */}
+              <div className="print-only-breakdown-block hidden pt-4 border-t border-slate-200 space-y-4">
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">
+                    Complete Per-Account Numeric Breakdown
+                  </h4>
+                  <table className="min-w-full divide-y divide-slate-200 text-left text-[11px]">
+                    <thead>
+                      <tr className="bg-slate-50 text-slate-600">
+                        <th className="px-2 py-1.5">Account</th>
+                        <th className="px-2 py-1.5">Top Finding</th>
+                        <th className="px-2 py-1.5 text-right">Total</th>
+                        <th className="px-2 py-1.5 text-right">Open</th>
+                        <th className="px-2 py-1.5 text-right">In Prog</th>
+                        <th className="px-2 py-1.5 text-right">Closed</th>
+                        <th className="px-2 py-1.5 text-right">High</th>
+                        <th className="px-2 py-1.5">Finding Counts &amp; %</th>
+                        <th className="px-2 py-1.5 text-right">Compliance %</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {accountAndAgentBreakdown.byAccount.map((row) => (
+                        <tr key={`pdf-acct-${row.name}`}>
+                          <td className="px-2 py-1.5 font-semibold">{row.name}</td>
+                          <td className="px-2 py-1.5">{row.topFinding}</td>
+                          <td className="px-2 py-1.5 text-right font-bold">{row.totalAudits}</td>
+                          <td className="px-2 py-1.5 text-right">{row.openCount}</td>
+                          <td className="px-2 py-1.5 text-right">{row.inProgressCount}</td>
+                          <td className="px-2 py-1.5 text-right">{row.closedCount}</td>
+                          <td className="px-2 py-1.5 text-right">{row.highCount}</td>
+                          <td className="px-2 py-1.5">{row.categoryText}</td>
+                          <td className="px-2 py-1.5 text-right font-semibold">{row.compliancePct}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">
+                    Complete Per-Agent Numeric Breakdown
+                  </h4>
+                  <table className="min-w-full divide-y divide-slate-200 text-left text-[11px]">
+                    <thead>
+                      <tr className="bg-slate-50 text-slate-600">
+                        <th className="px-2 py-1.5">Agent</th>
+                        <th className="px-2 py-1.5">Account</th>
+                        <th className="px-2 py-1.5">Top Finding</th>
+                        <th className="px-2 py-1.5 text-right">Total</th>
+                        <th className="px-2 py-1.5 text-right">Open</th>
+                        <th className="px-2 py-1.5 text-right">In Prog</th>
+                        <th className="px-2 py-1.5 text-right">Closed</th>
+                        <th className="px-2 py-1.5 text-right">High</th>
+                        <th className="px-2 py-1.5">Finding Counts &amp; %</th>
+                        <th className="px-2 py-1.5 text-right">Compliance %</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {accountAndAgentBreakdown.byAgent.map((row) => (
+                        <tr key={`pdf-agent-${row.name}-${row.contextLabel}`}>
+                          <td className="px-2 py-1.5 font-semibold">{row.name}</td>
+                          <td className="px-2 py-1.5">{row.contextLabel}</td>
+                          <td className="px-2 py-1.5">{row.topFinding}</td>
+                          <td className="px-2 py-1.5 text-right font-bold">{row.totalAudits}</td>
+                          <td className="px-2 py-1.5 text-right">{row.openCount}</td>
+                          <td className="px-2 py-1.5 text-right">{row.inProgressCount}</td>
+                          <td className="px-2 py-1.5 text-right">{row.closedCount}</td>
+                          <td className="px-2 py-1.5 text-right">{row.highCount}</td>
+                          <td className="px-2 py-1.5">{row.categoryText}</td>
+                          <td className="px-2 py-1.5 text-right font-semibold">{row.compliancePct}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </section>

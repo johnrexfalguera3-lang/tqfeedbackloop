@@ -63,6 +63,46 @@ import {
   type UniversalActivityNotification,
 } from "@/components/UniversalNotificationBell";
 
+class IntakeFormBoundary extends React.Component<
+  { children: React.ReactNode; onClose: () => void },
+  { hasError: boolean; errorText: string }
+> {
+  constructor(props: { children: React.ReactNode; onClose: () => void }) {
+    super(props);
+    this.state = { hasError: false, errorText: "" };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return {
+      hasError: true,
+      errorText: error?.message || "Unable to render intake form.",
+    };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800 space-y-2">
+          <p className="font-semibold">
+            QA Audit Intake Form encountered an error: {this.state.errorText}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              this.setState({ hasError: false, errorText: "" });
+              this.props.onClose();
+            }}
+            className="rounded-lg border border-rose-300 bg-white px-3 py-1 font-semibold text-rose-700"
+          >
+            Close
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 const CODE_TO_ACCOUNT: Record<string, AccountName> = {
   SPAVI: "SPAVI",
   LAZ: "Lazada",
@@ -315,6 +355,19 @@ function mapRowToTicket(row: DbTicketRow): ExtendedQaAuditTicket {
   };
 }
 
+function getAgentFilterKey(ticket: {
+  agentId?: string | null;
+  agentName?: string | null;
+  ticketId: string;
+}): string {
+  const idPart = (ticket.agentId || "").trim().toLowerCase();
+  const namePart = (ticket.agentName || "").trim().toLowerCase();
+  if (idPart && namePart) return `${idPart}::${namePart}`;
+  if (idPart) return idPart;
+  if (namePart) return namePart;
+  return `ticket-${ticket.ticketId}`;
+}
+
 function priorityBadgeClass(priority: PriorityLevel) {
   if (priority === "High") return "bg-rose-50 text-rose-700 border-rose-200";
   if (priority === "Medium")
@@ -362,9 +415,11 @@ function DashboardIntakePageContent() {
   const [scopeMode, setScopeMode] = useState<"mine" | "all">("mine");
   const [counterPeriod, setCounterPeriod] =
     useState<CounterPeriodFilter>("all");
+  const [selectedAgentFilter, setSelectedAgentFilter] = useState<string>("ALL");
   const searchParams = useSearchParams();
   const ticketParam = searchParams.get("ticket");
   const focusParam = searchParams.get("focus");
+  const openIntakeParam = searchParams.get("openIntake");
   const [tickets, setTickets] = useState<ExtendedQaAuditTicket[]>([]);
   const [coachingLogs, setCoachingLogs] = useState<ForwardedCoachingLog[]>([]);
   const [loading, setLoading] = useState(true);
@@ -378,6 +433,13 @@ function DashboardIntakePageContent() {
     useState<string | null>(null);
   const [reopenTarget, setReopenTarget] =
     useState<ReopenableTicket | null>(null);
+  const [inlineReopenTicketId, setInlineReopenTicketId] = useState<
+    string | null
+  >(null);
+  const [inlineReopenFlag, setInlineReopenFlag] =
+    useState<CorrectiveActionFlag>("Coaching");
+  const [inlineReopenNotes, setInlineReopenNotes] = useState("");
+  const [inlineReopenSubmitting, setInlineReopenSubmitting] = useState(false);
   const [validationTargetTicket, setValidationTargetTicket] =
     useState<ExtendedQaAuditTicket | null>(null);
   const [validationClosureMode, setValidationClosureMode] = useState<
@@ -394,7 +456,9 @@ function DashboardIntakePageContent() {
   >([]);
   const [isReadOnlyTicket, setIsReadOnlyTicket] = useState(false);
   const [pulseCreatorLabel, setPulseCreatorLabel] = useState("");
-  const [intakeFormOpen, setIntakeFormOpen] = useState(false);
+  const [intakeFormOpen, setIntakeFormOpen] = useState(
+    openIntakeParam === "1"
+  );
   const [activeAccountFilter, setActiveAccountFilter] = useState("");
   const [trainerStatusMap, setTrainerStatusMap] = useState<
     Record<string, "VACATION_LEAVE" | "UNAVAILABLE">
@@ -402,6 +466,13 @@ function DashboardIntakePageContent() {
   const [universalActivities, setUniversalActivities] = useState<
     UniversalActivityNotification[]
   >([]);
+
+  useEffect(() => {
+    if (openIntakeParam === "1") {
+      setIntakeFormOpen(true);
+    }
+  }, [openIntakeParam]);
+
   const effectiveRole = useMemo(() => {
     const normalizedProfileRole = rawUserRole.toLowerCase().trim();
     const jobTitle = activeOperator?.job_title?.toLowerCase().trim() || "";
@@ -448,6 +519,52 @@ function DashboardIntakePageContent() {
     selectedSpecialist,
     activeAccountFilter,
   ]);
+
+  const agentFilterOptions = useMemo(() => {
+    const map = new Map<
+      string,
+      { key: string; label: string; count: number }
+    >();
+
+    for (const ticket of visibleTickets) {
+      const key = getAgentFilterKey(ticket);
+      const name = (ticket.agentName || ticket.agentId || "Unknown Agent").trim();
+      const id = (ticket.agentId || "").trim();
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, {
+          key,
+          label:
+            id && id.toLowerCase() !== name.toLowerCase()
+              ? `${name} (${id})`
+              : name,
+          count: 1,
+        });
+      } else {
+        existing.count += 1;
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) =>
+      a.label.localeCompare(b.label)
+    );
+  }, [visibleTickets]);
+
+  useEffect(() => {
+    if (
+      selectedAgentFilter !== "ALL" &&
+      !agentFilterOptions.some((opt) => opt.key === selectedAgentFilter)
+    ) {
+      setSelectedAgentFilter("ALL");
+    }
+  }, [agentFilterOptions, selectedAgentFilter]);
+
+  const agentFilteredSavedTickets = useMemo(() => {
+    if (selectedAgentFilter === "ALL") return visibleTickets;
+    return visibleTickets.filter(
+      (ticket) => getAgentFilterKey(ticket) === selectedAgentFilter
+    );
+  }, [visibleTickets, selectedAgentFilter]);
 
   const periodFilteredTickets = useMemo(
     () =>
@@ -900,6 +1017,112 @@ function DashboardIntakePageContent() {
     );
   };
 
+  const handleInlineReopenSubmit = async (ticket: ExtendedQaAuditTicket) => {
+    const trimmedNotes = inlineReopenNotes.trim();
+    if (!trimmedNotes) return;
+
+    setInlineReopenSubmitting(true);
+    const nowIso = new Date().toISOString();
+    const nextOccurrence = (ticket.occurrenceNumber ?? 1) + 1;
+
+    try {
+      const { error: updateError } = await supabase
+        .from("qa_audit_tickets")
+        .update({
+          ticket_status: "Reopened",
+          occurrence_number: nextOccurrence,
+          corrective_action_flag: inlineReopenFlag,
+          qa_validated_at: null,
+          qa_validation_status: null,
+          reopened_at: nowIso,
+        })
+        .eq("ticket_id", ticket.ticketId);
+
+      if (updateError) {
+        alert(
+          `Could not reopen ${ticket.ticketId}: ${updateError.message}`
+        );
+        return;
+      }
+
+      try {
+        await supabase.from("ticket_thread_entries").insert({
+          ticket_id: ticket.ticketId,
+          occurrence_number: nextOccurrence,
+          entry_type: "Reopened",
+          author_name: operatorName,
+          author_role: "QA",
+          message: `Ticket reopened (#${nextOccurrence} · ${inlineReopenFlag}): ${trimmedNotes}`,
+          created_at: nowIso,
+        });
+      } catch {
+        // Non-blocking if thread entry table schema differs.
+      }
+
+      try {
+        await supabase.from("qa_notifications").insert([
+          {
+            ticket_id: ticket.ticketId,
+            coaching_status: "Reopened",
+            target_role: "trainer",
+            actor_name: operatorName,
+            message: `QA ${operatorName} reopened ${ticket.ticketId} (#${nextOccurrence} · ${inlineReopenFlag}). ${trimmedNotes}`,
+            is_read: false,
+            created_at: nowIso,
+          },
+          {
+            ticket_id: ticket.ticketId,
+            coaching_status: "Reopened",
+            target_role: "management",
+            actor_name: operatorName,
+            message: `QA ${operatorName} reopened ${ticket.ticketId} (#${nextOccurrence} · ${inlineReopenFlag}). ${trimmedNotes}`,
+            is_read: false,
+            created_at: nowIso,
+          },
+        ]);
+      } catch {
+        // Non-blocking notification insert.
+      }
+
+      handleReopened({
+        ticketId: ticket.ticketId,
+        occurrenceNumber: nextOccurrence,
+        correctiveActionFlag: inlineReopenFlag,
+        ticketStatus: "Reopened",
+      });
+
+      try {
+        await notifyPulseEvent({
+          eventType: "ticket_reopened",
+          ticketId: ticket.ticketId,
+          account: ticket.account,
+          agentName: ticket.agentName,
+          agentId: ticket.agentId,
+          priorityLevel: ticket.priorityLevel,
+          actorName: operatorName,
+          actorRole: "QA",
+          headline: `Ticket Reopened (${ticket.ticketId}) — Occurrence #${nextOccurrence}`,
+          summary: `QA ${operatorName} reopened ticket ${ticket.ticketId} for ${ticket.agentName} (${inlineReopenFlag}). Notes: ${trimmedNotes}`,
+          details: {
+            Occurrence: `#${nextOccurrence}`,
+            "Corrective Action": inlineReopenFlag,
+            "Reopen Notes": trimmedNotes,
+          },
+          targetPath: "/dashboard/coaching",
+          focusAction: "acknowledge",
+          actionButtonLabel: "Open Reopened Ticket in Pulse",
+        });
+      } catch {
+        // Non-blocking pulse notify.
+      }
+
+      setInlineReopenTicketId(null);
+      setInlineReopenNotes("");
+    } finally {
+      setInlineReopenSubmitting(false);
+    }
+  };
+
   const handleConfirmCoachingValidation = async (
     ticket: ExtendedQaAuditTicket,
     mode: "close_ticket" | "keep_open" | "require_intervention",
@@ -1344,7 +1567,15 @@ function DashboardIntakePageContent() {
   }, [tickets]);
 
   useEffect(() => {
-    const onOpenQaIntake = () => setIntakeFormOpen(true);
+    const onOpenQaIntake = (event: Event) => {
+      const customEvent = event as CustomEvent<{ open?: boolean }>;
+      setIntakeFormOpen(customEvent.detail?.open ?? true);
+      window.setTimeout(() => {
+        document
+          .getElementById("qa-audit-intake-section")
+          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 60);
+    };
     window.addEventListener("pulse:open-qa-intake", onOpenQaIntake);
     return () => {
       window.removeEventListener("pulse:open-qa-intake", onOpenQaIntake);
@@ -1412,6 +1643,7 @@ function DashboardIntakePageContent() {
               defaultPath="/dashboard/intake"
               onSelectActivity={(item) => {
                 setFocusedTicketId(item.ticketId);
+                setSelectedAgentFilter("ALL");
                 const targetUrl =
                   item.targetPath ||
                   `/dashboard/intake?ticket=${encodeURIComponent(item.ticketId)}&focus=ticket`;
@@ -1585,85 +1817,133 @@ function DashboardIntakePageContent() {
           </div>
         </section>
 
-        <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
-          <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4 mb-6">
-            <div>
-              <h3 className="text-lg font-bold text-slate-900">
-                QA Audit Intake Form
-              </h3>
-              <p className="mt-1 text-sm text-slate-500">
-                Generates an Option B ticket ID (
-                <code className="text-xs font-mono text-indigo-600">
-                  &lt;ACCT&gt;-YYYY-NNNN
-                </code>
-                ) with automatic Priority TAT deadlines.
-              </p>
+        {intakeFormOpen && (
+          <section
+            id="qa-audit-intake-section"
+            className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4 mb-6">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  QA Audit Intake Form
+                </h3>
+                <p className="mt-1 text-sm text-slate-500">
+                  Generates an Option B ticket ID (
+                  <code className="text-xs font-mono text-indigo-600">
+                    &lt;ACCT&gt;-YYYY-NNNN
+                  </code>
+                  ) with automatic Priority TAT deadlines.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIntakeFormOpen(false)}
+                className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Close QA Audit Intake
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setIntakeFormOpen((open) => !open)}
-              className="shrink-0 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-            >
-              {intakeFormOpen
-                ? "Close QA Audit Intake"
-                : "Open QA Audit Intake"}
-            </button>
-          </div>
 
-          {intakeFormOpen && (
-            <QaAuditIntakeForm
-              onSubmitTicket={handleSubmitTicket}
-              allowedAccounts={allowedAccounts}
-            />
-          )}
-        </section>
+            <IntakeFormBoundary onClose={() => setIntakeFormOpen(false)}>
+              <QaAuditIntakeForm
+                onSubmitTicket={handleSubmitTicket}
+                allowedAccounts={allowedAccounts}
+              />
+            </IntakeFormBoundary>
+          </section>
+        )}
 
         <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-5">
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4 mb-5">
             <div>
               <h3 className="text-lg font-bold text-slate-900">
-                Saved Tickets ({visibleTickets.length})
+                Saved Tickets ({agentFilteredSavedTickets.length}
+                {selectedAgentFilter !== "ALL"
+                  ? ` of ${visibleTickets.length}`
+                  : ""}
+                )
               </h3>
               <p className="mt-0.5 text-xs text-slate-500">
                 Most recent QA audit submissions persisted in Supabase
               </p>
             </div>
-            <div className="flex items-center gap-2">
-              <div className="flex flex-col items-end gap-1">
+
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Compact Agent Filter Dropdown */}
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="saved-tickets-agent-filter"
+                  className="text-xs font-semibold text-slate-600 whitespace-nowrap"
+                >
+                  Filter Agent:
+                </label>
+                <select
+                  id="saved-tickets-agent-filter"
+                  value={selectedAgentFilter}
+                  onChange={(e) => {
+                    setSelectedAgentFilter(e.target.value);
+                    setValidationTargetTicket(null);
+                    setInterventionTargetId(null);
+                    setInlineReopenTicketId(null);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                >
+                  <option value="ALL">
+                    All Agents ({visibleTickets.length})
+                  </option>
+                  {agentFilterOptions.map((opt) => (
+                    <option key={opt.key} value={opt.key}>
+                      {opt.label} ({opt.count})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="flex flex-col items-end gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportQaTicketsToExcel(agentFilteredSavedTickets)
+                    }
+                    disabled={agentFilteredSavedTickets.length === 0}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition disabled:opacity-50"
+                  >
+                    Export .xlsx
+                  </button>
+                  <p className="max-w-64 text-right text-[10px] leading-relaxed text-slate-500">
+                    Tip: If desktop Excel prompts for a license, upload the file
+                    to Excel on the web / OneDrive or Google Sheets to edit
+                    directly in your browser.
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => exportQaTicketsToExcel(visibleTickets)}
-                  disabled={visibleTickets.length === 0}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition disabled:opacity-50"
+                  onClick={() =>
+                    exportQaTicketsToPdf(agentFilteredSavedTickets)
+                  }
+                  disabled={agentFilteredSavedTickets.length === 0}
+                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 transition disabled:opacity-50"
                 >
-                  Export .xlsx
+                  Export PDF
                 </button>
-                <p className="max-w-64 text-right text-[10px] leading-relaxed text-slate-500">
-                  Tip: If desktop Excel prompts for a license, upload the file
-                  to Excel on the web / OneDrive or Google Sheets to edit
-                  directly in your browser.
-                </p>
               </div>
-              <button
-                type="button"
-                onClick={() => exportQaTicketsToPdf(visibleTickets)}
-                disabled={visibleTickets.length === 0}
-                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 transition disabled:opacity-50"
-              >
-                Export PDF
-              </button>
             </div>
           </div>
 
           {loading ? (
             <p className="text-sm text-slate-500">Loading tickets...</p>
-          ) : visibleTickets.length === 0 ? (
+          ) : agentFilteredSavedTickets.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 py-10 text-center">
               <p className="text-sm font-medium text-slate-600">
-                No tickets logged yet.
+                {selectedAgentFilter !== "ALL"
+                  ? "No saved tickets for the selected agent."
+                  : "No tickets logged yet."}
               </p>
               <p className="mt-1 text-xs text-slate-400">
-                Submit your first QA audit above to generate a ticket ID.
+                {selectedAgentFilter !== "ALL"
+                  ? "Choose All Agents in the dropdown above to see all tickets."
+                  : "Click QA Audit Intake in the side panel to log your first QA audit and generate a ticket ID."}
               </p>
             </div>
           ) : (
@@ -1681,7 +1961,7 @@ function DashboardIntakePageContent() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
-                  {visibleTickets.map((t) => {
+                  {agentFilteredSavedTickets.map((t) => {
                     const rule = PRIORITY_MATRIX[t.priorityLevel];
                     const ticketLog = coachingLogs.find(
                       (log) => log.ticket_id === t.ticketId
@@ -1715,333 +1995,484 @@ function DashboardIntakePageContent() {
                         trainerStatusMap,
                         trainerCandidates: [t.account],
                       });
-                    return (
-                      <tr
-                        key={t.ticketId}
-                        id={`ticket-row-${t.ticketId}`}
-                        className={`hover:bg-slate-50/80 transition ${
-                          focusedTicketId === t.ticketId
-                            ? "bg-indigo-50 ring-2 ring-inset ring-indigo-300"
-                            : ""
-                        }`}
-                      >
-                        <td className="px-4 py-3.5 font-mono text-xs font-bold text-indigo-700 whitespace-nowrap">
-                          {t.ticketId}
-                          {(t.occurrenceNumber ?? 1) > 1 ||
-                          t.correctiveActionFlag !== "Coaching" ? (
-                            <div className="mt-1 whitespace-normal font-sans text-[11px] font-semibold text-amber-800">
-                              #{t.occurrenceNumber ?? 1} ·{" "}
-                              {t.correctiveActionFlag ?? "Coaching"}
-                            </div>
-                          ) : null}
-                          {isFocusedReadOnly && (
-                            <div className="mt-1 whitespace-normal font-sans text-[11px] font-semibold text-slate-600">
-                              Created by: {pulseCreatorLabel}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-4 py-3.5 font-medium text-slate-800 whitespace-nowrap">
-                          {t.account}
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedProfileAgentId(t.agentId);
-                              setAgentProfileOpen(true);
-                            }}
-                            className="font-medium text-indigo-700 hover:underline text-left"
-                          >
-                            {t.agentName}
-                          </button>
-                          <div className="text-xs text-slate-500">
-                            {t.agentId} · {t.agentTenure}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <div className="font-medium text-slate-800">
-                            {t.issueCategory}
-                          </div>
-                          <div className="text-xs text-slate-500">
-                            {t.triggerSource}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <span
-                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold ${priorityBadgeClass(
-                              t.priorityLevel
-                            )}`}
-                          >
-                            {t.priorityLevel}
-                          </span>
-                          <div className="mt-1 text-[11px] text-slate-500">
-                            Ack: {rule.acknowledgmentTatLabel}
-                          </div>
-                          <div className="text-[11px] text-slate-500">
-                            TAT: {rule.interventionTatLabel}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold ${statusBadgeClass(
-                                t.ticketStatus
-                              )}`}
-                            >
-                              {t.ticketStatus}
-                            </span>
-                            {(() => {
-                              const meta = REASON_ICON_META[reasonCode];
-                              return (
-                                <span
-                                  title={`${meta.label} — ${meta.description}`}
-                                  aria-label={reasonCode}
-                                  className={`inline-flex h-7 w-7 items-center justify-center rounded-full border ${meta.badgeClass}`}
-                                >
-                                  <StatusReasonIcon code={reasonCode} />
-                                </span>
-                              );
-                            })()}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-xs">
-                          <div className="flex flex-col items-start gap-1.5">
-                            {t.qaValidationStatus ? (
-                              <span className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
-                                {t.qaValidationStatus}
-                              </span>
-                            ) : !hasTrainerResponse ? (
-                              <span className="text-[11px] font-medium text-slate-400">
-                                Awaiting Trainer
-                              </span>
-                            ) : null}
 
+                    const isValidateOpenForRow =
+                      validationTargetTicket?.ticketId === t.ticketId;
+                    const isInterventionOpenForRow =
+                      interventionTargetId === t.ticketId;
+                    const isReopenOpenForRow =
+                      inlineReopenTicketId === t.ticketId;
+
+                    return (
+                      <React.Fragment key={t.ticketId}>
+                        <tr
+                          id={`ticket-row-${t.ticketId}`}
+                          className={`hover:bg-slate-50/80 transition ${
+                            focusedTicketId === t.ticketId
+                              ? "bg-indigo-50 ring-2 ring-inset ring-indigo-300"
+                              : ""
+                          }`}
+                        >
+                          <td className="px-4 py-3.5 font-mono text-xs font-bold text-indigo-700 whitespace-nowrap">
+                            {t.ticketId}
+                            {(t.occurrenceNumber ?? 1) > 1 ||
+                            t.correctiveActionFlag !== "Coaching" ? (
+                              <div className="mt-1 whitespace-normal font-sans text-[11px] font-semibold text-amber-800">
+                                #{t.occurrenceNumber ?? 1} ·{" "}
+                                {t.correctiveActionFlag ?? "Coaching"}
+                              </div>
+                            ) : null}
+                            {isFocusedReadOnly && (
+                              <div className="mt-1 whitespace-normal font-sans text-[11px] font-semibold text-slate-600">
+                                Created by: {pulseCreatorLabel}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-3.5 font-medium text-slate-800 whitespace-nowrap">
+                            {t.account}
+                          </td>
+                          <td className="px-4 py-3.5">
                             <button
                               type="button"
-                              id={`action-validate-${t.ticketId}`}
-                              disabled={!canValidateCoachingLog}
-                              title={
-                                alreadyValidatedOrClosed
-                                  ? "Already validated & closed — click Reopen if a new coaching cycle is needed"
-                                  : hasTrainerResponse
-                                    ? "Validate coaching log submitted or acknowledged by Trainer"
-                                    : "Available once Trainer acknowledges or submits a coaching log"
-                              }
                               onClick={() => {
-                                setValidationTargetTicket(t);
-                                setValidationClosureMode("close_ticket");
-                                setValidationComments(
-                                  t.interventionNotes || ""
-                                );
+                                setSelectedProfileAgentId(t.agentId);
+                                setAgentProfileOpen(true);
                               }}
-                              className="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 transition disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
+                              className="font-medium text-indigo-700 hover:underline text-left"
                             >
-                              Validate Coaching Log
+                              {t.agentName}
                             </button>
-
+                            <div className="text-xs text-slate-500">
+                              {t.agentId} · {t.agentTenure}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <div className="font-medium text-slate-800">
+                              {t.issueCategory}
+                            </div>
+                            <div className="text-xs text-slate-500">
+                              {t.triggerSource}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <span
+                              className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold ${priorityBadgeClass(
+                                t.priorityLevel
+                              )}`}
+                            >
+                              {t.priorityLevel}
+                            </span>
+                            <div className="mt-1 text-[11px] text-slate-500">
+                              Ack: {rule.acknowledgmentTatLabel}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              TAT: {rule.interventionTatLabel}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5 whitespace-nowrap">
                             <div className="flex items-center gap-1.5">
-                              {t.ticketStatus !== "Validated" &&
-                                t.qaValidationStatus !==
-                                  "Validated & Closed" && (
-                                  <button
-                                    type="button"
-                                    id={`action-intervention-${t.ticketId}`}
-                                    disabled={!qaMutationAllowed}
-                                    onClick={() => {
-                                      setInterventionTargetId(t.ticketId);
-                                      setInterventionNotes(
-                                        t.interventionNotes || ""
-                                      );
-                                    }}
-                                    className="rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 transition disabled:cursor-not-allowed disabled:opacity-45"
+                              <span
+                                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold ${statusBadgeClass(
+                                  t.ticketStatus
+                                )}`}
+                              >
+                                {t.ticketStatus}
+                              </span>
+                              {(() => {
+                                const meta = REASON_ICON_META[reasonCode];
+                                return (
+                                  <span
+                                    title={`${meta.label} — ${meta.description}`}
+                                    aria-label={reasonCode}
+                                    className={`inline-flex h-7 w-7 items-center justify-center rounded-full border ${meta.badgeClass}`}
                                   >
-                                    Intervention
-                                  </button>
-                                )}
+                                    <StatusReasonIcon code={reasonCode} />
+                                  </span>
+                                );
+                              })()}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap text-xs">
+                            <div className="flex flex-col items-start gap-1.5">
+                              {t.qaValidationStatus ? (
+                                <span className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                                  {t.qaValidationStatus}
+                                </span>
+                              ) : !hasTrainerResponse ? (
+                                <span className="text-[11px] font-medium text-slate-400">
+                                  Awaiting Trainer
+                                </span>
+                              ) : null}
+
                               <button
                                 type="button"
-                                id={`action-reopen-${t.ticketId}`}
-                                disabled={!qaMutationAllowed}
-                                onClick={() =>
-                                  setReopenTarget({
-                                    ticketId: t.ticketId,
-                                    account: t.account,
-                                    agentName: t.agentName,
-                                    agentId: t.agentId,
-                                    issueCategory: t.issueCategory,
-                                    priorityLevel: t.priorityLevel,
-                                    ticketStatus: t.ticketStatus,
-                                    occurrenceNumber: t.occurrenceNumber ?? 1,
-                                    correctiveActionFlag:
-                                      t.correctiveActionFlag ?? "Coaching",
-                                  })
+                                id={`action-validate-${t.ticketId}`}
+                                disabled={!canValidateCoachingLog}
+                                title={
+                                  alreadyValidatedOrClosed
+                                    ? "Already validated & closed — click Reopen if a new coaching cycle is needed"
+                                    : hasTrainerResponse
+                                      ? "Validate coaching log submitted or acknowledged by Trainer"
+                                      : "Available once Trainer acknowledges or submits a coaching log"
                                 }
-                                className="rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 transition disabled:cursor-not-allowed disabled:opacity-45"
+                                onClick={() => {
+                                  if (isValidateOpenForRow) {
+                                    setValidationTargetTicket(null);
+                                    setValidationComments("");
+                                  } else {
+                                    setInterventionTargetId(null);
+                                    setInlineReopenTicketId(null);
+                                    setValidationTargetTicket(t);
+                                    setValidationClosureMode("close_ticket");
+                                    setValidationComments(
+                                      t.interventionNotes || ""
+                                    );
+                                  }
+                                }}
+                                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 ${
+                                  isValidateOpenForRow
+                                    ? "border-emerald-700 bg-emerald-600 text-white"
+                                    : "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                }`}
                               >
-                                Reopen
+                                Validate Coaching Log
                               </button>
+
+                              <div className="flex items-center gap-1.5">
+                                {t.ticketStatus !== "Validated" &&
+                                  t.qaValidationStatus !==
+                                    "Validated & Closed" && (
+                                    <button
+                                      type="button"
+                                      id={`action-intervention-${t.ticketId}`}
+                                      disabled={!qaMutationAllowed}
+                                      onClick={() => {
+                                        if (isInterventionOpenForRow) {
+                                          setInterventionTargetId(null);
+                                          setInterventionNotes("");
+                                        } else {
+                                          setValidationTargetTicket(null);
+                                          setInlineReopenTicketId(null);
+                                          setInterventionTargetId(t.ticketId);
+                                          setInterventionNotes(
+                                            t.interventionNotes || ""
+                                          );
+                                        }
+                                      }}
+                                      className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                                        isInterventionOpenForRow
+                                          ? "border-rose-700 bg-rose-600 text-white"
+                                          : "border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                                      }`}
+                                    >
+                                      Intervention
+                                    </button>
+                                  )}
+                                <button
+                                  type="button"
+                                  id={`action-reopen-${t.ticketId}`}
+                                  disabled={!qaMutationAllowed}
+                                  onClick={() => {
+                                    if (isReopenOpenForRow) {
+                                      setInlineReopenTicketId(null);
+                                      setInlineReopenNotes("");
+                                    } else {
+                                      setValidationTargetTicket(null);
+                                      setInterventionTargetId(null);
+                                      const nextOcc =
+                                        (t.occurrenceNumber ?? 1) + 1;
+                                      setInlineReopenFlag(
+                                        nextOcc >= 3
+                                          ? "NTE Recommended"
+                                          : nextOcc === 2
+                                            ? "Warning Recommended"
+                                            : "Coaching"
+                                      );
+                                      setInlineReopenNotes("");
+                                      setInlineReopenTicketId(t.ticketId);
+                                    }
+                                  }}
+                                  className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                                    isReopenOpenForRow
+                                      ? "border-amber-700 bg-amber-600 text-white"
+                                      : "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                                  }`}
+                                >
+                                  Reopen
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                        </td>
-                      </tr>
+                          </td>
+                        </tr>
+
+                        {/* Slide-Down Inline Drawer: Validate Coaching Log */}
+                        {isValidateOpenForRow && validationTargetTicket && (
+                          <tr className="bg-emerald-50/40">
+                            <td colSpan={7} className="px-4 py-3.5">
+                              <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-4 shadow-xs">
+                                <div className="flex items-center justify-between gap-3">
+                                  <div>
+                                    <p className="text-sm font-bold text-slate-900">
+                                      Validate Coaching Log —{" "}
+                                      {validationTargetTicket.ticketId}
+                                    </p>
+                                    <p className="mt-0.5 text-xs text-slate-600">
+                                      Choose post-validation action and notify
+                                      the assigned Trainer.
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setValidationTargetTicket(null);
+                                      setValidationComments("");
+                                    }}
+                                    className="text-xs font-semibold text-slate-600 hover:text-slate-900"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                  {[
+                                    ["close_ticket", "Close & Validate Ticket"],
+                                    [
+                                      "keep_open",
+                                      "Mark Validated (Keep Open)",
+                                    ],
+                                    [
+                                      "require_intervention",
+                                      "Require Follow-Up Intervention",
+                                    ],
+                                  ].map(([value, label]) => (
+                                    <button
+                                      key={value}
+                                      type="button"
+                                      onClick={() =>
+                                        setValidationClosureMode(
+                                          value as
+                                            | "close_ticket"
+                                            | "keep_open"
+                                            | "require_intervention"
+                                        )
+                                      }
+                                      className={`rounded-xl border px-3 py-2 text-left text-xs font-semibold transition ${
+                                        validationClosureMode === value
+                                          ? "border-emerald-600 bg-emerald-600 text-white"
+                                          : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                                      }`}
+                                    >
+                                      {label}
+                                    </button>
+                                  ))}
+                                </div>
+                                <textarea
+                                  rows={3}
+                                  value={validationComments}
+                                  onChange={(event) =>
+                                    setValidationComments(event.target.value)
+                                  }
+                                  placeholder="Add QA validation notes or comments for the assigned Trainer..."
+                                  className="mt-3 block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900"
+                                />
+                                <div className="mt-3 flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleConfirmCoachingValidation(
+                                        validationTargetTicket,
+                                        validationClosureMode,
+                                        validationComments
+                                      )
+                                    }
+                                    className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                                  >
+                                    Confirm Coaching Validation
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setValidationTargetTicket(null);
+                                      setValidationComments("");
+                                    }}
+                                    className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                                  >
+                                    Close
+                                  </button>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+
+                        {/* Slide-Down Inline Drawer: Intervention */}
+                        {isInterventionOpenForRow && (
+                          <tr className="bg-rose-50/40">
+                            <td colSpan={7} className="px-4 py-3.5">
+                              <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-4 shadow-xs">
+                                <div className="flex items-center justify-between gap-3">
+                                  <div>
+                                    <p className="text-sm font-bold text-slate-900">
+                                      Intervention Needed — {t.ticketId}
+                                    </p>
+                                    <p className="mt-0.5 text-xs text-slate-600">
+                                      Priority:{" "}
+                                      <strong>{t.priorityLevel}</strong>
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setInterventionTargetId(null);
+                                      setInterventionNotes("");
+                                    }}
+                                    className="text-xs font-semibold text-slate-600 hover:text-slate-900"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                                <textarea
+                                  rows={3}
+                                  value={interventionNotes}
+                                  disabled={!qaMutationAllowed}
+                                  onChange={(event) =>
+                                    setInterventionNotes(event.target.value)
+                                  }
+                                  placeholder="Describe the retraining, coaching, or priority-based intervention required..."
+                                  className="mt-3 block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900"
+                                />
+                                <div className="mt-3 flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      !interventionNotes.trim() ||
+                                      !qaMutationAllowed
+                                    }
+                                    onClick={() =>
+                                      void handleMarkInterventionRequired(t)
+                                    }
+                                    className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                                  >
+                                    Set Intervention Required
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setInterventionTargetId(null);
+                                      setInterventionNotes("");
+                                    }}
+                                    className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                                  >
+                                    Close
+                                  </button>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+
+                        {/* Slide-Down Inline Drawer: Reopen */}
+                        {isReopenOpenForRow && (
+                          <tr className="bg-amber-50/40">
+                            <td colSpan={7} className="px-4 py-3.5">
+                              <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 shadow-xs">
+                                <div className="flex items-center justify-between gap-3">
+                                  <div>
+                                    <p className="text-sm font-bold text-slate-900">
+                                      Reopen Ticket Thread — {t.ticketId} (Next:
+                                      Occurrence #{(t.occurrenceNumber ?? 1) + 1}
+                                      )
+                                    </p>
+                                    <p className="mt-0.5 text-xs text-slate-600">
+                                      Select progressive corrective action flag
+                                      and add repeat-infraction notes directly
+                                      below this ticket.
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setInlineReopenTicketId(null);
+                                      setInlineReopenNotes("");
+                                    }}
+                                    className="text-xs font-semibold text-slate-600 hover:text-slate-900"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+
+                                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                  {(
+                                    [
+                                      "Coaching",
+                                      "Warning Recommended",
+                                      "NTE Recommended",
+                                    ] as CorrectiveActionFlag[]
+                                  ).map((flag) => (
+                                    <button
+                                      key={flag}
+                                      type="button"
+                                      onClick={() => setInlineReopenFlag(flag)}
+                                      className={`rounded-xl border px-3 py-2 text-left text-xs font-semibold transition ${
+                                        inlineReopenFlag === flag
+                                          ? "border-amber-600 bg-amber-600 text-white"
+                                          : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                                      }`}
+                                    >
+                                      {flag}
+                                    </button>
+                                  ))}
+                                </div>
+
+                                <textarea
+                                  rows={3}
+                                  value={inlineReopenNotes}
+                                  disabled={!qaMutationAllowed}
+                                  onChange={(event) =>
+                                    setInlineReopenNotes(event.target.value)
+                                  }
+                                  placeholder="Add repeat-infraction details or reopen notes for the Trainer..."
+                                  className="mt-3 block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900"
+                                />
+
+                                <div className="mt-3 flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      inlineReopenSubmitting ||
+                                      !inlineReopenNotes.trim() ||
+                                      !qaMutationAllowed
+                                    }
+                                    onClick={() =>
+                                      void handleInlineReopenSubmit(t)
+                                    }
+                                    className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                                  >
+                                    {inlineReopenSubmitting
+                                      ? "Reopening..."
+                                      : "Confirm Reopen Ticket"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setInlineReopenTicketId(null);
+                                      setInlineReopenNotes("");
+                                    }}
+                                    className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                                  >
+                                    Close
+                                  </button>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
                     );
                   })}
                 </tbody>
               </table>
             </div>
           )}
-
-          {validationTargetTicket && (
-            <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-bold text-slate-900">
-                    Validate Coaching Log — {validationTargetTicket.ticketId}
-                  </p>
-                  <p className="mt-0.5 text-xs text-slate-600">
-                    Choose post-validation action and notify the assigned
-                    Trainer.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setValidationTargetTicket(null);
-                    setValidationComments("");
-                  }}
-                  className="text-xs font-semibold text-slate-600 hover:text-slate-900"
-                >
-                  Cancel
-                </button>
-              </div>
-              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                {[
-                  ["close_ticket", "Close & Validate Ticket"],
-                  ["keep_open", "Mark Validated (Keep Open)"],
-                  ["require_intervention", "Require Follow-Up Intervention"],
-                ].map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() =>
-                      setValidationClosureMode(
-                        value as
-                          | "close_ticket"
-                          | "keep_open"
-                          | "require_intervention"
-                      )
-                    }
-                    className={`rounded-xl border px-3 py-2 text-left text-xs font-semibold transition ${
-                      validationClosureMode === value
-                        ? "border-emerald-600 bg-emerald-600 text-white"
-                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <textarea
-                rows={3}
-                value={validationComments}
-                onChange={(event) =>
-                  setValidationComments(event.target.value)
-                }
-                placeholder="Add QA validation notes or comments for the assigned Trainer..."
-                className="mt-3 block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900"
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  void handleConfirmCoachingValidation(
-                    validationTargetTicket,
-                    validationClosureMode,
-                    validationComments
-                  )
-                }
-                className="mt-3 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-              >
-                Confirm Coaching Validation
-              </button>
-            </div>
-          )}
-
-          {interventionTargetId &&
-            (() => {
-              const targetTicket = tickets.find(
-                (ticket) => ticket.ticketId === interventionTargetId
-              );
-              if (!targetTicket) return null;
-              return (
-                <div className="mt-5 rounded-xl border border-rose-200 bg-rose-50/60 p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-bold text-slate-900">
-                        Intervention Needed — {targetTicket.ticketId}
-                      </p>
-                      <p className="mt-0.5 text-xs text-slate-600">
-                        Priority: <strong>{targetTicket.priorityLevel}</strong>
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInterventionTargetId(null);
-                        setInterventionNotes("");
-                      }}
-                      className="text-xs font-semibold text-slate-600 hover:text-slate-900"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                  <textarea
-                    rows={3}
-                    value={interventionNotes}
-                    disabled={
-                      !canQaSpecialistMutateTicket({
-                        isReadOnlyFromPulse:
-                          isReadOnlyTicket &&
-                          focusedTicketId === targetTicket.ticketId,
-                        hasAccountAccess: canAccessAccount(
-                          targetTicket.account,
-                          allowedAccounts
-                        ),
-                        roleCategory: activeOperator?.role_category,
-                        jobTitle: activeOperator?.job_title,
-                      })
-                    }
-                    onChange={(event) =>
-                      setInterventionNotes(event.target.value)
-                    }
-                    placeholder="Describe the retraining, coaching, or priority-based intervention required..."
-                    className="mt-3 block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900"
-                  />
-                  <button
-                    type="button"
-                    disabled={
-                      !interventionNotes.trim() ||
-                      !canQaSpecialistMutateTicket({
-                        isReadOnlyFromPulse:
-                          isReadOnlyTicket &&
-                          focusedTicketId === targetTicket.ticketId,
-                        hasAccountAccess: canAccessAccount(
-                          targetTicket.account,
-                          allowedAccounts
-                        ),
-                        roleCategory: activeOperator?.role_category,
-                        jobTitle: activeOperator?.job_title,
-                      })
-                    }
-                    onClick={() =>
-                      void handleMarkInterventionRequired(targetTicket)
-                    }
-                    className="mt-3 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
-                  >
-                    Set Intervention Required
-                  </button>
-                </div>
-              );
-            })()}
         </section>
       </main>
       <AgentProfileModal
