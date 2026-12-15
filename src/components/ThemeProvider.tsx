@@ -22,25 +22,40 @@ const ThemeContext = createContext<ThemeContextValue>({
   setTheme: () => {},
 });
 
+const THEME_STORAGE_KEY = "pulse_theme_mode";
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<ThemeMode>("light");
 
   const applyThemeClass = useCallback((mode: ThemeMode) => {
+    if (typeof document === "undefined") return;
     const root = document.documentElement;
-    root.classList.toggle("dark", mode === "dark");
+    if (mode === "dark") {
+      root.classList.add("dark");
+    } else {
+      root.classList.remove("dark");
+    }
   }, []);
 
   useEffect(() => {
-    const saved = window.localStorage.getItem("pulse_theme_mode");
-    const initial: ThemeMode = saved === "dark" ? "dark" : "light";
-    setThemeState(initial);
-    applyThemeClass(initial);
+    try {
+      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+      const initial: ThemeMode = saved === "dark" ? "dark" : "light";
+      setThemeState(initial);
+      applyThemeClass(initial);
+    } catch {
+      applyThemeClass("light");
+    }
   }, [applyThemeClass]);
 
   const setTheme = useCallback(
     (mode: ThemeMode) => {
       setThemeState(mode);
-      window.localStorage.setItem("pulse_theme_mode", mode);
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, mode);
+      } catch {
+        // Ignore storage errors in restricted browser contexts
+      }
       applyThemeClass(mode);
     },
     [applyThemeClass]
