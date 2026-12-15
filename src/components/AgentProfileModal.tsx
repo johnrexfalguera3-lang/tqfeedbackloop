@@ -1,7 +1,25 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+
+export interface TicketThreadHistoryItem {
+  id: string | number;
+  ticket_id?: string;
+  entryType?: string;
+  entry_type?: string;
+  occurrenceNumber?: number;
+  occurrence_number?: number;
+  actorName?: string;
+  actor_name?: string;
+  actorRole?: string;
+  actor_role?: string;
+  notes?: string;
+  summary?: string;
+  corrective_action_flag?: string | null;
+  createdAt?: string;
+  created_at?: string;
+}
 
 export interface AgentTicketSummary {
   ticketId: string;
@@ -21,6 +39,7 @@ export interface AgentTicketSummary {
   agentAcknowledgedAt?: string | null;
   agentAcknowledgedBy?: string | null;
   agentAcknowledgmentNote?: string | null;
+  threadHistory?: TicketThreadHistoryItem[];
 }
 
 interface AgentCoachingLogItem {
@@ -41,7 +60,7 @@ interface AgentCoachingLogItem {
 }
 
 interface TicketThreadEntryItem {
-  id: number;
+  id: string | number;
   ticket_id: string;
   entry_type: string;
   occurrence_number: number;
@@ -88,6 +107,26 @@ function buildZimbraComposeHref(): string {
   } catch {
     return "https://mail1.gicf.cloud/?view=compose";
   }
+}
+
+function normalizeThreadEntry(
+  item: TicketThreadHistoryItem,
+  fallbackTicketId: string
+): TicketThreadEntryItem {
+  return {
+    id: item.id,
+    ticket_id: item.ticket_id || fallbackTicketId,
+    entry_type: item.entry_type || item.entryType || "Follow-Up",
+    occurrence_number: Number(
+      item.occurrence_number ?? item.occurrenceNumber ?? 1
+    ),
+    actor_name: item.actor_name || item.actorName || "System",
+    actor_role: item.actor_role || item.actorRole || "QA",
+    summary: item.summary || item.notes || "",
+    corrective_action_flag: item.corrective_action_flag ?? null,
+    created_at:
+      item.created_at || item.createdAt || new Date().toISOString(),
+  };
 }
 
 export function AgentProfileModal({
@@ -161,33 +200,55 @@ export function AgentProfileModal({
   );
 
   const activeAgentInfo = agentTickets[0];
-  const selectedTicket = useMemo(
-    () => agentTickets.find((t) => t.ticketId === targetTicketId) || agentTickets[0],
-    [agentTickets, targetTicketId]
-  );
 
-  useEffect(() => {
-    if (agentTickets.length > 0) {
-      const unacked = agentTickets.find((t) => !t.agentAcknowledgedAt);
-      setTargetTicketId(unacked?.ticketId || agentTickets[0].ticketId);
-    } else {
-      setTargetTicketId("");
-    }
-    setLastSentNote("");
-    setCopiedSummary(false);
+  const defaultTicketId = useMemo(() => {
+    if (agentTickets.length === 0) return "";
+    const unacked = agentTickets.find((t) => !t.agentAcknowledgedAt);
+    return unacked?.ticketId || agentTickets[0].ticketId;
   }, [agentTickets]);
 
-  const loadAgentDetails = useCallback(async () => {
-    if (!isOpen || agentTickets.length === 0) {
-      setCoachingLogs([]);
-      setThreadEntries([]);
-      return;
+  const effectiveTargetTicketId = useMemo(() => {
+    if (
+      targetTicketId &&
+      agentTickets.some((t) => t.ticketId === targetTicketId)
+    ) {
+      return targetTicketId;
     }
+    return defaultTicketId;
+  }, [targetTicketId, agentTickets, defaultTicketId]);
 
-    setLoadingDetails(true);
+  const selectedTicket = useMemo(
+    () =>
+      agentTickets.find((t) => t.ticketId === effectiveTargetTicketId) ||
+      agentTickets[0],
+    [agentTickets, effectiveTargetTicketId]
+  );
+
+  const preloadedThreadEntries = useMemo<TicketThreadEntryItem[]>(() => {
+    const items: TicketThreadEntryItem[] = [];
+    for (const ticket of agentTickets) {
+      for (const entry of ticket.threadHistory ?? []) {
+        items.push(normalizeThreadEntry(entry, ticket.ticketId));
+      }
+    }
+    return items.sort(
+      (a, b) =>
+        new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+  }, [agentTickets]);
+
+  useEffect(() => {
+    if (!isOpen || agentTickets.length === 0) return;
+
+    let cancelled = false;
     const ticketIds = agentTickets.map((t) => t.ticketId);
 
-    const [{ data: logsData }, { data: threadsData }] = await Promise.all([
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      setLoadingDetails(true);
+    });
+
+    Promise.all([
       supabase
         .from("trainer_coaching_logs")
         .select("*")
@@ -198,16 +259,32 @@ export function AgentProfileModal({
         .select("*")
         .in("ticket_id", ticketIds)
         .order("created_at", { ascending: false }),
-    ]);
+    ])
+      .then(([{ data: logsData }, { data: threadsData }]) => {
+        if (cancelled) return;
+        setCoachingLogs((logsData as AgentCoachingLogItem[]) || []);
+        const fetchedThreads = (threadsData as TicketThreadEntryItem[]) || [];
+        if (fetchedThreads.length > 0) {
+          setThreadEntries(fetchedThreads);
+        } else {
+          setThreadEntries(preloadedThreadEntries);
+        }
+        setLoadingDetails(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setCoachingLogs([]);
+        setThreadEntries(preloadedThreadEntries);
+        setLoadingDetails(false);
+      });
 
-    setCoachingLogs((logsData as AgentCoachingLogItem[]) || []);
-    setThreadEntries((threadsData as TicketThreadEntryItem[]) || []);
-    setLoadingDetails(false);
-  }, [isOpen, agentTickets, supabase]);
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, agentTickets, preloadedThreadEntries, supabase]);
 
-  useEffect(() => {
-    loadAgentDetails();
-  }, [loadAgentDetails]);
+  const displayedThreadEntries =
+    threadEntries.length > 0 ? threadEntries : preloadedThreadEntries;
 
   const internalAgentEmail = useMemo(() => {
     if (!selectedTicket || !activeAgentInfo) return "";
@@ -278,7 +355,7 @@ export function AgentProfileModal({
 
   const handleAcknowledgeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!targetTicketId || !activeAgentInfo) return;
+    if (!effectiveTargetTicketId || !activeAgentInfo) return;
 
     setSavingAck(true);
     setAckFeedback(null);
@@ -286,9 +363,10 @@ export function AgentProfileModal({
     const acknowledgedAt = new Date().toISOString();
     const cleanedNote = ackNote.trim();
     const occurrence =
-      agentTickets.find((t) => t.ticketId === targetTicketId)?.occurrenceNumber ?? 1;
+      agentTickets.find((t) => t.ticketId === effectiveTargetTicketId)
+        ?.occurrenceNumber ?? 1;
     const flag =
-      agentTickets.find((t) => t.ticketId === targetTicketId)
+      agentTickets.find((t) => t.ticketId === effectiveTargetTicketId)
         ?.correctiveActionFlag ?? "Coaching";
 
     const { error } = await supabase
@@ -298,7 +376,7 @@ export function AgentProfileModal({
         agent_acknowledged_by: activeAgentInfo.agentName,
         agent_acknowledgment_note: cleanedNote || null,
       })
-      .eq("ticket_id", targetTicketId);
+      .eq("ticket_id", effectiveTargetTicketId);
 
     if (!error) {
       const summaryText = cleanedNote
@@ -308,7 +386,7 @@ export function AgentProfileModal({
       const { data: insertedThread } = await supabase
         .from("ticket_thread_entries")
         .insert({
-          ticket_id: targetTicketId,
+          ticket_id: effectiveTargetTicketId,
           entry_type: "Agent Acknowledgment",
           occurrence_number: occurrence,
           actor_name: activeAgentInfo.agentName,
@@ -321,11 +399,14 @@ export function AgentProfileModal({
         .single();
 
       if (insertedThread) {
-        setThreadEntries((prev) => [insertedThread as TicketThreadEntryItem, ...prev]);
+        setThreadEntries((prev) => [
+          insertedThread as TicketThreadEntryItem,
+          ...prev,
+        ]);
       }
 
       onAcknowledged?.(
-        targetTicketId,
+        effectiveTargetTicketId,
         acknowledgedAt,
         activeAgentInfo.agentName,
         cleanedNote
@@ -333,7 +414,7 @@ export function AgentProfileModal({
       setLastSentNote(cleanedNote);
       setAckNote("");
       setAckFeedback(
-        `Recorded agent acknowledgment for ${targetTicketId} on ${new Date(
+        `Recorded agent acknowledgment for ${effectiveTargetTicketId} on ${new Date(
           acknowledgedAt
         ).toLocaleString()}.`
       );
@@ -496,7 +577,7 @@ export function AgentProfileModal({
                         Ticket to Acknowledge
                       </label>
                       <select
-                        value={targetTicketId}
+                        value={effectiveTargetTicketId}
                         onChange={(e) => {
                           setTargetTicketId(e.target.value);
                           setLastSentNote("");
@@ -530,7 +611,7 @@ export function AgentProfileModal({
                   <div className="flex flex-wrap items-center gap-2.5">
                     <button
                       type="submit"
-                      disabled={savingAck || !targetTicketId}
+                      disabled={savingAck || !effectiveTargetTicketId}
                       className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 transition disabled:opacity-50 cursor-pointer"
                     >
                       {savingAck
@@ -623,17 +704,17 @@ export function AgentProfileModal({
             {/* Ticket Thread History */}
             <section>
               <h4 className="text-sm font-bold text-slate-900 mb-3">
-                Ticket Thread History ({threadEntries.length})
+                Ticket Thread History ({displayedThreadEntries.length})
               </h4>
-              {loadingDetails ? (
+              {loadingDetails && displayedThreadEntries.length === 0 ? (
                 <p className="text-xs text-slate-500">Loading thread entries...</p>
-              ) : threadEntries.length === 0 ? (
+              ) : displayedThreadEntries.length === 0 ? (
                 <p className="text-xs text-slate-500">
                   No thread entries logged yet for this agent.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {threadEntries.map((entry) => (
+                  {displayedThreadEntries.map((entry) => (
                     <div
                       key={entry.id}
                       className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs space-y-1"
@@ -660,7 +741,7 @@ export function AgentProfileModal({
               <h4 className="text-sm font-bold text-slate-900 mb-3">
                 Coaching Logs ({coachingLogs.length})
               </h4>
-              {loadingDetails ? (
+              {loadingDetails && coachingLogs.length === 0 ? (
                 <p className="text-xs text-slate-500">Loading coaching logs...</p>
               ) : coachingLogs.length === 0 ? (
                 <p className="text-xs text-slate-500">

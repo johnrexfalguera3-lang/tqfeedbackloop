@@ -520,9 +520,14 @@ export function NelsonQaTeamLeaderWorkspace() {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorFeedback, setErrorFeedback] = useState<string | null>(null);
 
-  const [account, setAccount] = useState<string>(
-    assignedAccounts[0] || "Philcare"
-  );
+  const [accountOverride, setAccountOverride] = useState<string | null>(null);
+  const account = useMemo(() => {
+    if (accountOverride && assignedAccounts.includes(accountOverride)) {
+      return accountOverride;
+    }
+    return assignedAccounts[0] || "Philcare";
+  }, [accountOverride, assignedAccounts]);
+
   const [agentTenure, setAgentTenure] = useState<string>("Regular");
   const [agentName, setAgentName] = useState<string>("");
   const [agentId, setAgentId] = useState<string>("");
@@ -540,12 +545,6 @@ export function NelsonQaTeamLeaderWorkspace() {
     setInterventionTarget(null);
     setReopenTarget(null);
   }, []);
-
-  useEffect(() => {
-    if (assignedAccounts.length > 0 && !assignedAccounts.includes(account)) {
-      setAccount(assignedAccounts[0]);
-    }
-  }, [assignedAccounts, account]);
 
   const sendAccountNotification = useCallback(
     async (params: {
@@ -899,7 +898,10 @@ export function NelsonQaTeamLeaderWorkspace() {
   }, [supabase, operatorName, activeAccount, activeAccountSet]);
 
   useEffect(() => {
-    void loadData();
+    const timer = window.setTimeout(() => {
+      void loadData();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [loadData]);
 
   const handleConfirmResetRecords = async () => {
@@ -1017,9 +1019,12 @@ export function NelsonQaTeamLeaderWorkspace() {
       openWorkflowForTicket(matched, focus);
     };
 
-    applyUrlFocus();
+    const timer = window.setTimeout(applyUrlFocus, 0);
     window.addEventListener("popstate", applyUrlFocus);
-    return () => window.removeEventListener("popstate", applyUrlFocus);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("popstate", applyUrlFocus);
+    };
   }, [tickets, openWorkflowForTicket]);
 
   useEffect(() => {
@@ -1249,21 +1254,19 @@ export function NelsonQaTeamLeaderWorkspace() {
     );
   }, [visibleTickets]);
 
-  useEffect(() => {
-    if (
-      selectedAgentFilter !== "ALL" &&
-      !agentFilterOptions.some((opt) => opt.key === selectedAgentFilter)
-    ) {
-      setSelectedAgentFilter("ALL");
-    }
+  const effectiveAgentFilter = useMemo(() => {
+    if (selectedAgentFilter === "ALL") return "ALL";
+    return agentFilterOptions.some((opt) => opt.key === selectedAgentFilter)
+      ? selectedAgentFilter
+      : "ALL";
   }, [agentFilterOptions, selectedAgentFilter]);
 
   const agentFilteredSavedTickets = useMemo(() => {
-    if (selectedAgentFilter === "ALL") return visibleTickets;
+    if (effectiveAgentFilter === "ALL") return visibleTickets;
     return visibleTickets.filter(
-      (ticket) => getAgentFilterKey(ticket) === selectedAgentFilter
+      (ticket) => getAgentFilterKey(ticket) === effectiveAgentFilter
     );
-  }, [visibleTickets, selectedAgentFilter]);
+  }, [visibleTickets, effectiveAgentFilter]);
 
   const periodFilteredSummaryTickets = useMemo(
     () =>
@@ -2012,7 +2015,7 @@ export function NelsonQaTeamLeaderWorkspace() {
                   type="button"
                   onClick={() => {
                     setSelectedAccountFilter("ALL");
-                    setAccount(assignedAccounts[0] || "Philcare");
+                    setAccountOverride(assignedAccounts[0] || "Philcare");
                   }}
                   className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
                     selectedAccountFilter === "ALL"
@@ -2028,7 +2031,7 @@ export function NelsonQaTeamLeaderWorkspace() {
                     type="button"
                     onClick={() => {
                       setSelectedAccountFilter(assignedAccount);
-                      setAccount(assignedAccount);
+                      setAccountOverride(assignedAccount);
                     }}
                     className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
                       selectedAccountFilter === assignedAccount
@@ -2149,7 +2152,7 @@ export function NelsonQaTeamLeaderWorkspace() {
           <div>
             <h2 className="text-lg font-bold text-slate-900">
               Saved Tickets ({agentFilteredSavedTickets.length}
-              {selectedAgentFilter !== "ALL"
+              {effectiveAgentFilter !== "ALL"
                 ? ` of ${visibleTickets.length}`
                 : ""}
               )
@@ -2169,7 +2172,7 @@ export function NelsonQaTeamLeaderWorkspace() {
               </label>
               <select
                 id="tl-saved-tickets-agent-filter"
-                value={selectedAgentFilter}
+                value={effectiveAgentFilter}
                 onChange={(e) => {
                   setSelectedAgentFilter(e.target.value);
                   closeAllInlineDrawers();
@@ -2267,7 +2270,7 @@ export function NelsonQaTeamLeaderWorkspace() {
               {agentFilteredSavedTickets.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-6 text-center text-slate-500">
-                    {selectedAgentFilter !== "ALL"
+                    {effectiveAgentFilter !== "ALL"
                       ? "No saved tickets for the selected agent."
                       : `No ${activeAccount} tickets found. Open QA Audit Intake from the side panel to create one.`}
                   </td>
@@ -2841,7 +2844,7 @@ export function NelsonQaTeamLeaderWorkspace() {
                   </label>
                   <select
                     value={account}
-                    onChange={(e) => setAccount(e.target.value)}
+                    onChange={(e) => setAccountOverride(e.target.value)}
                     disabled={assignedAccounts.length <= 1}
                     className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
                   >

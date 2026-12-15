@@ -13,6 +13,16 @@ import {
 import { AgentProfileModal, AgentTicketSummary } from "@/components/AgentProfileModal";
 import { resolveDisplayRoleTitle } from "@/lib/accountScope";
 
+type ManagerAuditRecord = QaAuditRecordItem & {
+  agent_tenure?: string;
+  trigger_source?: string;
+  occurrence_number?: number;
+  corrective_action_flag?: string;
+  agent_acknowledged_at?: string | null;
+  agent_acknowledged_by?: string | null;
+  agent_acknowledgment_note?: string | null;
+};
+
 export default function DashboardPage() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
@@ -21,7 +31,7 @@ export default function DashboardPage() {
   const [displayName, setDisplayName] = useState("Rhenjie Tabinas");
   const [role, setRole] = useState<string>("");
   const [activeSection, setActiveSection] = useState<QaManagerSection>("audits");
-  const [audits, setAudits] = useState<QaAuditRecordItem[]>([]);
+  const [audits, setAudits] = useState<ManagerAuditRecord[]>([]);
   const [coachingLogs, setCoachingLogs] = useState<QaCoachingLogItem[]>([]);
   const [agentProfileOpen, setAgentProfileOpen] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
@@ -105,7 +115,7 @@ export default function DashboardPage() {
 
       const ticketRows = ticketResult.data || [];
 
-      const mapped: QaAuditRecordItem[] = (ticketRows || []).map(
+      const mapped: ManagerAuditRecord[] = (ticketRows || []).map(
         (row: Record<string, unknown>, index: number) => {
           const prioRaw = String(row.priority_level || "Medium");
           const priorityLevel: "Low" | "Medium" | "High" =
@@ -117,6 +127,8 @@ export default function DashboardPage() {
             account: String(row.account_name || row.account_code || "PhilCare"),
             agent_name: String(row.agent_name || "Unassigned Agent"),
             agent_id: row.agent_id ? String(row.agent_id) : undefined,
+            agent_tenure: row.agent_tenure ? String(row.agent_tenure) : undefined,
+            trigger_source: row.trigger_source ? String(row.trigger_source) : undefined,
             qa_name: String(
               row.logged_by_name || row.qa_name || row.created_by_name || "QA Specialist"
             ),
@@ -134,6 +146,22 @@ export default function DashboardPage() {
             trainer_response: row.trainer_notes ? String(row.trainer_notes) : undefined,
             qa_notes: row.qa_notes ? String(row.qa_notes) : undefined,
             created_at: String(row.created_at || new Date().toISOString()),
+            occurrence_number:
+              typeof row.occurrence_number === "number"
+                ? row.occurrence_number
+                : undefined,
+            corrective_action_flag: row.corrective_action_flag
+              ? String(row.corrective_action_flag)
+              : undefined,
+            agent_acknowledged_at: row.agent_acknowledged_at
+              ? String(row.agent_acknowledged_at)
+              : null,
+            agent_acknowledged_by: row.agent_acknowledged_by
+              ? String(row.agent_acknowledged_by)
+              : null,
+            agent_acknowledgment_note: row.agent_acknowledgment_note
+              ? String(row.agent_acknowledgment_note)
+              : null,
             is_manager_review: Boolean(row.is_manager_review),
           };
         }
@@ -223,7 +251,7 @@ export default function DashboardPage() {
       input.ticketId ||
       `QAR-${new Date().getFullYear()}-${String(audits.length + 1).padStart(4, "0")}`;
 
-    const newItem: QaAuditRecordItem = {
+    const newItem: ManagerAuditRecord = {
       id: `local-${Date.now()}`,
       ticket_id: generatedId,
       account: input.account,
@@ -257,17 +285,44 @@ export default function DashboardPage() {
     }
   };
 
+  const handleAcknowledged = (
+    ticketId: string,
+    acknowledgedAt: string,
+    acknowledgedBy: string,
+    note: string
+  ) => {
+    setAudits((previous) =>
+      previous.map((item) =>
+        item.ticket_id === ticketId
+          ? {
+              ...item,
+              agent_acknowledged_at: acknowledgedAt,
+              agent_acknowledged_by: acknowledgedBy,
+              agent_acknowledgment_note: note || null,
+            }
+          : item
+      )
+    );
+  };
+
   const profileTickets: AgentTicketSummary[] = useMemo(() => {
     return audits.map((item) => ({
       ticketId: item.ticket_id,
       account: item.account,
       agentName: item.agent_name,
       agentId: item.agent_id || item.agent_name,
+      agentTenure: item.agent_tenure,
+      triggerSource: item.trigger_source,
       priorityLevel: item.priority_level,
       issueCategory: item.finding_category,
       ticketStatus: item.ticket_status,
       createdAt: item.created_at,
       qaNotes: item.qa_notes || "",
+      occurrenceNumber: item.occurrence_number,
+      correctiveActionFlag: item.corrective_action_flag,
+      agentAcknowledgedAt: item.agent_acknowledged_at,
+      agentAcknowledgedBy: item.agent_acknowledged_by,
+      agentAcknowledgmentNote: item.agent_acknowledgment_note,
     }));
   }, [audits]);
 
@@ -338,6 +393,7 @@ export default function DashboardPage() {
         onSelectAgentId={(agentId) => setSelectedAgentId(agentId)}
         allTickets={profileTickets}
         recordedByRole="QA"
+        onAcknowledged={handleAcknowledged}
       />
     </div>
   );

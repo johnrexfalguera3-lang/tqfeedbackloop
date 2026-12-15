@@ -86,6 +86,9 @@ export function PulseSidePanel({
         : "audits");
 
   const showQaIntakeButton = useMemo(() => {
+    if (isQaManager) {
+      return false;
+    }
     if (isQaTeamLeader || (pathname ?? "").startsWith("/dashboard/intake")) {
       return true;
     }
@@ -93,6 +96,7 @@ export function PulseSidePanel({
       `${activeRoleLabel || ""} ${activeOperator?.role_category || ""} ${activeOperator?.job_title || ""}`.toLowerCase();
     return roleText.includes("qa");
   }, [
+    isQaManager,
     isQaTeamLeader,
     pathname,
     activeRoleLabel,
