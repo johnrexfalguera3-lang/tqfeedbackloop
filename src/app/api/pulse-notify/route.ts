@@ -232,13 +232,11 @@ function buildCleanCardSummary(payload: PulseNotifyEventInput): string {
     return `${cleanCardText(payload.actorName)} (${cleanCardText(payload.actorRole)}) updated ${cleanCardText(payload.ticketId)}.`;
   }
 
-  // Remove verbose "(Trainer: ..., QA: ...)" roster dumps and trailing assignment blocks
   let cleaned = rawSummary
     .replace(/\s*\(Trainer:[^)]*\)/gi, "")
     .split(/\s*[·•-]\s*Assigned Trainer:/i)[0]
     .trim();
 
-  // Separate trailing "Polish notes: ..." onto its own clean line with proper spacing
   cleaned = cleaned.replace(
     /\s*(Polish notes:\s*.+)$/i,
     (_match, notesPart: string) => `\n\n${notesPart.trim()}`
@@ -266,8 +264,8 @@ function extractTicketSpecificMentions(
   );
   if (trainerName || trainerEmail) {
     specific.push({
-      name: trainerName || trainerEmail,
-      email: trainerEmail || undefined,
+      name: String(trainerName || trainerEmail),
+      email: trainerEmail ? String(trainerEmail) : undefined,
       role: "trainer",
     });
   }
@@ -282,8 +280,8 @@ function extractTicketSpecificMentions(
   );
   if (qaName || qaEmail) {
     specific.push({
-      name: qaName || qaEmail,
-      email: qaEmail || undefined,
+      name: String(qaName || qaEmail),
+      email: qaEmail ? String(qaEmail) : undefined,
       role: "qa",
     });
   }
@@ -310,7 +308,6 @@ function resolveIntendedMentions(
 
   const combined: PulseMentionTarget[] = [];
 
-  // 1. Prioritize specific QA and Trainer who submitted/logged or are assigned to this ticket
   for (const item of [
     ...(ticketSpecificMentions || []),
     ...(explicitMentions || []),
@@ -325,13 +322,12 @@ function resolveIntendedMentions(
         : normalizeRoleTag(item.role);
     combined.push({
       ...item,
-      name: cleanName || cleanEmail,
-      email: cleanEmail || undefined,
+      name: String(cleanName || cleanEmail),
+      email: cleanEmail ? String(cleanEmail) : undefined,
       role: inferredRole,
     });
   }
 
-  // 2. Fallback to account trainer only if no specific trainer was provided
   const mappedTrainers = ASSIGNED_TRAINERS_BY_ACCOUNT[canonical] || [];
   const hasExplicitTrainer = combined.some(
     (m) => normalizeRoleTag(m.role) === "trainer"
@@ -341,27 +337,26 @@ function resolveIntendedMentions(
     if (mappedTrainers.length > 0) {
       for (const mt of mappedTrainers) {
         combined.unshift({
-          name: mt.trainerName,
+          name: String(mt.trainerName),
           email: mt.trainerEmail || acct?.trainerEmail,
           role: "trainer",
         });
       }
     } else if (acct?.trainerName || acct?.trainerEmail) {
       combined.unshift({
-        name: acct.trainerName || `${acct.account} Trainer`,
+        name: String(acct.trainerName || `${acct.account} Trainer`),
         email: acct.trainerEmail,
         role: "trainer",
       });
     }
   }
 
-  // 3. Fallback to account QA only if no specific QA was provided
   const hasExplicitQa = combined.some((m) => normalizeRoleTag(m.role) === "qa");
   if (!hasExplicitQa) {
     for (const q of rosterQa) {
       combined.push({
-        name: q.name,
-        email: q.email,
+        name: String(q.name),
+        email: String(q.email),
         role: "qa",
       });
     }
@@ -370,8 +365,8 @@ function resolveIntendedMentions(
         !combined.some((m) => m.email?.toLowerCase() === qEmail.toLowerCase())
       ) {
         combined.push({
-          name: qEmail,
-          email: qEmail,
+          name: String(qEmail),
+          email: String(qEmail),
           role: "qa",
         });
       }
@@ -392,29 +387,39 @@ function resolveIntendedMentions(
         : normalizeRoleTag(item.role || existing?.role);
 
     deduped.set(key, {
-      name: cleanName || cleanEmail,
-      email: cleanEmail || existing?.email,
+      name: String(cleanName || cleanEmail),
+      email: cleanEmail ? String(cleanEmail) : existing?.email,
       role: mergedRole,
       aadObjectId: item.aadObjectId || existing?.aadObjectId,
     });
   }
 
-  return Array.from(deduped.values()).map((m) => {
-    const roleTag = normalizeRoleTag(m.role);
-    const plainLabel = m.email ? `${m.name} (${m.email})` : m.name;
-    const cardToken = m.aadObjectId
-      ? `<at>${m.name}</at>${m.email ? ` (${m.email})` : ""}`
-      : `**${m.name}**${m.email ? ` (${m.email})` : ""}`;
+  const resolved: ResolvedMention[] = [];
+  for (const m of deduped.values()) {
+    const resolvedName = String(m.name || m.email || "").trim();
+    if (!resolvedName) continue;
 
-    return {
-      name: m.name,
-      email: m.email,
+    const resolvedEmail = m.email ? String(m.email).trim() : undefined;
+    const roleTag = normalizeRoleTag(m.role);
+    const plainLabel: string = resolvedEmail
+      ? `${resolvedName} (${resolvedEmail})`
+      : resolvedName;
+    const cardToken: string = m.aadObjectId
+      ? `<at>${resolvedName}</at>${resolvedEmail ? ` (${resolvedEmail})` : ""}`
+      : `**${resolvedName}**${resolvedEmail ? ` (${resolvedEmail})` : ""}`;
+
+    const entry: ResolvedMention = {
+      name: resolvedName,
+      email: resolvedEmail,
       role: roleTag,
       aadObjectId: m.aadObjectId,
       cardToken,
       plainLabel,
     };
-  });
+    resolved.push(entry);
+  }
+
+  return resolved;
 }
 
 function buildMsTeamsMentionEntities(mentions: ResolvedMention[]) {
