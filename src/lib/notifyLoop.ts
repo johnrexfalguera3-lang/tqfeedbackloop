@@ -13,6 +13,7 @@ export type PulseEventType =
   | "manager_review"
   | "ticket_forwarded_to_qa"
   | "coaching_forwarded_to_qa"
+  | "coaching_validated"
   | "intervention_required"
   | "ticket_closed";
 
@@ -47,7 +48,6 @@ export interface NotifyPulseEventPayload {
   actionButtonLabel: string;
 }
 
-/** Backward-compatible alias for route handlers importing PulseNotifyEventInput */
 export type PulseNotifyEventInput = NotifyPulseEventPayload;
 
 export interface NotifyPulseEventResult {
