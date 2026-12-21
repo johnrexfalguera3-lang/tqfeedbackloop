@@ -305,6 +305,7 @@ function DashboardCoachingPageContent() {
   );
   const [counterPeriod, setCounterPeriod] =
     useState<CounterPeriodFilter>("all");
+  const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
 
   const allowedAccounts = useMemo(
     () =>
@@ -626,6 +627,70 @@ function DashboardCoachingPageContent() {
       );
     } finally {
       setResetting(false);
+    }
+  };
+
+  const handleAcknowledgeTicket = async (ticket: TicketWithTat) => {
+    const acknowledgedAt = new Date().toISOString();
+    const actor = activeOperator?.full_name || displayName;
+    const qaNotifMessage = `Ticket ${ticket.ticketId} acknowledged by ${actor}.`;
+
+    setAcknowledgingId(ticket.ticketId);
+    try {
+      const { error } = await supabase
+        .from("qa_audit_tickets")
+        .update({
+          ticket_status: "Ticket Acknowledged",
+          acknowledged_at: acknowledgedAt,
+          qa_notified_at: acknowledgedAt,
+          last_qa_notification: qaNotifMessage,
+        })
+        .eq("ticket_id", ticket.ticketId);
+
+      if (error) {
+        alert(`Failed to acknowledge ticket: ${error.message}`);
+        return;
+      }
+
+      await supabase.from("qa_notifications").insert({
+        ticket_id: ticket.ticketId,
+        coaching_status: "Ticket Acknowledged",
+        message: qaNotifMessage,
+        target_role: "qa",
+        actor_name: actor,
+        is_read: false,
+        created_at: acknowledgedAt,
+      });
+
+      setTickets((prev) =>
+        prev.map((t) =>
+          t.ticketId === ticket.ticketId
+            ? {
+                ...t,
+                ticketStatus: "Ticket Acknowledged",
+                isAckOverdue: false,
+              }
+            : t
+        )
+      );
+
+      await notifyPulseEvent({
+        eventType: "ticket_acknowledged",
+        ticketId: ticket.ticketId,
+        account: ticket.account,
+        agentName: ticket.agentName,
+        agentId: ticket.agentId,
+        priorityLevel: ticket.priorityLevel,
+        actorName: actor,
+        actorRole: "Trainer",
+        headline: `Ticket Acknowledged (${ticket.ticketId}) by ${actor}`,
+        summary: `Trainer ${actor} acknowledged ticket ${ticket.ticketId} for ${ticket.agentName} and moved status to Ticket Acknowledged.`,
+        targetPath: "/dashboard/coaching",
+        focusAction: "review",
+        actionButtonLabel: "Open Coaching Log in Pulse",
+      });
+    } finally {
+      setAcknowledgingId(null);
     }
   };
 
@@ -953,12 +1018,7 @@ function DashboardCoachingPageContent() {
       interventionCount,
       followUpCount,
     };
-  }, [
-    counterPeriod,
-    interventionLogs,
-    visibleLogs,
-    visibleTickets,
-  ]);
+  }, [counterPeriod, interventionLogs, visibleLogs, visibleTickets]);
 
   const universalActivities = useMemo<UniversalActivityNotification[]>(() => {
     const ticketLookup = new Map(
@@ -1224,6 +1284,7 @@ function DashboardCoachingPageContent() {
             setSelectedSpecialist(buildSpecialistRosterItem(specialistName))
           }
         />
+
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -1404,12 +1465,24 @@ function DashboardCoachingPageContent() {
                         </td>
                         <td className="px-4 py-3.5 whitespace-nowrap text-xs">
                           <div className="flex items-center gap-2">
+                            {t.ticketStatus === "Open" && (
+                              <button
+                                type="button"
+                                disabled={acknowledgingId === t.ticketId}
+                                onClick={() => void handleAcknowledgeTicket(t)}
+                                className="rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1 font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-50 transition"
+                              >
+                                {acknowledgingId === t.ticketId
+                                  ? "Acknowledging..."
+                                  : "Acknowledge"}
+                              </button>
+                            )}
                             {t.escalationStage !== "Archived / Abandoned" &&
                             t.ticketStatus !== "Closed" &&
                             t.ticketStatus !== "Validated" ? (
                               <button
                                 type="button"
-                                onClick={() => handleArchiveTicket(t.ticketId)}
+                                onClick={() => void handleArchiveTicket(t.ticketId)}
                                 className="rounded-lg border border-slate-300 px-2.5 py-1 font-semibold text-slate-600 hover:bg-slate-100 transition"
                               >
                                 Archive / Abandon

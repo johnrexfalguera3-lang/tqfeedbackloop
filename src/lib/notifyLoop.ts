@@ -1,25 +1,21 @@
-export interface PulseMentionTarget {
-  name: string;
-  email?: string;
-  role?: "qa" | "trainer" | "manager" | "all";
-  /** Optional Microsoft Entra / Azure AD object ID (or Teams user ID) for native <at> mention rendering */
-  aadObjectId?: string;
-}
+import {
+  evaluateCommsFlow,
+  shouldSuppressDuplicateBell,
+  type ScopedRecipient,
+} from "@/lib/commsFlowPolicy";
 
-export type PulseNotifyEventType =
+export type PulseEventType =
   | "ticket_created"
   | "ticket_acknowledged"
   | "coaching_logged"
   | "coaching_redone"
+  | "ticket_reopened"
   | "manager_review"
-  | "coaching_forwarded_to_qa"
-  | "intervention_required"
-  | "coaching_validated"
-  | "ticket_closed"
-  | "ticket_reopened";
+  | "ticket_forwarded_to_qa"
+  | "coaching_forwarded_to_qa";
 
-export interface PulseNotifyEventInput {
-  eventType: PulseNotifyEventType;
+export interface NotifyPulseEventPayload {
+  eventType: PulseEventType;
   ticketId: string;
   account: string;
   agentName: string;
@@ -27,51 +23,117 @@ export interface PulseNotifyEventInput {
   priorityLevel?: string;
   actorName: string;
   actorRole: string;
+  actorEmail?: string;
+  assignedQaEmail?: string;
+  assignedTrainerEmail?: string;
+  isTrainingManagerFlow?: boolean;
+  includeQaManagerOnBell?: boolean;
   headline: string;
   summary: string;
   details?: Record<string, string>;
-  targetPath?: string;
+  targetPath: string;
   focusAction?: string;
-  actionButtonLabel?: string;
-  /** Intended users (Trainer, QA, Manager) to mention/loop on this action */
-  mentions?: PulseMentionTarget[];
-  recipients?: {
-    to?: string[];
-    cc?: string[];
-  };
+  actionButtonLabel: string;
+}
+
+export interface NotifyPulseEventResult {
+  dispatched: boolean;
+  suppressed: boolean;
+  reason?: string;
+  recipients: ScopedRecipient[];
 }
 
 export async function notifyPulseEvent(
-  payload: PulseNotifyEventInput
-): Promise<{
-  ok: boolean;
-  teamsSent?: boolean;
-  teamsError?: string | null;
-  emailSent?: boolean;
-  actionUrl?: string;
-}> {
+  payload: NotifyPulseEventPayload
+): Promise<NotifyPulseEventResult> {
+  const safeRecipients: ScopedRecipient[] = [];
+
   try {
-    const res = await fetch("/api/pulse-notify", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+    if (!payload || !payload.eventType || !payload.ticketId) {
+      return {
+        dispatched: false,
+        suppressed: true,
+        reason: "Invalid notification payload.",
+        recipients: safeRecipients,
+      };
+    }
+
+    const policy = evaluateCommsFlow({
+      eventType: payload.eventType,
+      account: payload.account,
+      actorEmail: payload.actorEmail,
+      actorRole: payload.actorRole,
+      assignedQaEmail: payload.assignedQaEmail,
+      assignedTrainerEmail: payload.assignedTrainerEmail,
+      isTrainingManagerFlow: payload.isTrainingManagerFlow,
+      includeQaManagerOnBell: payload.includeQaManagerOnBell,
     });
-    const data = await res.json().catch(() => ({ ok: res.ok }));
+
+    if (!policy.allowed) {
+      return {
+        dispatched: false,
+        suppressed: true,
+        reason: policy.suppressedReason || "Blocked by comms flow policy.",
+        recipients: safeRecipients,
+      };
+    }
+
+    const recipientKey = policy.recipients.map((r) => `${r.channel}:${r.email}`).sort().join("|");
+    const dedupeKey = `${payload.eventType}::${payload.ticketId}::${policy.normalizedAccount}::${recipientKey}`;
+
+    if (shouldSuppressDuplicateBell(dedupeKey)) {
+      return {
+        dispatched: false,
+        suppressed: true,
+        reason: "Duplicate notification suppressed within dedupe window.",
+        recipients: policy.recipients,
+      };
+    }
+
+    const webhookUrl = process.env.NEXT_PUBLIC_PULSE_NOTIFY_WEBHOOK_URL;
+    if (!webhookUrl) {
+      return {
+        dispatched: false,
+        suppressed: true,
+        reason: "No webhook URL configured.",
+        recipients: policy.recipients,
+      };
+    }
+
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeoutId =
+      controller && typeof setTimeout !== "undefined"
+        ? setTimeout(() => controller.abort(), 8000)
+        : null;
+
+    try {
+      await fetch(webhookUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller?.signal,
+        body: JSON.stringify({
+          ...payload,
+          account: policy.normalizedAccount || payload.account,
+          scopedRecipients: policy.recipients,
+          sentAt: new Date().toISOString(),
+        }),
+      });
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+    }
+
     return {
-      ok: Boolean(res.ok && data?.ok !== false),
-      teamsSent: Boolean(data?.teamsSent),
-      teamsError: data?.teamsError ?? null,
-      emailSent: Boolean(data?.emailSent),
-      actionUrl: data?.actionUrl,
+      dispatched: true,
+      suppressed: false,
+      recipients: policy.recipients,
     };
-  } catch (error) {
+  } catch (err) {
+    console.error("Failed to dispatch Pulse notification event:", err);
     return {
-      ok: false,
-      teamsSent: false,
-      teamsError:
-        error instanceof Error
-          ? error.message
-          : "Network error calling /api/pulse-notify",
+      dispatched: false,
+      suppressed: false,
+      reason: "Dispatch error caught safely.",
+      recipients: safeRecipients,
     };
   }
 }

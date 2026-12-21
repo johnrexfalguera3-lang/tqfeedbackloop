@@ -15,6 +15,7 @@ export interface OpenTicketOption {
   priorityLevel: string;
   issueCategory: string;
   ticketStatus: string;
+  createdAt?: string;
 }
 
 export interface NewTrainerCoachingLogInput {
@@ -25,14 +26,16 @@ export interface NewTrainerCoachingLogInput {
   actionPlan: string;
   employeeCommitment: string;
   supervisorCommitment: string;
-  nextCoachingSession: string;
+  nextCoachingSession: string; // YYYY-MM-DD or ""
   coachingNotes: string;
+  isRedo?: boolean;
 }
 
 interface TrainerCoachingLogFormProps {
   availableTickets: OpenTicketOption[];
   defaultTrainerName?: string;
   initialTicketId?: string;
+  isRedo?: boolean;
   onSubmitLog: (input: NewTrainerCoachingLogInput) => Promise<void>;
 }
 
@@ -42,7 +45,7 @@ const COACHING_STATUS_DESCRIPTIONS: Record<CoachingStatus, string> = {
   "Coaching In Progress":
     "Trainer is actively conducting coaching or implementing the action plan.",
   "Coaching Completed":
-    "Coaching completed — marks ticket Closed so QA can validate it.",
+    "Coaching session completed and ready for QA review / ticket closure.",
 };
 
 const inputClass =
@@ -55,8 +58,11 @@ export function TrainerCoachingLogForm({
   availableTickets,
   defaultTrainerName = "",
   initialTicketId = "",
+  isRedo = false,
   onSubmitLog,
 }: TrainerCoachingLogFormProps) {
+  const todayStr = new Date().toISOString().split("T")[0];
+
   const [ticketId, setTicketId] = useState<string>(
     initialTicketId || availableTickets[0]?.ticketId || ""
   );
@@ -64,31 +70,25 @@ export function TrainerCoachingLogForm({
   const [trainerName, setTrainerName] = useState<string>(defaultTrainerName);
   const [coachingStatus, setCoachingStatus] =
     useState<CoachingStatus>("Request Acknowledged");
-  const [coachingDate, setCoachingDate] = useState<string>("");
-  const [nextCoachingSession, setNextCoachingSession] = useState<string>("");
+  const [coachingDate, setCoachingDate] = useState<string>(todayStr);
   const [actionPlan, setActionPlan] = useState<string>("");
   const [employeeCommitment, setEmployeeCommitment] = useState<string>("");
   const [supervisorCommitment, setSupervisorCommitment] = useState<string>("");
+  const [nextCoachingSession, setNextCoachingSession] = useState<string>("");
   const [coachingNotes, setCoachingNotes] = useState<string>("");
   const [lastLoggedTicket, setLastLoggedTicket] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
 
   useEffect(() => {
-    setCoachingDate((prev) => prev || new Date().toISOString().split("T")[0]);
-  }, []);
-
-  useEffect(() => {
+    if (initialTicketId) {
+      setTicketId(initialTicketId);
+      return;
+    }
     if (!ticketId && availableTickets.length > 0) {
       setTicketId(availableTickets[0].ticketId);
     }
-  }, [availableTickets, ticketId]);
-
-  useEffect(() => {
-    if (initialTicketId) {
-      setTicketId(initialTicketId);
-    }
-  }, [initialTicketId]);
+  }, [availableTickets, initialTicketId, ticketId]);
 
   useEffect(() => {
     if (defaultTrainerName && !trainerName) {
@@ -118,21 +118,26 @@ export function TrainerCoachingLogForm({
       return;
     }
 
+    const trimmedTicketId = ticketId.trim();
+    const trimmedTrainerName = trainerName.trim();
+    const trimmedActionPlan = actionPlan.trim();
+
     setSubmitting(true);
     try {
       await onSubmitLog({
-        ticketId: ticketId.trim(),
-        trainerName: trainerName.trim(),
+        ticketId: trimmedTicketId,
+        trainerName: trimmedTrainerName,
         coachingStatus,
-        coachingDate: coachingDate || new Date().toISOString().split("T")[0],
-        actionPlan: actionPlan.trim(),
+        coachingDate,
+        actionPlan: trimmedActionPlan,
         employeeCommitment: employeeCommitment.trim(),
         supervisorCommitment: supervisorCommitment.trim(),
         nextCoachingSession,
         coachingNotes: coachingNotes.trim(),
+        isRedo,
       });
 
-      setLastLoggedTicket(ticketId.trim());
+      setLastLoggedTicket(trimmedTicketId);
       setActionPlan("");
       setEmployeeCommitment("");
       setSupervisorCommitment("");
@@ -159,7 +164,7 @@ export function TrainerCoachingLogForm({
             <strong className="font-mono font-bold text-emerald-900">
               {lastLoggedTicket}
             </strong>{" "}
-            — QA has been notified.
+            — QA has been notified of the status update.
           </span>
           <button
             type="button"
@@ -180,7 +185,6 @@ export function TrainerCoachingLogForm({
         </div>
       )}
 
-      {/* Row 1: Ticket ID & Trainer Name */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <div className="flex items-center justify-between">
@@ -234,18 +238,17 @@ export function TrainerCoachingLogForm({
             type="text"
             value={trainerName}
             onChange={(e) => setTrainerName(e.target.value)}
-            placeholder="e.g., Trainer Name"
+            placeholder="e.g., Trainer Name or qatestuser"
             className={inputClass}
             required
           />
         </div>
       </div>
 
-      {/* Selected Ticket Summary */}
       {selectedTicket && (
         <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 text-xs text-slate-600 flex flex-wrap items-center gap-x-5 gap-y-1.5">
           <span>
-            <strong className="font-semibold text-slate-800">Ticket:</strong>{" "}
+            <strong className="font-semibold text-slate-800">Ticket ID:</strong>{" "}
             <span className="font-mono font-semibold text-indigo-700">
               {selectedTicket.ticketId}
             </span>
@@ -259,6 +262,10 @@ export function TrainerCoachingLogForm({
             {selectedTicket.agentName} ({selectedTicket.agentId})
           </span>
           <span>
+            <strong className="font-semibold text-slate-800">Category:</strong>{" "}
+            {selectedTicket.issueCategory}
+          </span>
+          <span>
             <strong className="font-semibold text-slate-800">Priority:</strong>{" "}
             {selectedTicket.priorityLevel}
           </span>
@@ -269,7 +276,6 @@ export function TrainerCoachingLogForm({
         </div>
       )}
 
-      {/* Row 2: Coaching Status, Coaching Date & Next Coaching Session */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div>
           <label htmlFor="coachingStatus" className={labelClass}>
@@ -324,7 +330,6 @@ export function TrainerCoachingLogForm({
         </div>
       </div>
 
-      {/* Action Plan */}
       <div>
         <label htmlFor="actionPlan" className={labelClass}>
           Action Plan <span className="text-rose-500">*</span>
@@ -334,13 +339,12 @@ export function TrainerCoachingLogForm({
           type="text"
           value={actionPlan}
           onChange={(e) => setActionPlan(e.target.value)}
-          placeholder="e.g., Targeted refresher session, process walkthrough, and reinforcement"
+          placeholder="e.g., 1-on-1 refresher, calibration review, and live call monitoring"
           className={inputClass}
           required
         />
       </div>
 
-      {/* Employee Commitment & Supervisor's Commitment */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label htmlFor="employeeCommitment" className={labelClass}>
@@ -351,7 +355,7 @@ export function TrainerCoachingLogForm({
             rows={3}
             value={employeeCommitment}
             onChange={(e) => setEmployeeCommitment(e.target.value)}
-            placeholder="Agent's commitment to resolve the gap..."
+            placeholder="Agent's stated commitment to correct the behavior/process..."
             className={inputClass}
             required
           />
@@ -366,14 +370,13 @@ export function TrainerCoachingLogForm({
             rows={3}
             value={supervisorCommitment}
             onChange={(e) => setSupervisorCommitment(e.target.value)}
-            placeholder="Supervisor's follow-up and floor coaching commitment..."
+            placeholder="Supervisor's follow-up and floor reinforcement commitment..."
             className={inputClass}
             required
           />
         </div>
       </div>
 
-      {/* Coaching Notes */}
       <div>
         <label htmlFor="coachingNotes" className={labelClass}>
           Coaching Notes <span className="text-rose-500">*</span>
@@ -383,7 +386,7 @@ export function TrainerCoachingLogForm({
           rows={4}
           value={coachingNotes}
           onChange={(e) => setCoachingNotes(e.target.value)}
-          placeholder="Document coaching session details, observations, and re-audit readiness..."
+          placeholder="Key discussion points, coaching observations, and re-audit readiness..."
           className={inputClass}
           required
         />
@@ -392,11 +395,12 @@ export function TrainerCoachingLogForm({
       <div className="pt-2">
         <button
           type="submit"
-          id={ticketId ? `action-acknowledge-${ticketId}` : "action-acknowledge"}
           disabled={submitting}
           className="w-full sm:w-auto rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-600/30 disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {submitting ? "Submitting..." : "Submit Coaching Log"}
+          {submitting
+            ? "Submitting Coaching Log..."
+            : "Submit Coaching Log & Notify QA"}
         </button>
       </div>
     </form>

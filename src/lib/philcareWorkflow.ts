@@ -63,6 +63,12 @@ export const QA_ROSTER_HIERARCHY: QaTeamLeaderRoster[] = [
       { name: "Erly Carreon", accountScope: "Watsons (L4)", sharedEmail: "qa_wtsn@gicf.ph", matchNames: ["Erly Carreon", "Carreon, Erly"] },
       { name: "Jenny Tabucol", accountScope: "Watsons (L4)", sharedEmail: "qa_wtsn@gicf.ph", matchNames: ["Jenny Tabucol", "Tabucol, Jenny"] },
       { name: "Annie Tiu", accountScope: "Watsons; Alaska", sharedEmail: "qa_wtsn@gicf.ph", matchNames: ["Annie Tiu", "Tiu, Annie"] },
+      {
+        name: "Janice Lapuz",
+        accountScope: "Amber",
+        sharedEmail: "qa_amber@gicf.ph",
+        matchNames: ["Janice Lapuz", "Lapuz, Janice", "Amber QA Specialist"],
+      },
     ],
   },
 ];

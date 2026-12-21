@@ -11,6 +11,69 @@ import {
 import { UniversalNotificationBell } from "@/components/UniversalNotificationBell";
 import type { UniversalActivityNotification } from "@/components/UniversalNotificationBell";
 
+const JANICE_LAPUZ_SPECIALIST = {
+  name: "Janice Lapuz",
+  account: "Amber",
+  subScope: "AMB",
+  email: "qa_amber@gicf.ph",
+};
+
+function getNormalizedRosterGroups(): QaTeamLeaderGroup[] {
+  return QA_TEAM_LEADER_ROSTERS.map((group) => {
+    const isJennyGroup =
+      group.leaderEmail.trim().toLowerCase() === "jenny.ducut@gicf.ph" ||
+      group.leaderName.trim().toLowerCase().includes("jenny may operario");
+
+    if (!isJennyGroup) return group;
+
+    const hasJanice = group.specialists.some(
+      (spec) => spec.name.trim().toLowerCase() === "janice lapuz"
+    );
+    const hasAmber = group.accounts.some(
+      (acc) => acc.trim().toLowerCase() === "amber"
+    );
+
+    return {
+      ...group,
+      accounts: hasAmber ? group.accounts : [...group.accounts, "Amber"],
+      specialists: hasJanice
+        ? group.specialists
+        : [...group.specialists, JANICE_LAPUZ_SPECIALIST],
+    };
+  });
+}
+
+const QA_ALIAS_GROUPS: ReadonlyArray<ReadonlyArray<string>> = [
+  ["janice lapuz", "lapuz janice", "amber qa specialist", "qa_amber@gicf.ph", "qa amber"],
+];
+
+function expandQaAliases(raw?: string | null): string[] {
+  const normalized = normalizePersonName(raw);
+  const lower = (raw || "").trim().toLowerCase();
+  const values = new Set<string>();
+  if (normalized) values.add(normalized);
+  if (lower) values.add(lower);
+
+  for (const group of QA_ALIAS_GROUPS) {
+    if (
+      group.some(
+        (alias) =>
+          alias === normalized ||
+          alias === lower ||
+          (normalized && (alias.includes(normalized) || normalized.includes(alias)))
+      )
+    ) {
+      for (const alias of group) {
+        values.add(alias);
+        const aliasNorm = normalizePersonName(alias);
+        if (aliasNorm) values.add(aliasNorm);
+      }
+    }
+  }
+
+  return Array.from(values);
+}
+
 function normalizeManagerAccount(raw?: string | null): string {
   const cleaned = (raw || "").trim().toLowerCase();
   if (!cleaned) return "";
@@ -75,14 +138,17 @@ interface RosterMemberMeta {
 }
 
 function findRosterMemberMeta(profileName: string): RosterMemberMeta {
-  const target = normalizePersonName(profileName);
+  const rosterGroups = getNormalizedRosterGroups();
+  const targetAliases = expandQaAliases(profileName);
   for (const coverage of QA_ACCOUNTS_COVERAGE) {
-    const member = coverage.members.find(
-      (item) =>
-        normalizePersonName(item.name) === target ||
-        normalizePersonName(item.name).includes(target) ||
-        target.includes(normalizePersonName(item.name))
-    );
+    const member = coverage.members.find((item) => {
+      const memberAliases = expandQaAliases(`${item.name} ${item.email}`);
+      return targetAliases.some(
+        (target) =>
+          memberAliases.includes(target) ||
+          memberAliases.some((alias) => alias.includes(target) || target.includes(alias))
+      );
+    });
     if (member) {
       return {
         email: member.email,
@@ -91,13 +157,15 @@ function findRosterMemberMeta(profileName: string): RosterMemberMeta {
       };
     }
   }
-  for (const group of QA_TEAM_LEADER_ROSTERS) {
-    const specialist = group.specialists.find(
-      (item) =>
-        normalizePersonName(item.name) === target ||
-        normalizePersonName(item.name).includes(target) ||
-        target.includes(normalizePersonName(item.name))
-    );
+  for (const group of rosterGroups) {
+    const specialist = group.specialists.find((item) => {
+      const specAliases = expandQaAliases(`${item.name} ${item.email}`);
+      return targetAliases.some(
+        (target) =>
+          specAliases.includes(target) ||
+          specAliases.some((alias) => alias.includes(target) || target.includes(alias))
+      );
+    });
     if (specialist) {
       return {
         email: specialist.email,
@@ -106,6 +174,14 @@ function findRosterMemberMeta(profileName: string): RosterMemberMeta {
         subScope: specialist.subScope,
       };
     }
+  }
+  if (targetAliases.includes("janice lapuz")) {
+    return {
+      email: "qa_amber@gicf.ph",
+      accounts: ["Amber"],
+      role: "QA Specialist",
+      subScope: "AMB",
+    };
   }
   return { email: "", accounts: [] };
 }
@@ -116,32 +192,35 @@ function matchesDedicatedQaRecord(params: {
   candidateNames: Array<string | null | undefined>;
   candidateEmails: Array<string | null | undefined>;
 }): boolean {
-  const targetName = normalizePersonName(params.profileName);
-  const targetEmail = (params.profileEmail || "").trim().toLowerCase();
-  const candidateNames = params.candidateNames
-    .map(normalizePersonName)
-    .filter(Boolean);
-  const candidateEmails = params.candidateEmails
-    .map((email) => (email || "").trim().toLowerCase())
-    .filter(Boolean);
+  const targetNameAliases = expandQaAliases(params.profileName);
+  const targetEmailAliases = expandQaAliases(params.profileEmail);
+  const candidateNameAliases = params.candidateNames.flatMap((name) => expandQaAliases(name));
+  const candidateEmailAliases = params.candidateEmails.flatMap((email) => expandQaAliases(email));
 
-  if (targetName) {
-    const nameMatch = candidateNames.some(
+  if (targetNameAliases.length > 0) {
+    const nameMatch = candidateNameAliases.some(
       (candidate) =>
-        candidate === targetName ||
-        candidate.includes(targetName) ||
-        targetName.includes(candidate)
+        targetNameAliases.includes(candidate) ||
+        targetNameAliases.some(
+          (target) =>
+            target.length > 2 &&
+            (candidate.includes(target) || target.includes(candidate))
+        )
     );
     if (nameMatch) return true;
   }
 
-  if (targetEmail) {
-    const targetLocal = targetEmail.split("@")[0] || "";
-    const emailMatch = candidateEmails.some(
-      (email) =>
-        email === targetEmail ||
-        (targetLocal.length > 2 &&
-          (email.includes(targetLocal) || targetLocal.includes(email)))
+  const allEmails = [...targetEmailAliases, ...targetNameAliases.filter((v) => v.includes("@"))];
+  if (allEmails.length > 0) {
+    const emailMatch = candidateEmailAliases.some((email) =>
+      allEmails.some((target) => {
+        const targetLocal = target.split("@")[0] || "";
+        return (
+          email === target ||
+          (targetLocal.length > 2 &&
+            (email.includes(targetLocal) || targetLocal.includes(email)))
+        );
+      })
     );
     if (emailMatch) return true;
   }
@@ -243,13 +322,14 @@ export function QaManagerWorkspace({
   coachingLogs = [],
   onCreateAuditReview,
 }: QaManagerWorkspaceProps) {
+  const rosterGroups = useMemo(() => getNormalizedRosterGroups(), []);
   const [auditSubTab, setAuditSubTab] = useState<"conduct" | "all_logs">("all_logs");
   const [selectedQaProfileName, setSelectedQaProfileName] = useState<string | null>(null);
   const [selectedQaAccount, setSelectedQaAccount] = useState<string | null>(null);
   const [selectedQaProfileEmail, setSelectedQaProfileEmail] = useState<string | null>(null);
   const [isQaProfileModalOpen, setIsQaProfileModalOpen] = useState<boolean>(false);
   const [selectedRosterLeaderEmail, setSelectedRosterLeaderEmail] = useState<string>(
-    QA_TEAM_LEADER_ROSTERS[0]?.leaderEmail || "ALL"
+    rosterGroups[0]?.leaderEmail || "ALL"
   );
 
   // Conduct Audit / Audit Review Form state
@@ -468,16 +548,16 @@ export function QaManagerWorkspace({
   const activeRosterGroup = useMemo(() => {
     if (selectedRosterLeaderEmail === "ALL") return null;
     return (
-      QA_TEAM_LEADER_ROSTERS.find(
+      rosterGroups.find(
         (group) => group.leaderEmail === selectedRosterLeaderEmail
-      ) || QA_TEAM_LEADER_ROSTERS[0] || null
+      ) || rosterGroups[0] || null
     );
-  }, [selectedRosterLeaderEmail]);
+  }, [selectedRosterLeaderEmail, rosterGroups]);
 
   const visibleRosterGroups = useMemo(() => {
-    if (selectedRosterLeaderEmail === "ALL") return QA_TEAM_LEADER_ROSTERS;
-    return activeRosterGroup ? [activeRosterGroup] : QA_TEAM_LEADER_ROSTERS;
-  }, [selectedRosterLeaderEmail, activeRosterGroup]);
+    if (selectedRosterLeaderEmail === "ALL") return rosterGroups;
+    return activeRosterGroup ? [activeRosterGroup] : rosterGroups;
+  }, [selectedRosterLeaderEmail, activeRosterGroup, rosterGroups]);
 
   const handleOpenQaProfileModal = (params: {
     name: string;
@@ -991,7 +1071,7 @@ export function QaManagerWorkspace({
         </div>
       </section>
 
-      {/* SECTION 1: AUDITS (Account Hover Preview + Conduct Audit Review + See All Audits & Logs) */}
+      {/* SECTION 1: AUDITS */}
       {activeSection === "audits" && (
         <div id="qa-manager-audits" className="space-y-6 scroll-mt-6">
           <QaAccountsCoverageCard onSelectQaMember={handleSelectQaMember} />
@@ -1169,7 +1249,6 @@ export function QaManagerWorkspace({
                 </form>
               </section>
 
-              {/* Rhenjie's Own Logs */}
               <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-3">
                 <h3 className="text-base font-bold text-slate-900 dark:text-white">
                   My Audit Reviews &amp; Logs ({myManagerAudits.length})
@@ -1265,7 +1344,6 @@ export function QaManagerWorkspace({
               </section>
             </div>
           ) : (
-            /* SEE ALL AUDITS & LOGS IN SEQUENCE */
             <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
@@ -1349,28 +1427,28 @@ export function QaManagerWorkspace({
                           <button
                             type="button"
                             onClick={() => {
+                              const itemAliases = expandQaAliases(`${item.qa_name} ${item.qa_email || ""}`);
                               const coverageMember =
                                 QA_ACCOUNTS_COVERAGE.flatMap((coverage) =>
                                   coverage.members
-                                ).find(
-                                  (member) =>
-                                    normalizePersonName(member.name) ===
-                                      normalizePersonName(item.qa_name) ||
-                                    normalizePersonName(member.name).includes(
-                                      normalizePersonName(item.qa_name)
-                                    ) ||
-                                    normalizePersonName(item.qa_name).includes(
-                                      normalizePersonName(member.name)
-                                    )
-                                ) || {
+                                ).find((member) => {
+                                  const memberAliases = expandQaAliases(`${member.name} ${member.email}`);
+                                  return itemAliases.some(
+                                    (alias) =>
+                                      memberAliases.includes(alias) ||
+                                      memberAliases.some(
+                                        (m) => m.includes(alias) || alias.includes(m)
+                                      )
+                                  );
+                                }) || {
                                   name: item.qa_name,
-                                  email: "",
+                                  email: item.qa_email || "",
                                   role: "QA Specialist" as const,
                                 };
                               handleOpenQaProfileModal({
-                                name: item.qa_name,
+                                name: coverageMember.name,
                                 account: item.account,
-                                email: coverageMember.email,
+                                email: coverageMember.email || item.qa_email || "",
                               });
                             }}
                             title={`View ${item.qa_name}'s audits & trainer responses`}
@@ -1405,7 +1483,7 @@ export function QaManagerWorkspace({
         </div>
       )}
 
-      {/* SECTION 2: QA TEAM LEADERS & SPECIALISTS (All 9 Accounts + Yakap + Compact Team Leader Dropdown) */}
+      {/* SECTION 2: QA TEAM LEADERS & SPECIALISTS */}
       {activeSection === "rosters" && (
         <div id="qa-manager-roster" className="space-y-6 scroll-mt-6">
           <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
@@ -1445,13 +1523,13 @@ export function QaManagerWorkspace({
                   onChange={(e) => setSelectedRosterLeaderEmail(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2 text-xs font-semibold text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                 >
-                  {QA_TEAM_LEADER_ROSTERS.map((group) => (
+                  {rosterGroups.map((group) => (
                     <option key={group.leaderEmail} value={group.leaderEmail}>
                       {group.leaderName} ({getLeaderAccountsDisplay(group).join(", ")} · {group.specialists.length} Specialists)
                     </option>
                   ))}
                   <option value="ALL">
-                    All Team Leaders ({QA_TEAM_LEADER_ROSTERS.length})
+                    All Team Leaders ({rosterGroups.length})
                   </option>
                 </select>
               </div>
@@ -1462,7 +1540,7 @@ export function QaManagerWorkspace({
                   onClick={() =>
                     setSelectedRosterLeaderEmail((prev) =>
                       prev === "ALL"
-                        ? QA_TEAM_LEADER_ROSTERS[0]?.leaderEmail || "ALL"
+                        ? rosterGroups[0]?.leaderEmail || "ALL"
                         : "ALL"
                     )
                   }
@@ -1643,7 +1721,6 @@ export function QaManagerWorkspace({
               </div>
             </div>
 
-            {/* Summary KPIs */}
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4">
                 <div className="text-xs text-slate-500">Total QA Audits</div>
@@ -1667,7 +1744,6 @@ export function QaManagerWorkspace({
               ))}
             </div>
 
-            {/* Status & Finding Category Breakdown */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -1714,7 +1790,6 @@ export function QaManagerWorkspace({
               </div>
             </div>
 
-            {/* Polished Per-Account & Per-Agent Totals, Finding Categories & Compliance */}
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -1741,9 +1816,7 @@ export function QaManagerWorkspace({
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setBreakdownView("agent");
-                      }}
+                      onClick={() => setBreakdownView("agent")}
                       className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
                         breakdownView === "agent"
                           ? "bg-white dark:bg-slate-950 text-indigo-700 dark:text-indigo-400 shadow-2xs"
@@ -1906,7 +1979,6 @@ export function QaManagerWorkspace({
                 </div>
               )}
 
-              {/* Full Numeric Per-Account & Per-Agent Summary Included in PDF Print */}
               <div className="print-only-breakdown-block hidden pt-4 border-t border-slate-200 space-y-4">
                 <div>
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">
@@ -1987,7 +2059,7 @@ export function QaManagerWorkspace({
         </div>
       )}
 
-      {/* CLOSABLE QA PROFILE MODAL (Personal Audit History, Trainer Responses & Dedicated Logs) */}
+      {/* CLOSABLE QA PROFILE MODAL */}
       {isQaProfileModalOpen && selectedQaProfileName && (
         <div
           role="dialog"

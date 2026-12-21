@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   QA_TEAM_LEADER_ROSTERS,
@@ -14,15 +14,51 @@ interface QaManagerDashboardViewProps {
   roleLabel: string;
 }
 
+const FALLBACK_TEAM_LEADER: QaTeamLeaderGroup = QA_TEAM_LEADER_ROSTERS[0] ?? {
+  leaderName: "Jenny May Operario",
+  leaderEmail: "jenny.ducut@gicf.ph",
+  roleTitle: "QA Team Leader",
+  accounts: ["Watsons", "Alaska", "Amber"],
+  specialists: [
+    { name: "Erly Carreon", account: "Watsons", subScope: "WTSN:L4", email: "qa_wtsn@gicf.ph" },
+    { name: "Jenny Tabucol", account: "Watsons", subScope: "WTSN:L4", email: "qa_wtsn@gicf.ph" },
+    { name: "Annie Tiu", account: "Watsons; Alaska", subScope: "WTSN & ALASKA", email: "qa_wtsn@gicf.ph" },
+    { name: "Janice Lapuz", account: "Amber", subScope: "AMB", email: "qa_amber@gicf.ph" },
+  ],
+};
+
 export function QaManagerDashboardView({
   displayName,
   email,
   roleLabel,
 }: QaManagerDashboardViewProps) {
   const [selectedSpecialist, setSelectedSpecialist] = useState<string | null>(null);
-  const [activeTeamLeader, setActiveTeamLeader] = useState<QaTeamLeaderGroup>(
-    QA_TEAM_LEADER_ROSTERS[0]
+  const [selectedLeaderEmail, setSelectedLeaderEmail] = useState<string>(
+    FALLBACK_TEAM_LEADER.leaderEmail
   );
+
+  const activeTeamLeader = useMemo(() => {
+    return (
+      QA_TEAM_LEADER_ROSTERS.find(
+        (group) => group.leaderEmail.toLowerCase() === selectedLeaderEmail.toLowerCase()
+      ) ?? FALLBACK_TEAM_LEADER
+    );
+  }, [selectedLeaderEmail]);
+
+  const handleSelectTeamLeader = (group: QaTeamLeaderGroup) => {
+    setSelectedLeaderEmail(group.leaderEmail);
+    setSelectedSpecialist(null);
+  };
+
+  const handleSelectSpecialist = (
+    specName: string | null,
+    group?: QaTeamLeaderGroup
+  ) => {
+    setSelectedSpecialist(specName);
+    if (group) {
+      setSelectedLeaderEmail(group.leaderEmail);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -75,17 +111,15 @@ export function QaManagerDashboardView({
           viewerRole="qa_manager"
           viewerEmail={email}
           selectedSpecialistName={selectedSpecialist}
-          onSelectTeamLeader={(group) => setActiveTeamLeader(group)}
-          onSelectSpecialist={(specName, group) => {
-            setSelectedSpecialist(specName);
-            if (group) setActiveTeamLeader(group);
-          }}
+          onSelectTeamLeader={handleSelectTeamLeader}
+          onSelectSpecialist={handleSelectSpecialist}
         />
 
         <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
           <div className="text-xs text-slate-600">
             <span className="font-semibold text-slate-900">Selected Team Leader:</span>{" "}
-            {activeTeamLeader.leaderName} ({activeTeamLeader.accounts.join(", ")})
+            {activeTeamLeader.leaderName} ({activeTeamLeader.accounts.join(", ")} ·{" "}
+            {activeTeamLeader.specialists.length} Specialists)
             {selectedSpecialist ? (
               <>
                 {" · "}

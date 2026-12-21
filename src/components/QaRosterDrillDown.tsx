@@ -101,6 +101,7 @@ export const QA_TEAM_LEADER_ROSTERS: QaTeamLeaderGroup[] = [
       { name: "Erly Carreon", account: "Watsons", subScope: "WTSN:L4", email: "qa_wtsn@gicf.ph" },
       { name: "Jenny Tabucol", account: "Watsons", subScope: "WTSN:L4", email: "qa_wtsn@gicf.ph" },
       { name: "Annie Tiu", account: "Watsons; Alaska", subScope: "WTSN & ALASKA", email: "qa_wtsn@gicf.ph" },
+      { name: "Janice Lapuz", account: "Amber", subScope: "AMB", email: "qa_amber@gicf.ph" },
     ],
   },
 ];
@@ -145,16 +146,18 @@ export function QaRosterDrillDown({
       (group) => group.leaderEmail.toLowerCase() === normalizedEmail
     );
     if (allowedAccounts?.length) {
-      matched = matched.map((group) => ({
-        ...group,
-        accounts: group.accounts.filter((account) =>
-          allowedAccounts.some(
-            (allowed) =>
-              normalizeTeamLeaderAccountKey(allowed) ===
-              normalizeTeamLeaderAccountKey(account)
-          )
-        ),
-      })).filter((group) => group.accounts.length > 0);
+      matched = matched
+        .map((group) => ({
+          ...group,
+          accounts: group.accounts.filter((account) =>
+            allowedAccounts.some(
+              (allowed) =>
+                normalizeTeamLeaderAccountKey(allowed) ===
+                normalizeTeamLeaderAccountKey(account)
+            )
+          ),
+        }))
+        .filter((group) => group.accounts.length > 0);
     }
     return matched.length > 0 ? matched : [];
   }, [allowedAccounts, isQaManager, normalizedEmail]);

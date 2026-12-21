@@ -24,6 +24,9 @@ export interface UniversalActivityNotification {
   createdAt: string;
   targetPath?: string;
   source?: "notification" | "ticket";
+  recipientEmail?: string;
+  recipientEmails?: string[];
+  isTrainingManagerFlow?: boolean;
 }
 
 export interface UniversalNotificationBellProps {
@@ -31,6 +34,120 @@ export interface UniversalNotificationBellProps {
   defaultPath?: string;
   onSelectActivity?: (item: UniversalActivityNotification) => void;
   managerOnly?: boolean;
+  /** Optional explicit account scope override (e.g. ["Amber"] or ["Watsons", "Alaska"]) */
+  allowedAccounts?: string[];
+  /** Optional explicit role override if needed */
+  viewerRole?: string;
+}
+
+const QA_MANAGER_EMAILS = new Set(["rhenjie.tabinas@gicf.ph"]);
+
+const EMAIL_TO_ACCOUNTS: Record<string, string[]> = {
+  "maryann.magday@gicf.ph": ["spavi"],
+  "qa_spavi@gicf.ph": ["spavi"],
+  "josette.hangsitang@gicf.ph": ["lazada psc", "healthway", "yakap"],
+  "qa_laz-psc@gicf.ph": ["lazada psc"],
+  "qa_healthway@gicf.ph": ["healthway"],
+  "nelson.juanerio@gicf.ph": ["philcare"],
+  "qa_philcare@gicf.ph": ["philcare"],
+  "jenny.ducut@gicf.ph": ["watsons", "alaska", "amber"],
+  "qa_wtsn@gicf.ph": ["watsons", "alaska"],
+  "qa_amber@gicf.ph": ["amber"],
+  "trainer_spavi@gicf.ph": ["spavi"],
+  "trainer_laz-psc@gicf.ph": ["lazada psc"],
+  "trainer_healthway@gicf.ph": ["healthway"],
+  "trainer_philcare@gicf.ph": ["philcare"],
+  "trainer_wtsn@gicf.ph": ["watsons"],
+  "trainer_amber@gicf.ph": ["amber"],
+  "trainer_yakap@gicf.ph": ["yakap"],
+  "trainer_amc@gicf.ph": ["amc"],
+};
+
+const NAME_TO_ACCOUNTS: Record<string, string[]> = {
+  "rhenjie tabinas": ["*"],
+  "mary ann magday": ["spavi"],
+  "jan ericka maerich alvero": ["spavi"],
+  "clarisse docot": ["spavi"],
+  "josette hangsitang": ["lazada psc", "healthway", "yakap"],
+  "nova jean acacio": ["lazada psc"],
+  "rimalyn clar": ["healthway"],
+  "nelson juanerio": ["philcare"],
+  "annalyn afable": ["philcare"],
+  "mary jane bobis": ["philcare"],
+  "shane ann chenilla": ["philcare"],
+  "cecilia domingo": ["philcare"],
+  "timothy mercolita": ["philcare"],
+  "rachelle rada": ["philcare"],
+  "marie fe villaruel": ["philcare"],
+  "jenny may operario": ["watsons", "alaska", "amber"],
+  "erly carreon": ["watsons"],
+  "jenny tabucol": ["watsons"],
+  "annie tiu": ["watsons", "alaska"],
+  "janice lapuz": ["amber"],
+};
+
+function normalizeAccount(raw?: string | null): string {
+  if (!raw || typeof raw !== "string") return "";
+  return raw
+    .toLowerCase()
+    .replace(/\(l4\)/gi, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function normalizeEmail(raw?: string | null): string {
+  if (!raw || typeof raw !== "string") return "";
+  return raw.trim().toLowerCase();
+}
+
+function extractOperatorAccounts(
+  operator: unknown,
+  email?: string,
+  fullName?: string
+): string[] {
+  const found: string[] = [];
+
+  if (operator && typeof operator === "object") {
+    const record = operator as Record<string, unknown>;
+    const candidates = [
+      record.account_scope,
+      record.accountScope,
+      record.accounts,
+      record.account,
+    ];
+
+    for (const candidate of candidates) {
+      if (Array.isArray(candidate)) {
+        for (const entry of candidate) {
+          if (typeof entry === "string") {
+            for (const part of entry.split(/[;,|]/)) {
+              const trimmed = part.trim();
+              if (trimmed) found.push(trimmed);
+            }
+          }
+        }
+      } else if (typeof candidate === "string") {
+        for (const part of candidate.split(/[;,|]/)) {
+          const trimmed = part.trim();
+          if (trimmed) found.push(trimmed);
+        }
+      }
+    }
+  }
+
+  if (found.length > 0) return found;
+
+  const normEmail = normalizeEmail(email);
+  if (normEmail && EMAIL_TO_ACCOUNTS[normEmail]) {
+    return EMAIL_TO_ACCOUNTS[normEmail];
+  }
+
+  const normName = (fullName || "").trim().toLowerCase();
+  if (normName && NAME_TO_ACCOUNTS[normName]) {
+    return NAME_TO_ACCOUNTS[normName];
+  }
+
+  return [];
 }
 
 function isQaManagerRelevantItem(
@@ -82,12 +199,60 @@ export function UniversalNotificationBell({
   defaultPath = "/dashboard/intake",
   onSelectActivity,
   managerOnly = false,
+  allowedAccounts,
+  viewerRole,
 }: UniversalNotificationBellProps) {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
   const { activeOperator, authEmail, authUserId, actorKey } =
     useActiveOperator();
   const [open, setOpen] = useState(false);
+
+  const effectiveUserEmail = useMemo(
+    () => normalizeEmail(activeOperator?.email || authEmail),
+    [activeOperator?.email, authEmail]
+  );
+
+  const effectiveRole = useMemo(() => {
+    const record = (activeOperator || {}) as Record<string, unknown>;
+    const raw =
+      viewerRole ||
+      (typeof record.role === "string" ? record.role : "") ||
+      (typeof record.user_role === "string" ? record.user_role : "");
+    return raw.trim().toLowerCase();
+  }, [activeOperator, viewerRole]);
+
+  const isTrainingManager = useMemo(
+    () =>
+      effectiveRole.includes("training manager") ||
+      effectiveRole.includes("senior training manager"),
+    [effectiveRole]
+  );
+
+  const isQaManager = useMemo(
+    () =>
+      managerOnly ||
+      effectiveRole.includes("qa manager") ||
+      (effectiveUserEmail ? QA_MANAGER_EMAILS.has(effectiveUserEmail) : false),
+    [effectiveRole, effectiveUserEmail, managerOnly]
+  );
+
+  const scopedAccountSet = useMemo(() => {
+    const rawList =
+      allowedAccounts && allowedAccounts.length > 0
+        ? allowedAccounts
+        : extractOperatorAccounts(
+            activeOperator,
+            effectiveUserEmail,
+            activeOperator?.full_name
+          );
+
+    return new Set(
+      rawList
+        .map((acc) => normalizeAccount(acc))
+        .filter((acc) => acc && acc !== "all accounts" && acc !== "*")
+    );
+  }, [activeOperator, allowedAccounts, effectiveUserEmail]);
 
   const userKey = useMemo(() => {
     const raw =
@@ -132,12 +297,76 @@ export function UniversalNotificationBell({
   const [readIds, setReadIds] = useState<Set<string>>(() =>
     readPersistedIds()
   );
+
+  const canViewerSeeItem = useCallback(
+    (item: UniversalActivityNotification): boolean => {
+      try {
+        if (!item) return false;
+
+        // Training Manager flow stays untouched as requested.
+        if (isTrainingManager || item.isTrainingManagerFlow) {
+          return true;
+        }
+
+        // QA Manager sees all accounts (with optional managerOnly filter).
+        if (isQaManager) {
+          return managerOnly ? isQaManagerRelevantItem(item) : true;
+        }
+
+        // Fail-closed account scope check for QA Specialists, TLs, and Trainers.
+        const itemAccount = normalizeAccount(item.account);
+        if (!itemAccount || scopedAccountSet.size === 0) {
+          return false;
+        }
+        if (!scopedAccountSet.has(itemAccount)) {
+          return false;
+        }
+
+        // Explicit recipient check if stamped on the item.
+        const stampedRecipients = new Set<string>();
+        if (item.recipientEmail) {
+          const r = normalizeEmail(item.recipientEmail);
+          if (r) stampedRecipients.add(r);
+        }
+        if (Array.isArray(item.recipientEmails)) {
+          for (const email of item.recipientEmails) {
+            const r = normalizeEmail(email);
+            if (r) stampedRecipients.add(r);
+          }
+        }
+
+        if (stampedRecipients.size > 0 && effectiveUserEmail) {
+          const sharedAccountAliases = Object.entries(EMAIL_TO_ACCOUNTS)
+            .filter(([, accounts]) => accounts.includes(itemAccount))
+            .map(([alias]) => alias);
+
+          const matchesDirect = stampedRecipients.has(effectiveUserEmail);
+          const matchesSharedAlias = sharedAccountAliases.some((alias) =>
+            stampedRecipients.has(alias)
+          );
+
+          if (!matchesDirect && !matchesSharedAlias) {
+            return false;
+          }
+        }
+
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [
+      effectiveUserEmail,
+      isQaManager,
+      isTrainingManager,
+      managerOnly,
+      scopedAccountSet,
+    ]
+  );
+
   const visibleActivities = useMemo(
-    () =>
-      managerOnly
-        ? activities.filter(isQaManagerRelevantItem)
-        : activities,
-    [activities, managerOnly]
+    () => activities.filter(canViewerSeeItem),
+    [activities, canViewerSeeItem]
   );
 
   useEffect(() => {
@@ -249,13 +478,23 @@ export function UniversalNotificationBell({
     );
   };
 
+  const headerTitle =
+    isQaManager || isTrainingManager
+      ? `Universal Notifications (${unreadCount} unread)`
+      : `Account Notifications (${unreadCount} unread)`;
+
+  const headerSubtitle =
+    isQaManager || isTrainingManager
+      ? "All user activities, requests & ticket updates"
+      : "Scoped to your assigned account(s)";
+
   return (
     <div className="relative flex flex-col items-end">
       <button
         type="button"
         onClick={() => setOpen((previous) => !previous)}
         aria-label="Universal Notifications"
-        title="Universal Notifications"
+        title={headerTitle}
         className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 shadow-xs transition hover:bg-slate-50"
       >
         <BellIcon className="h-4 w-4" />
@@ -278,10 +517,10 @@ export function UniversalNotificationBell({
           <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
             <div>
               <div className="text-xs font-bold text-slate-900">
-                Universal Notifications ({unreadCount} unread)
+                {headerTitle}
               </div>
               <div className="text-[11px] text-slate-500">
-                All user activities, requests &amp; ticket updates
+                {headerSubtitle}
               </div>
             </div>
             <div className="flex items-center gap-1.5">
@@ -308,7 +547,7 @@ export function UniversalNotificationBell({
           <div className="mt-2.5 max-h-72 space-y-2 overflow-y-auto pr-0.5">
             {visibleActivities.length === 0 ? (
               <p className="py-4 text-center text-xs text-slate-500">
-                No activity notifications yet.
+                No activity notifications for your account yet.
               </p>
             ) : (
               visibleActivities.map((item) => {

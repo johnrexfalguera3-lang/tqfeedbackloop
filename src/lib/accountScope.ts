@@ -16,6 +16,7 @@ const ACCOUNT_ALIAS_MAP: Record<string, string> = {
   amber: "Amber",
   mrv: "Miravia",
   miravia: "Miravia",
+  amc: "AMC",
 };
 
 export function canonicalizeAccountName(account?: string | null): string {
@@ -41,6 +42,7 @@ export function normalizeTeamLeaderAccountKey(account?: string | null): string {
   if (cleaned === "amber" || cleaned === "amb") return "amber";
   if (cleaned === "miravia" || cleaned === "mrv") return "miravia";
   if (cleaned === "yakap") return "yakap";
+  if (cleaned === "amc") return "amc";
   return cleaned;
 }
 
@@ -124,6 +126,7 @@ const TRAINER_EMAIL_TO_ACCOUNT: Record<string, string> = {
 };
 
 const QA_EMAIL_TO_ACCOUNT: Record<string, string> = {
+  "qa_amber@gicf.ph": "Amber",
   "qa_miravia@gicf.ph": "Miravia",
   "qa_philcare@gicf.ph": "PhilCare",
   "nelson.juanerio@gicf.ph": "PhilCare",
@@ -206,6 +209,7 @@ export function canAccessAccount(
     alk: "alaska",
     amb: "amber",
     mrv: "miravia",
+    amc: "amc",
   };
   const targetRaw = normalizeAccountName(targetAccount);
   const target = accountAliases[targetRaw] || targetRaw;

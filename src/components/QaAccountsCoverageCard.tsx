@@ -4,157 +4,292 @@ import React, { useMemo, useState } from "react";
 
 export interface QaAssignedMember {
   name: string;
-  email: string;
   role: "QA Team Leader" | "QA Specialist";
-  subScope?: string;
+  email: string;
+  scopeNote: string;
 }
 
 export interface QaAccountCoverageItem {
   account: string;
-  badgeNote?: string;
+  accountCode: string;
+  notes?: string;
   members: QaAssignedMember[];
 }
 
 export const QA_ACCOUNTS_COVERAGE: QaAccountCoverageItem[] = [
   {
     account: "Alaska",
+    accountCode: "ALK",
     members: [
       {
         name: "Jenny May Operario",
-        email: "jenny.ducut@gicf.ph",
         role: "QA Team Leader",
-        subScope: "Watsons · Alaska · Amber",
+        email: "jenny.ducut@gicf.ph",
+        scopeNote: "Alaska · Watsons · Amber",
       },
       {
         name: "Annie Tiu",
-        email: "qa_wtsn@gicf.ph",
         role: "QA Specialist",
-        subScope: "WTSN & ALASKA",
+        email: "qa_wtsn@gicf.ph",
+        scopeNote: "Watsons; Alaska",
       },
     ],
   },
   {
     account: "AMC",
+    accountCode: "AMC",
     members: [
-      { name: "AMC QA Specialist", email: "qa_amc@gicf.ph", role: "QA Specialist", subScope: "AMC Account" },
+      {
+        name: "AMC QA Specialist",
+        role: "QA Specialist",
+        email: "qa_amc@gicf.ph",
+        scopeNote: "AMC Account",
+      },
     ],
   },
   {
     account: "Amber",
+    accountCode: "AMB",
     members: [
-      { name: "Jenny May Operario", email: "jenny.ducut@gicf.ph", role: "QA Team Leader", subScope: "Amber · Watsons · Alaska" },
-      { name: "Amber QA Specialist", email: "qa_amber@gicf.ph", role: "QA Specialist", subScope: "Amber Account" },
+      {
+        name: "Jenny May Operario",
+        role: "QA Team Leader",
+        email: "jenny.ducut@gicf.ph",
+        scopeNote: "Amber · Watsons · Alaska",
+      },
+      {
+        name: "Janice Lapuz",
+        role: "QA Specialist",
+        email: "qa_amber@gicf.ph",
+        scopeNote: "Amber Account",
+      },
     ],
   },
   {
     account: "Healthway",
+    accountCode: "HW",
     members: [
-      { name: "Josette Hangsitang", email: "josette.hangsitang@gicf.ph", role: "QA Team Leader", subScope: "Lazada PSC · Healthway · Yakap (Temp)" },
-      { name: "Rimalyn Clar", email: "qa_healthway@gicf.ph", role: "QA Specialist", subScope: "Healthway (HW)" },
+      {
+        name: "Josette Hangsitang",
+        role: "QA Team Leader",
+        email: "josette.hangsitang@gicf.ph",
+        scopeNote: "Lazada PSC · Healthway",
+      },
+      {
+        name: "Rimalyn Clar",
+        role: "QA Specialist",
+        email: "qa_healthway@gicf.ph",
+        scopeNote: "Healthway Account",
+      },
     ],
   },
   {
     account: "Lazada PSC",
+    accountCode: "LAZ",
     members: [
-      { name: "Josette Hangsitang", email: "josette.hangsitang@gicf.ph", role: "QA Team Leader", subScope: "Lazada PSC · Healthway · Yakap (Temp)" },
-      { name: "Nova Jean Acacio", email: "qa_laz-psc@gicf.ph", role: "QA Specialist", subScope: "Lazada PSC (LAZ)" },
+      {
+        name: "Josette Hangsitang",
+        role: "QA Team Leader",
+        email: "josette.hangsitang@gicf.ph",
+        scopeNote: "Lazada PSC · Healthway",
+      },
+      {
+        name: "Nova Jean Acacio",
+        role: "QA Specialist",
+        email: "qa_laz-psc@gicf.ph",
+        scopeNote: "Lazada PSC Account",
+      },
     ],
   },
   {
     account: "Miravia",
+    accountCode: "MRV",
     members: [
-      { name: "Miravia QA Specialist", email: "qa_miravia@gicf.ph", role: "QA Specialist", subScope: "Miravia Account" },
+      {
+        name: "Miravia QA Specialist",
+        role: "QA Specialist",
+        email: "qa_miravia@gicf.ph",
+        scopeNote: "Miravia Account",
+      },
     ],
   },
   {
     account: "PhilCare",
+    accountCode: "PHC",
     members: [
-      { name: "Nelson Juanerio", email: "Nelson.Juanerio@gicf.ph", role: "QA Team Leader", subScope: "PhilCare (PHC)" },
-      { name: "Annalyn Afable", email: "qa_philcare@gicf.ph", role: "QA Specialist", subScope: "PHC" },
-      { name: "Mary Jane Bobis", email: "qa_philcare@gicf.ph", role: "QA Specialist", subScope: "PHC" },
-      { name: "Shane Ann Chenilla", email: "qa_philcare@gicf.ph", role: "QA Specialist", subScope: "PHC" },
-      { name: "Cecilia Domingo", email: "qa_philcare@gicf.ph", role: "QA Specialist", subScope: "PHC" },
-      { name: "Timothy Mercolita", email: "qa_philcare@gicf.ph", role: "QA Specialist", subScope: "PHC" },
-      { name: "Rachelle Rada", email: "qa_philcare@gicf.ph", role: "QA Specialist", subScope: "PHC" },
-      { name: "Marie Fe Villaruel", email: "qa_philcare@gicf.ph", role: "QA Specialist", subScope: "PHC" },
+      {
+        name: "Nelson Juanerio",
+        role: "QA Team Leader",
+        email: "nelson.juanerio@gicf.ph",
+        scopeNote: "PhilCare",
+      },
+      {
+        name: "Annalyn Afable",
+        role: "QA Specialist",
+        email: "qa_philcare@gicf.ph",
+        scopeNote: "PhilCare Account",
+      },
+      {
+        name: "Mary Jane Bobis",
+        role: "QA Specialist",
+        email: "qa_philcare@gicf.ph",
+        scopeNote: "PhilCare Account",
+      },
+      {
+        name: "Shane Ann Chenilla",
+        role: "QA Specialist",
+        email: "qa_philcare@gicf.ph",
+        scopeNote: "PhilCare Account",
+      },
+      {
+        name: "Cecilia Domingo",
+        role: "QA Specialist",
+        email: "qa_philcare@gicf.ph",
+        scopeNote: "PhilCare Account",
+      },
+      {
+        name: "Timothy Mercolita",
+        role: "QA Specialist",
+        email: "qa_philcare@gicf.ph",
+        scopeNote: "PhilCare Account",
+      },
+      {
+        name: "Rachelle Rada",
+        role: "QA Specialist",
+        email: "qa_philcare@gicf.ph",
+        scopeNote: "PhilCare Account",
+      },
+      {
+        name: "Marie Fe Villaruel",
+        role: "QA Specialist",
+        email: "qa_philcare@gicf.ph",
+        scopeNote: "PhilCare Account",
+      },
     ],
   },
   {
     account: "SPAVI",
+    accountCode: "SPAVI",
     members: [
-      { name: "Mary Ann Magday", email: "MaryAnn.Magday@gicf.ph", role: "QA Team Leader", subScope: "SPAVI" },
-      { name: "Jan Ericka Maerich Alvero", email: "qa_spavi@gicf.ph", role: "QA Specialist", subScope: "SPAVI" },
-      { name: "Clarisse Docot", email: "qa_spavi@gicf.ph", role: "QA Specialist", subScope: "SPAVI" },
+      {
+        name: "Mary Ann Magday",
+        role: "QA Team Leader",
+        email: "maryann.magday@gicf.ph",
+        scopeNote: "SPAVI",
+      },
+      {
+        name: "Jan Ericka Maerich Alvero",
+        role: "QA Specialist",
+        email: "qa_spavi@gicf.ph",
+        scopeNote: "SPAVI Account",
+      },
+      {
+        name: "Clarisse Docot",
+        role: "QA Specialist",
+        email: "qa_spavi@gicf.ph",
+        scopeNote: "SPAVI Account",
+      },
     ],
   },
   {
     account: "Watsons (L4)",
+    accountCode: "WTSN",
     members: [
-      { name: "Jenny May Operario", email: "jenny.ducut@gicf.ph", role: "QA Team Leader", subScope: "Watsons · Alaska · Amber" },
-      { name: "Erly Carreon", email: "qa_wtsn@gicf.ph", role: "QA Specialist", subScope: "WTSN:L4" },
-      { name: "Jenny Tabucol", email: "qa_wtsn@gicf.ph", role: "QA Specialist", subScope: "WTSN:L4" },
-      { name: "Annie Tiu", email: "qa_wtsn@gicf.ph", role: "QA Specialist", subScope: "WTSN & ALASKA" },
+      {
+        name: "Jenny May Operario",
+        role: "QA Team Leader",
+        email: "jenny.ducut@gicf.ph",
+        scopeNote: "Amber · Watsons · Alaska",
+      },
+      {
+        name: "Erly Carreon",
+        role: "QA Specialist",
+        email: "qa_wtsn@gicf.ph",
+        scopeNote: "Watsons (L4)",
+      },
+      {
+        name: "Jenny Tabucol",
+        role: "QA Specialist",
+        email: "qa_wtsn@gicf.ph",
+        scopeNote: "Watsons (L4)",
+      },
     ],
   },
   {
     account: "Yakap (Temp: Josette Hangsitang)",
-    badgeNote: "Assigned temporarily to Josette Hangsitang",
+    accountCode: "YK",
+    notes: "Temporary assignment until final Yakap QA is designated",
     members: [
-      { name: "Josette Hangsitang", email: "josette.hangsitang@gicf.ph", role: "QA Team Leader", subScope: "Temporary Yakap Lead" },
+      {
+        name: "Josette Hangsitang",
+        role: "QA Team Leader",
+        email: "josette.hangsitang@gicf.ph",
+        scopeNote: "Temporary Yakap Assignment",
+      },
     ],
   },
 ];
 
 interface QaAccountsCoverageCardProps {
-  onSelectQaMember?: (member: QaAssignedMember, accountName: string) => void;
+  onSelectQaMember: (member: QaAssignedMember, accountName: string) => void;
 }
 
-export function QaAccountsCoverageCard({ onSelectQaMember }: QaAccountsCoverageCardProps) {
+export function QaAccountsCoverageCard({
+  onSelectQaMember,
+}: QaAccountsCoverageCardProps) {
+  const [selectedAccount, setSelectedAccount] = useState<string>("Amber");
   const [hoveredAccount, setHoveredAccount] = useState<string | null>(null);
-  const [pinnedAccount, setPinnedAccount] = useState<string | null>(null);
-  const activeAccountName = pinnedAccount || hoveredAccount;
-  const activeAccount = useMemo(
-    () => QA_ACCOUNTS_COVERAGE.find((item) => item.account === activeAccountName) || null,
+
+  const activeAccountName = hoveredAccount || selectedAccount;
+
+  const activeCoverage = useMemo(
+    () =>
+      QA_ACCOUNTS_COVERAGE.find((item) => item.account === activeAccountName) ||
+      QA_ACCOUNTS_COVERAGE.find((item) => item.account === "Amber") ||
+      QA_ACCOUNTS_COVERAGE[0],
     [activeAccountName]
   );
 
   return (
-    <section
-      id="qa-accounts-coverage"
-      aria-labelledby="qa-accounts-coverage-heading"
-      className="relative rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900"
-      onMouseLeave={() => setHoveredAccount(null)}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-2">
+    <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 id="qa-accounts-coverage-heading" className="text-base font-bold text-slate-900 dark:text-white">
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white">
             QA Accounts Coverage (9 Accounts + Yakap)
           </h2>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
             Hover an account to preview assigned QA members, and click a member to view their Audits &amp; Logs.
           </p>
         </div>
-        {pinnedAccount && (
-          <button type="button" onClick={() => setPinnedAccount(null)} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
-            Clear selection
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => {
+            setHoveredAccount(null);
+            setSelectedAccount("Amber");
+          }}
+          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition cursor-pointer"
+        >
+          Clear selection
+        </button>
       </div>
 
-      <div className="mt-4 flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2">
         {QA_ACCOUNTS_COVERAGE.map((item) => {
-          const isSelected = activeAccountName === item.account;
+          const isActive = item.account === activeCoverage.account;
           return (
             <button
               key={item.account}
               type="button"
               onMouseEnter={() => setHoveredAccount(item.account)}
-              onFocus={() => setHoveredAccount(item.account)}
-              onClick={() => setPinnedAccount((previous) => previous === item.account ? null : item.account)}
-              className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-                isSelected
-                  ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-300"
-                  : "border-slate-200 bg-white text-slate-800 hover:border-indigo-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-100 dark:hover:border-indigo-500"
+              onMouseLeave={() => setHoveredAccount(null)}
+              onClick={() => {
+                setHoveredAccount(null);
+                setSelectedAccount(item.account);
+              }}
+              className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition cursor-pointer ${
+                isActive
+                  ? "border-indigo-600 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 ring-2 ring-indigo-500/20"
+                  : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:bg-slate-800/70"
               }`}
             >
               {item.account}
@@ -163,35 +298,40 @@ export function QaAccountsCoverageCard({ onSelectQaMember }: QaAccountsCoverageC
         })}
       </div>
 
-      {activeAccount && (
-        <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60">
-          <div className="border-b border-slate-200/80 pb-2.5 dark:border-slate-700">
-            <div className="text-xs font-bold text-slate-900 dark:text-white">
-              {activeAccount.account} - Assigned QA Roster ({activeAccount.members.length})
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              {activeAccount.badgeNote || "Click a QA member to open their Audits & Logs."}
-            </div>
-          </div>
-          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {activeAccount.members.map((member, index) => (
-              <button
-                key={`${activeAccount.account}-${member.name}-${index}`}
-                type="button"
-                onClick={() => onSelectQaMember?.(member, activeAccount.account)}
-                className="flex flex-col items-start rounded-xl border border-slate-200 bg-white p-3 text-left transition hover:border-indigo-400 hover:bg-indigo-50/40 dark:border-slate-700 dark:bg-slate-900 dark:hover:border-indigo-500"
-              >
-                <span className="text-xs font-semibold text-slate-900 dark:text-white">{member.name}</span>
-                <span className="mt-0.5 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
-                  {member.role}{member.subScope ? ` · ${member.subScope}` : ""}
-                </span>
-                <span className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{member.email}</span>
-                <span className="mt-2 text-[11px] font-semibold text-slate-700 dark:text-slate-200">View Audits &amp; Logs →</span>
-              </button>
-            ))}
-          </div>
+      <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-4 space-y-3">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            {activeCoverage.account} - Assigned QA Roster ({activeCoverage.members.length})
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Click a QA member to open their Audits &amp; Logs.
+          </p>
         </div>
-      )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {activeCoverage.members.map((member) => (
+            <button
+              key={`${activeCoverage.account}-${member.email}-${member.name}`}
+              type="button"
+              onClick={() => onSelectQaMember(member, activeCoverage.account)}
+              className="group rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-left hover:border-indigo-500 hover:ring-2 hover:ring-indigo-500/20 transition cursor-pointer space-y-1"
+            >
+              <div className="text-sm font-bold text-slate-900 dark:text-white group-hover:text-indigo-700 dark:group-hover:text-indigo-300">
+                {member.name}
+              </div>
+              <div className="text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                {member.role} · {member.scopeNote}
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                {member.email}
+              </div>
+              <div className="pt-1 text-xs font-semibold text-slate-800 dark:text-slate-200 group-hover:text-indigo-700 dark:group-hover:text-indigo-300">
+                View Audits &amp; Logs →
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
     </section>
   );
 }
