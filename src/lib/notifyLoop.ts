@@ -12,7 +12,17 @@ export type PulseEventType =
   | "ticket_reopened"
   | "manager_review"
   | "ticket_forwarded_to_qa"
-  | "coaching_forwarded_to_qa";
+  | "coaching_forwarded_to_qa"
+  | "intervention_required"
+  | "ticket_closed";
+
+export interface PulseMentionTarget {
+  name?: string;
+  email?: string;
+  role?: string;
+  aadObjectId?: string;
+  userPrincipalName?: string;
+}
 
 export interface NotifyPulseEventPayload {
   eventType: PulseEventType;
@@ -28,6 +38,7 @@ export interface NotifyPulseEventPayload {
   assignedTrainerEmail?: string;
   isTrainingManagerFlow?: boolean;
   includeQaManagerOnBell?: boolean;
+  mentions?: PulseMentionTarget[];
   headline: string;
   summary: string;
   details?: Record<string, string>;
@@ -35,6 +46,9 @@ export interface NotifyPulseEventPayload {
   focusAction?: string;
   actionButtonLabel: string;
 }
+
+/** Backward-compatible alias for route handlers importing PulseNotifyEventInput */
+export type PulseNotifyEventInput = NotifyPulseEventPayload;
 
 export interface NotifyPulseEventResult {
   dispatched: boolean;
@@ -78,7 +92,10 @@ export async function notifyPulseEvent(
       };
     }
 
-    const recipientKey = policy.recipients.map((r) => `${r.channel}:${r.email}`).sort().join("|");
+    const recipientKey = policy.recipients
+      .map((r) => `${r.channel}:${r.email}`)
+      .sort()
+      .join("|");
     const dedupeKey = `${payload.eventType}::${payload.ticketId}::${policy.normalizedAccount}::${recipientKey}`;
 
     if (shouldSuppressDuplicateBell(dedupeKey)) {
@@ -100,7 +117,8 @@ export async function notifyPulseEvent(
       };
     }
 
-    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const controller =
+      typeof AbortController !== "undefined" ? new AbortController() : null;
     const timeoutId =
       controller && typeof setTimeout !== "undefined"
         ? setTimeout(() => controller.abort(), 8000)
