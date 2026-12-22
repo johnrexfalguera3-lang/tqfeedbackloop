@@ -127,15 +127,70 @@ const TRAINER_EMAIL_TO_ACCOUNT: Record<string, string> = {
 };
 
 const QA_EMAIL_TO_ACCOUNT: Record<string, string> = {
+  "qa_amc@gicf.ph": "AMC",
   "qa_amber@gicf.ph": "Amber",
   "qa_miravia@gicf.ph": "Miravia",
   "qa_philcare@gicf.ph": "PhilCare",
   "nelson.juanerio@gicf.ph": "PhilCare",
 };
 
+export const SHARED_ACCOUNT_EMAIL_MAP: Record<string, string[]> = {
+  "qa_amc@gicf.ph": ["AMC"],
+  "trainer_alaska@gicf.ph": ["AMC"],
+  "trainer_amc@gicf.ph": ["AMC"],
+  "qa_wtsn@gicf.ph": ["Watsons", "AMC"],
+  "jenny.ducut@gicf.ph": ["Watsons", "AMC", "Amber"],
+  "qa_philcare@gicf.ph": ["PhilCare"],
+  "nelson.juanerio@gicf.ph": ["PhilCare"],
+  "qa_amber@gicf.ph": ["Amber"],
+  "qa_miravia@gicf.ph": ["Miravia"],
+  "qa_healthway@gicf.ph": ["Healthway"],
+  "qa_laz-psc@gicf.ph": ["Lazada PSC"],
+  "qa_spavi@gicf.ph": ["SPAVI"],
+  "maryann.magday@gicf.ph": ["SPAVI"],
+  "josette.hangsitang@gicf.ph": ["Lazada PSC", "Healthway", "Yakap"],
+};
+
+export function resolveOperatorAccounts(params: {
+  email?: string | null;
+  assignedAccounts?: readonly string[] | null;
+  accounts?: readonly string[] | null;
+  fallbackAccounts?: readonly string[] | null;
+}): string[] {
+  const fromProfile = [
+    ...(params.assignedAccounts ?? []),
+    ...(params.accounts ?? []),
+  ]
+    .flatMap((acc) => String(acc || "").split(/[;,|]/))
+    .map((acc) => acc.trim())
+    .filter(Boolean);
+
+  const normalizedEmail = String(params.email || "").trim().toLowerCase();
+  const fromEmail = SHARED_ACCOUNT_EMAIL_MAP[normalizedEmail] ?? [];
+  const fromFallback = params.fallbackAccounts ?? [];
+
+  const merged =
+    fromProfile.length > 0
+      ? [...fromProfile, ...fromEmail]
+      : [...fromEmail, ...fromFallback];
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of merged) {
+    const key = normalizeTeamLeaderAccountKey(raw);
+    const label = key === "amc" ? "AMC" : canonicalizeAccountName(raw);
+    const dedupeKey = key || label.toLowerCase();
+    if (!seen.has(dedupeKey)) {
+      seen.add(dedupeKey);
+      result.push(label);
+    }
+  }
+  return result;
+}
+
 /**
- * Returns `null` if the user is in a management role (unrestricted across accounts).
- * Returns an array of allowed account names (e.g., ["PhilCare"]) for QA / Trainer.
+- Returns `null` if the user is in a management role (unrestricted across accounts).
+- Returns an array of allowed account names (e.g., ["PhilCare"]) for QA / Trainer.
  */
 export function resolveAllowedAccounts(params: {
   role?: string | null;
@@ -224,8 +279,8 @@ export function canAccessAccount(
 }
 
 /**
- * Temporary polishing flag: set `ENABLE_POLISHING_RESET_FOR_ALL = false`
- * before finalizing so only explicitly allowed admin/test users can reset.
+- Temporary polishing flag: set `ENABLE_POLISHING_RESET_FOR_ALL = false`
+- before finalizing so only explicitly allowed admin/test users can reset.
  */
 const ENABLE_POLISHING_RESET_FOR_ALL = true;
 const ALLOWED_RESET_EMAILS = new Set([

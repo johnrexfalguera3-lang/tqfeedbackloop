@@ -52,6 +52,7 @@ const EMAIL_TO_ACCOUNTS: Record<string, string[]> = {
   "qa_philcare@gicf.ph": ["philcare"],
   "jenny.ducut@gicf.ph": ["watsons", "amc", "amber"],
   "qa_wtsn@gicf.ph": ["watsons", "amc"],
+  "qa_amc@gicf.ph": ["amc"],
   "qa_amber@gicf.ph": ["amber"],
   "trainer_spavi@gicf.ph": ["spavi"],
   "trainer_laz-psc@gicf.ph": ["lazada psc"],

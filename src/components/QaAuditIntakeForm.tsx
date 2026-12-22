@@ -100,11 +100,37 @@ function normalizeIssueCategory(raw: IssueCategory | string): IssueCategory {
   return matched ?? "Process Error";
 }
 
+function matchAccountName(raw: string): AccountName | null {
+  const canonical = canonicalizeAccountName(raw).trim();
+  if (!canonical) return null;
+
+  const exact = ACCOUNTS.find((a) => a === canonical);
+  if (exact) return exact;
+
+  const lower = canonical.toLowerCase();
+  const caseMatch = ACCOUNTS.find((a) => a.toLowerCase() === lower);
+  if (caseMatch) return caseMatch;
+
+  if (lower === "amc" || lower === "alaska" || lower === "alk") {
+    return (
+      ACCOUNTS.find((a) => a.toLowerCase() === "amc") ?? ("AMC" as AccountName)
+    );
+  }
+
+  return null;
+}
+
 export function QaAuditIntakeForm({
   onSubmitTicket,
   allowedAccounts,
 }: QaAuditIntakeFormProps) {
-  const allowedAccountsKey = allowedAccounts?.join("|") ?? "";
+  const allowedAccountsKey = useMemo(
+    () =>
+      (allowedAccounts ?? [])
+        .map((a) => String(a ?? "").trim().toLowerCase())
+        .join("|"),
+    [allowedAccounts]
+  );
 
   const availableAccounts = useMemo<AccountName[]>(() => {
     const source =
@@ -112,19 +138,16 @@ export function QaAuditIntakeForm({
         ? allowedAccounts
         : ACCOUNTS;
 
-    const parsed = source
-      .flatMap((allowed) =>
-        String(allowed ?? "")
-          .split(/[;,]/)
-          .map((part) => canonicalizeAccountName(part))
-          .filter((name): name is AccountName =>
-            ACCOUNTS.includes(name as AccountName)
-          )
-      )
-      .filter(
-        (name, index, list) =>
-          list.findIndex((candidate) => candidate === name) === index
-      );
+    const parsed: AccountName[] = [];
+    for (const allowed of source) {
+      const parts = String(allowed ?? "").split(/[;,|]/);
+      for (const part of parts) {
+        const matched = matchAccountName(part);
+        if (matched && !parsed.includes(matched)) {
+          parsed.push(matched);
+        }
+      }
+    }
 
     return parsed.length > 0 ? parsed : [...ACCOUNTS];
     // eslint-disable-next-line react-hooks/exhaustive-deps
