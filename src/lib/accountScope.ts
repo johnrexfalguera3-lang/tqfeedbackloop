@@ -282,7 +282,7 @@ export function canAccessAccount(
 - Temporary polishing flag: set `ENABLE_POLISHING_RESET_FOR_ALL = false`
 - before finalizing so only explicitly allowed admin/test users can reset.
  */
-const ENABLE_POLISHING_RESET_FOR_ALL = true;
+const ENABLE_POLISHING_RESET_FOR_ALL = false;
 const ALLOWED_RESET_EMAILS = new Set([
   "trainer_test@gicf.ph",
   "admin@gicf.ph",

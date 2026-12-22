@@ -98,6 +98,8 @@ const ACCOUNT_CANONICAL_NAMES: Record<string, string> = {
   spavi: "SPAVI",
   amber: "Amber",
   amc: "AMC",
+  alk: "AMC",
+  alaska: "AMC",
   miravia: "Miravia",
   sroci: "Sroci",
   tmc: "TMC",
@@ -273,12 +275,12 @@ function computeInterventionSla(
 
 function slaBadgeClass(status: string) {
   if (status === "Met") {
-    return "bg-emerald-50 text-emerald-700 border-emerald-200";
+    return "bg-emerald-500/15 text-emerald-900 border-emerald-300/80";
   }
   if (status === "Overdue") {
-    return "bg-rose-50 text-rose-700 border-rose-200";
+    return "bg-rose-500/15 text-rose-900 border-rose-300/80";
   }
-  return "bg-amber-50 text-amber-800 border-amber-200";
+  return "bg-amber-500/15 text-amber-950 border-amber-300/80";
 }
 
 function DashboardReviewContent() {
@@ -310,7 +312,6 @@ function DashboardReviewContent() {
     return TRAINING_MANAGEMENT_EMAILS.has(email);
   }, [activeOperator?.email, authEmail]);
 
-  // Department/account scope for the active Training Manager (empty set = all departments)
   const managerDepartmentAccounts = useMemo(() => {
     const rawAccounts = activeOperator?.accounts;
     if (!Array.isArray(rawAccounts) || rawAccounts.length === 0) {
@@ -572,7 +573,6 @@ function DashboardReviewContent() {
     }
   };
 
-  // Dedicated department/account-scoped notifications for all Training Managers
   const trainingManagerNotifications = useMemo<
     UniversalActivityNotification[]
   >(() => {
@@ -875,175 +875,177 @@ function DashboardReviewContent() {
   const activeReviewerName = activeOperator?.full_name || displayName;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Active Session
-              </p>
-              <h2 className="mt-1 text-2xl font-bold text-slate-900">
-                Welcome, {activeReviewerName}
-              </h2>
-              <p className="mt-1 text-sm text-slate-500">
-                Review trainer coaching logs, monitor turnaround time against QA
-                SLAs, and export review or SLA compliance reports.
-              </p>
-            </div>
-
-            <UniversalNotificationBell
-              activities={trainingManagerNotifications}
-              defaultPath="/dashboard/review"
-              onSelectActivity={(item) => {
-                setScopeMode("all");
-                setDatePeriod("all");
-                router.replace(
-                  `/dashboard/review?ticket=${encodeURIComponent(item.ticketId)}`,
-                  { scroll: false }
-                );
-              }}
-            />
-          </div>
-        </section>
-
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1">
-                <button
-                  type="button"
-                  onClick={() => setScopeMode("mine")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    scopeMode === "mine"
-                      ? "bg-white text-indigo-700 shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  My Reviewed Logs
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScopeMode("all")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    scopeMode === "all"
-                      ? "bg-white text-indigo-700 shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  All Account Logs
-                </button>
+    <div className="min-h-screen p-2 text-slate-900 md:p-4">
+      <div className="mx-auto max-w-6xl rounded-3xl border border-white/85 bg-white/30 backdrop-blur-2xl">
+        <main className="sroci-fade-panel space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+          <section className="glass-card sroci-liquid-card sroci-liquid-elevated p-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-[#6b3be0]">
+                  Active Session
+                </p>
+                <h2 className="mt-1 text-2xl font-bold text-slate-900">
+                  Welcome, {activeReviewerName}
+                </h2>
+                <p className="mt-1 text-sm text-slate-700">
+                  Review trainer coaching logs, monitor turnaround time against QA
+                  SLAs, and export review or SLA compliance reports.
+                </p>
               </div>
 
-              <div
-                role="group"
-                aria-label="Filter logs and counters by date period"
-                className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1"
-              >
-                {DATE_PERIOD_OPTIONS.map((option) => (
+              <UniversalNotificationBell
+                activities={trainingManagerNotifications}
+                defaultPath="/dashboard/review"
+                onSelectActivity={(item) => {
+                  setScopeMode("all");
+                  setDatePeriod("all");
+                  router.replace(
+                    `/dashboard/review?ticket=${encodeURIComponent(item.ticketId)}`,
+                    { scroll: false }
+                  );
+                }}
+              />
+            </div>
+          </section>
+
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="glass-card inline-flex items-center rounded-2xl p-1">
                   <button
-                    key={option.value}
                     type="button"
-                    onClick={() => setDatePeriod(option.value)}
-                    className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                      datePeriod === option.value
-                        ? "bg-white text-indigo-700 shadow-2xs"
-                        : "text-slate-600 hover:text-slate-900"
+                    onClick={() => setScopeMode("mine")}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                      scopeMode === "mine"
+                        ? "bg-[#7e4cf6] text-white shadow-sm"
+                        : "text-slate-700 hover:text-slate-900"
                     }`}
                   >
-                    {option.label}
+                    My Reviewed Logs
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    onClick={() => setScopeMode("all")}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                      scopeMode === "all"
+                        ? "bg-[#7e4cf6] text-white shadow-sm"
+                        : "text-slate-700 hover:text-slate-900"
+                    }`}
+                  >
+                    All Account Logs
+                  </button>
+                </div>
+
+                <div
+                  role="group"
+                  aria-label="Filter logs and counters by date period"
+                  className="glass-card inline-flex items-center rounded-2xl p-1"
+                >
+                  {DATE_PERIOD_OPTIONS.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => setDatePeriod(option.value)}
+                      className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
+                        datePeriod === option.value
+                          ? "bg-[#7e4cf6] text-white shadow-sm"
+                          : "text-slate-700 hover:text-slate-900"
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <span className="text-xs text-slate-700">
+                Viewing as <strong>{activeReviewerName}</strong>
+              </span>
+            </div>
+
+            <section
+              aria-label="Training Management Ticket Summary"
+              className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7"
+            >
+              {[
+                ["Total Tickets", summaryStats.totalTickets, "text-slate-900"],
+                ["Open", summaryStats.open, "text-amber-800"],
+                ["In Progress", summaryStats.inProgress, "text-[#6b3be0]"],
+                ["Closed", summaryStats.closed, "text-emerald-800"],
+                ["Reopen #", summaryStats.reopenCount, "text-slate-900"],
+                [
+                  "Intervention #",
+                  summaryStats.interventionCount,
+                  "text-slate-900",
+                ],
+                ["Follow-Up #", summaryStats.followUpCount, "text-slate-900"],
+              ].map(([label, value, valueClass]) => (
+                <div
+                  key={String(label)}
+                  className="glass-card sroci-liquid-card p-3.5"
+                >
+                  <div className="text-[11px] font-medium text-slate-600">
+                    {label}
+                  </div>
+                  <div className={`mt-1 text-xl font-bold ${valueClass}`}>
+                    {value}
+                  </div>
+                </div>
+              ))}
+            </section>
+          </div>
+
+          <section className="glass-card sroci-liquid-card tab-panel-animate p-6 sm:p-8">
+            <div className="mb-6 flex flex-col gap-3 border-b border-white/60 pb-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 flex-1">
+                <h3 className="text-lg font-bold text-slate-900">
+                  Coaching Log Reviews ({visibleLogs.length})
+                </h3>
+                <p className="mt-1 text-xs text-slate-700">
+                  Approve, decline, or request updates on coaching logs with
+                  polish notes and required follow-ups.
+                </p>
+              </div>
+
+              <div className="flex shrink-0 flex-col items-start gap-1.5 sm:items-end">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => exportCoachingLogsToExcel(coachingExportRows)}
+                    disabled={coachingExportRows.length === 0}
+                    className="glass-btn sroci-alive-btn rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 disabled:opacity-50"
+                  >
+                    Export .xlsx
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => exportCoachingLogsToPdf(coachingExportRows)}
+                    disabled={coachingExportRows.length === 0}
+                    className="sroci-alive-btn rounded-xl bg-[#7e4cf6] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#6b3be0] disabled:opacity-50"
+                  >
+                    Export PDF
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  Opens in Excel, Excel on the web, or Google Sheets.
+                </p>
               </div>
             </div>
 
-            <span className="text-xs text-slate-500">
-              Viewing as <strong>{activeReviewerName}</strong>
-            </span>
-          </div>
-
-          <section
-            aria-label="Training Management Ticket Summary"
-            className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7"
-          >
-            {[
-              ["Total Tickets", summaryStats.totalTickets, "text-slate-900"],
-              ["Open", summaryStats.open, "text-amber-700"],
-              ["In Progress", summaryStats.inProgress, "text-indigo-700"],
-              ["Closed", summaryStats.closed, "text-emerald-700"],
-              ["Reopen #", summaryStats.reopenCount, "text-slate-900"],
-              [
-                "Intervention #",
-                summaryStats.interventionCount,
-                "text-slate-900",
-              ],
-              ["Follow-Up #", summaryStats.followUpCount, "text-slate-900"],
-            ].map(([label, value, valueClass]) => (
-              <div
-                key={String(label)}
-                className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs"
-              >
-                <div className="text-[11px] font-medium text-slate-500">
-                  {label}
-                </div>
-                <div className={`mt-1 text-xl font-bold ${valueClass}`}>
-                  {value}
-                </div>
-              </div>
-            ))}
+            {loading ? (
+              <p className="text-sm text-slate-700">Loading coaching logs...</p>
+            ) : (
+              <ManagerReviewPanel
+                logs={visibleLogs}
+                reviewerName={activeReviewerName}
+                reviewerRole={roleLabel}
+                ticketMetaById={ticketMetaById}
+                onReviewSaved={handleReviewSaved}
+              />
+            )}
           </section>
-        </div>
-
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
-          <div className="mb-6 flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0 flex-1">
-              <h3 className="text-lg font-bold text-slate-900">
-                Coaching Log Reviews ({visibleLogs.length})
-              </h3>
-              <p className="mt-1 text-xs text-slate-500">
-                Approve, decline, or request updates on coaching logs with
-                polish notes and required follow-ups.
-              </p>
-            </div>
-
-            <div className="flex shrink-0 flex-col items-start gap-1.5 sm:items-end">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => exportCoachingLogsToExcel(coachingExportRows)}
-                  disabled={coachingExportRows.length === 0}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
-                >
-                  Export .xlsx
-                </button>
-                <button
-                  type="button"
-                  onClick={() => exportCoachingLogsToPdf(coachingExportRows)}
-                  disabled={coachingExportRows.length === 0}
-                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
-                >
-                  Export PDF
-                </button>
-              </div>
-              <p className="text-[11px] text-slate-400">
-                Opens in Excel, Excel on the web, or Google Sheets.
-              </p>
-            </div>
-          </div>
-
-          {loading ? (
-            <p className="text-sm text-slate-500">Loading coaching logs...</p>
-          ) : (
-            <ManagerReviewPanel
-              logs={visibleLogs}
-              reviewerName={activeReviewerName}
-              reviewerRole={roleLabel}
-              ticketMetaById={ticketMetaById}
-              onReviewSaved={handleReviewSaved}
-            />
-          )}
-        </section>
-      </main>
+        </main>
+      </div>
 
       {slaModalOpen && (
         <div
@@ -1051,18 +1053,18 @@ function DashboardReviewContent() {
           role="dialog"
           aria-modal="true"
           aria-label="Trainer SLA Compliance Report"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-sm"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[88vh] w-full max-w-5xl space-y-5 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-2xl"
+            className="sroci-liquid-elevated tab-panel-animate max-h-[88vh] w-full max-w-5xl space-y-5 overflow-y-auto rounded-3xl p-6 sm:p-8"
           >
-            <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex flex-col gap-3 border-b border-white/60 pb-4 sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0 flex-1">
                 <h3 className="text-lg font-bold text-slate-900">
                   Trainer SLA Compliance Report ({trainerSlaRows.length})
                 </h3>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-xs text-slate-700">
                   Tracks trainer acknowledgment and coaching intervention
                   turnaround times against QA priority TAT deadlines.
                 </p>
@@ -1074,7 +1076,7 @@ function DashboardReviewContent() {
                     type="button"
                     onClick={() => exportTrainerSlaToExcel(trainerSlaRows)}
                     disabled={trainerSlaRows.length === 0}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+                    className="glass-btn sroci-alive-btn rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 disabled:opacity-50"
                   >
                     Export SLA .xlsx
                   </button>
@@ -1082,64 +1084,64 @@ function DashboardReviewContent() {
                     type="button"
                     onClick={() => exportTrainerSlaToPdf(trainerSlaRows)}
                     disabled={trainerSlaRows.length === 0}
-                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+                    className="sroci-alive-btn rounded-xl bg-[#7e4cf6] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#6b3be0] disabled:opacity-50"
                   >
                     Export SLA PDF
                   </button>
                   <button
                     type="button"
                     onClick={closeSlaModal}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                    className="glass-btn rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800"
                   >
                     Close
                   </button>
                 </div>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-slate-600">
                   Opens in Excel, Excel on the web, or Google Sheets.
                 </p>
               </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                <div className="text-[11px] font-bold uppercase text-slate-500">
+              <div className="glass-card p-3.5">
+                <div className="text-[11px] font-bold uppercase text-slate-600">
                   Tracked QA Tickets
                 </div>
                 <div className="mt-0.5 text-xl font-bold text-slate-900">
                   {trainerSlaRows.length}
                 </div>
               </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                <div className="text-[11px] font-bold uppercase text-slate-500">
+              <div className="glass-card p-3.5">
+                <div className="text-[11px] font-bold uppercase text-slate-600">
                   Both TATs Met
                 </div>
-                <div className="mt-0.5 text-xl font-bold text-emerald-700">
+                <div className="mt-0.5 text-xl font-bold text-emerald-800">
                   {metBothCount}
                 </div>
               </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                <div className="text-[11px] font-bold uppercase text-slate-500">
+              <div className="glass-card p-3.5">
+                <div className="text-[11px] font-bold uppercase text-slate-600">
                   Overdue / TAT Breached
                 </div>
-                <div className="mt-0.5 text-xl font-bold text-rose-700">
+                <div className="mt-0.5 text-xl font-bold text-rose-800">
                   {overdueCount}
                 </div>
               </div>
             </div>
 
             {loading ? (
-              <p className="text-sm text-slate-500">
+              <p className="text-sm text-slate-700">
                 Loading Trainer SLA report...
               </p>
             ) : trainerSlaRows.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 py-8 text-center text-sm text-slate-500">
+              <div className="sroci-light-edge rounded-2xl py-8 text-center text-sm text-slate-700">
                 No QA tickets available for SLA tracking yet.
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto rounded-2xl border border-white/75 bg-white/45">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                    <tr className="border-b border-white/70 bg-white/55 text-[11px] font-bold uppercase tracking-wider text-slate-700">
                       <th className="px-3 py-2.5">Ticket ID</th>
                       <th className="px-3 py-2.5">Account / Agent</th>
                       <th className="px-3 py-2.5">Priority</th>
@@ -1149,10 +1151,10 @@ function DashboardReviewContent() {
                       <th className="px-3 py-2.5">Escalation Stage</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-white/60">
                     {trainerSlaRows.map((row) => (
-                      <tr key={row.ticketId} className="hover:bg-slate-50/70">
-                        <td className="px-3 py-2.5 font-mono font-bold text-indigo-700">
+                      <tr key={row.ticketId} className="hover:bg-white/40">
+                        <td className="px-3 py-2.5 font-mono font-bold text-[#6b3be0]">
                           {row.ticketId}
                         </td>
                         <td className="px-3 py-2.5 text-slate-800">
@@ -1182,7 +1184,7 @@ function DashboardReviewContent() {
                             {row.interventionSlaStatus}
                           </span>
                         </td>
-                        <td className="px-3 py-2.5 text-slate-600">
+                        <td className="px-3 py-2.5 text-slate-700">
                           {row.escalationStage}
                         </td>
                       </tr>
