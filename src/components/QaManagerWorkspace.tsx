@@ -32,10 +32,17 @@ function getNormalizedRosterGroups(): QaTeamLeaderGroup[] {
     const hasAmber = group.accounts.some(
       (acc) => acc.trim().toLowerCase() === "amber"
     );
+    const hasAmc = group.accounts.some(
+      (acc) => acc.trim().toLowerCase() === "amc"
+    );
 
     return {
       ...group,
-      accounts: hasAmber ? group.accounts : [...group.accounts, "Amber"],
+      accounts: [
+        ...group.accounts.filter((acc) => acc.trim().toLowerCase() !== "alaska"),
+        ...(hasAmc ? [] : ["AMC"]),
+        ...(hasAmber ? [] : ["Amber"]),
+      ],
       specialists: hasJanice
         ? group.specialists
         : [...group.specialists, JANICE_LAPUZ_SPECIALIST],
@@ -45,6 +52,7 @@ function getNormalizedRosterGroups(): QaTeamLeaderGroup[] {
 
 const QA_ALIAS_GROUPS: ReadonlyArray<ReadonlyArray<string>> = [
   ["janice lapuz", "lapuz janice", "amber qa specialist", "qa_amber@gicf.ph", "qa amber"],
+  ["amc qa specialist", "qa_amc@gicf.ph", "qa amc"],
 ];
 
 function expandQaAliases(raw?: string | null): string[] {
@@ -82,11 +90,10 @@ function normalizeManagerAccount(raw?: string | null): string {
   if (cleaned.includes("philcare") || cleaned === "phc") return "philcare";
   if (cleaned.includes("spavi")) return "spavi";
   if (cleaned.includes("healthway") || cleaned === "hw") return "healthway";
-  if (cleaned.includes("alaska") || cleaned === "alk") return "alaska";
+  if (cleaned.includes("alaska") || cleaned === "alk" || cleaned === "amc") return "amc";
   if (cleaned.includes("amber") || cleaned === "amb") return "amber";
   if (cleaned.includes("miravia") || cleaned === "mrv") return "miravia";
   if (cleaned.includes("yakap")) return "yakap";
-  if (cleaned === "amc") return "amc";
   return cleaned;
 }
 
@@ -183,6 +190,14 @@ function findRosterMemberMeta(profileName: string): RosterMemberMeta {
       subScope: "AMB",
     };
   }
+  if (targetAliases.includes("amc qa specialist")) {
+    return {
+      email: "qa_amc@gicf.ph",
+      accounts: ["AMC"],
+      role: "QA Specialist",
+      subScope: "AMC",
+    };
+  }
   return { email: "", accounts: [] };
 }
 
@@ -229,7 +244,6 @@ function matchesDedicatedQaRecord(params: {
 }
 
 export const ALL_QA_ACCOUNTS = [
-  "Alaska",
   "AMC",
   "Amber",
   "Healthway",
@@ -332,7 +346,6 @@ export function QaManagerWorkspace({
     rosterGroups[0]?.leaderEmail || "ALL"
   );
 
-  // Conduct Audit / Audit Review Form state
   const [ticketId, setTicketId] = useState("");
   const [account, setAccount] = useState<string>("PhilCare");
   const [agentName, setAgentName] = useState("");
@@ -393,7 +406,6 @@ export function QaManagerWorkspace({
     }
   };
 
-  // SLA Report filters
   const [priorityFilter, setPriorityFilter] = useState<"ALL" | "Low" | "Medium" | "High">("ALL");
   const [breakdownView, setBreakdownView] = useState<"account" | "agent">("account");
   const [breakdownAccountFilter, setBreakdownAccountFilter] = useState<string>("ALL");
@@ -1050,7 +1062,6 @@ export function QaManagerWorkspace({
 
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6">
-      {/* Header Banner */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
@@ -1071,7 +1082,6 @@ export function QaManagerWorkspace({
         </div>
       </section>
 
-      {/* SECTION 1: AUDITS */}
       {activeSection === "audits" && (
         <div id="qa-manager-audits" className="space-y-6 scroll-mt-6">
           <QaAccountsCoverageCard onSelectQaMember={handleSelectQaMember} />
@@ -1483,16 +1493,15 @@ export function QaManagerWorkspace({
         </div>
       )}
 
-      {/* SECTION 2: QA TEAM LEADERS & SPECIALISTS */}
       {activeSection === "rosters" && (
         <div id="qa-manager-roster" className="space-y-6 scroll-mt-6">
           <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
             <div>
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                QA Accounts Coverage (9 Accounts + Yakap)
+                QA Accounts Coverage (8 Accounts + Yakap)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Includes Alaska, AMC, Amber, Healthway, Lazada PSC, Miravia, PhilCare, SPAVI, Watsons (L4), and Yakap (assigned temporarily to Josette Hangsitang).
+                Includes AMC, Amber, Healthway, Lazada PSC, Miravia, PhilCare, SPAVI, Watsons (L4), and Yakap (assigned temporarily to Josette Hangsitang).
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -1670,7 +1679,6 @@ export function QaManagerWorkspace({
         </div>
       )}
 
-      {/* SECTION 3: QA SLA COMPLIANCE REPORT & EXPORT */}
       {activeSection === "sla_report" && (
         <div id="qa-manager-sla" className="space-y-6 scroll-mt-6">
           <section
@@ -2059,7 +2067,6 @@ export function QaManagerWorkspace({
         </div>
       )}
 
-      {/* CLOSABLE QA PROFILE MODAL */}
       {isQaProfileModalOpen && selectedQaProfileName && (
         <div
           role="dialog"

@@ -42,8 +42,8 @@ type ExtendedPulseNotifyPayload = PulseNotifyEventInput & {
 };
 
 const ACCOUNT_ALIAS_MAP: Record<string, string> = {
-  alk: "alaska",
-  alaska: "alaska",
+  alk: "amc",
+  alaska: "amc",
   amc: "amc",
   amb: "amber",
   amber: "amber",
@@ -71,12 +71,6 @@ const ASSIGNED_TRAINERS_BY_ACCOUNT: Record<
   string,
   AccountTrainerAssignment[]
 > = {
-  alaska: [
-    {
-      trainerName: "Alaska Trainer",
-      trainerEmail: "trainer_alaska@gicf.ph",
-    },
-  ],
   amc: [
     {
       trainerName: "AMC Trainer",
@@ -408,15 +402,14 @@ function resolveIntendedMentions(
       ? `<at>${resolvedName}</at>${resolvedEmail ? ` (${resolvedEmail})` : ""}`
       : `**${resolvedName}**${resolvedEmail ? ` (${resolvedEmail})` : ""}`;
 
-    const entry: ResolvedMention = {
+    resolved.push({
       name: resolvedName,
       email: resolvedEmail,
       role: roleTag,
       aadObjectId: m.aadObjectId,
       cardToken,
       plainLabel,
-    };
-    resolved.push(entry);
+    });
   }
 
   return resolved;

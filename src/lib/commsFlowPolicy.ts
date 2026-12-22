@@ -43,6 +43,28 @@ export interface CommsEvaluationResult {
 
 const QA_MANAGER_EMAIL = "rhenjie.tabinas@gicf.ph";
 
+const ACCOUNT_ALIAS_MAP: Record<string, string> = {
+  alk: "amc",
+  alaska: "amc",
+  amc: "amc",
+  amb: "amber",
+  amber: "amber",
+  hw: "healthway",
+  healthway: "healthway",
+  laz: "lazada psc",
+  lazada: "lazada psc",
+  "lazada_psc": "lazada psc",
+  "lazada psc": "lazada psc",
+  mrv: "miravia",
+  miravia: "miravia",
+  phc: "philcare",
+  philcare: "philcare",
+  wtsn: "watsons",
+  watsons: "watsons",
+  yk: "yakap",
+  yakap: "yakap",
+};
+
 // Normalized account map (safe defaults; extend as missing accounts are finalized)
 const ACCOUNT_DIRECTORY: Record<string, AccountRouteEntry> = {
   spavi: {
@@ -85,12 +107,6 @@ const ACCOUNT_DIRECTORY: Record<string, AccountRouteEntry> = {
     qaTeamLeaderEmails: ["jenny.ducut@gicf.ph"],
     active: true,
   },
-  alaska: {
-    accountKey: "alaska",
-    qaGroupEmail: "qa_wtsn@gicf.ph",
-    qaTeamLeaderEmails: ["jenny.ducut@gicf.ph"],
-    active: true,
-  },
   amber: {
     accountKey: "amber",
     trainerEmail: "trainer_amber@gicf.ph",
@@ -103,6 +119,7 @@ const ACCOUNT_DIRECTORY: Record<string, AccountRouteEntry> = {
     accountKey: "yakap",
     trainerEmail: "trainer_yakap@gicf.ph",
     trainerName: "Yakap Trainer",
+    qaGroupEmail: "qa_yakap@gicf.ph",
     qaTeamLeaderEmails: ["josette.hangsitang@gicf.ph"],
     active: true,
   },
@@ -111,7 +128,7 @@ const ACCOUNT_DIRECTORY: Record<string, AccountRouteEntry> = {
     trainerEmail: "trainer_amc@gicf.ph",
     trainerName: "AMC Trainer",
     qaGroupEmail: "qa_amc@gicf.ph",
-    qaTeamLeaderEmails: [],
+    qaTeamLeaderEmails: ["jenny.ducut@gicf.ph"],
     active: true,
   },
   collections: {
@@ -145,11 +162,12 @@ const ACCOUNT_DIRECTORY: Record<string, AccountRouteEntry> = {
 
 export function normalizeAccountName(raw?: string): string {
   if (!raw || typeof raw !== "string") return "";
-  return raw
+  const cleaned = raw
     .toLowerCase()
     .replace(/\(l4\)/gi, "")
     .replace(/\s+/g, " ")
     .trim();
+  return ACCOUNT_ALIAS_MAP[cleaned] || cleaned;
 }
 
 export function normalizeEmail(raw?: string): string {
@@ -214,7 +232,6 @@ export function evaluateCommsFlow(input: CommsEvaluationInput): CommsEvaluationR
   switch (input.eventType) {
     case "ticket_created":
     case "ticket_reopened": {
-      // QA Specialist or QA Team Leader creating/reopening an audit -> same-account Trainer only
       if (trainerTarget) {
         recipients.push({
           email: trainerTarget,
@@ -248,7 +265,6 @@ export function evaluateCommsFlow(input: CommsEvaluationInput): CommsEvaluationR
     case "coaching_logged":
     case "coaching_redone":
     case "coaching_forwarded_to_qa": {
-      // Trainer -> same-account QA Specialist (or QA TL if TL created the audit)
       if (qaTarget) {
         recipients.push({
           email: qaTarget,
@@ -314,7 +330,6 @@ export function evaluateCommsFlow(input: CommsEvaluationInput): CommsEvaluationR
       break;
   }
 
-  // Never notify the actor themselves on their own bell
   const filtered = dedupeRecipients(recipients).filter((r) => r.email !== actorEmail);
 
   return {
@@ -324,7 +339,6 @@ export function evaluateCommsFlow(input: CommsEvaluationInput): CommsEvaluationR
   };
 }
 
-// Bell-fatigue guard: prevents duplicate notifications for the same event+ticket+recipients
 const recentDispatchCache = new Map<string, number>();
 const DEFAULT_DEDUPE_TTL_MS = 30_000;
 
@@ -340,7 +354,6 @@ export function shouldSuppressDuplicateBell(
     }
     recentDispatchCache.set(dedupeKey, now);
 
-    // Lightweight cleanup to prevent unbounded growth
     if (recentDispatchCache.size > 500) {
       for (const [k, ts] of recentDispatchCache.entries()) {
         if (now - ts > ttlMs * 2) {

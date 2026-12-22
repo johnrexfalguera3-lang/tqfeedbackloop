@@ -34,7 +34,7 @@ export interface UniversalNotificationBellProps {
   defaultPath?: string;
   onSelectActivity?: (item: UniversalActivityNotification) => void;
   managerOnly?: boolean;
-  /** Optional explicit account scope override (e.g. ["Amber"] or ["Watsons", "Alaska"]) */
+  /** Optional explicit account scope override (e.g. ["Amber"] or ["Watsons", "AMC"]) */
   allowedAccounts?: string[];
   /** Optional explicit role override if needed */
   viewerRole?: string;
@@ -50,8 +50,8 @@ const EMAIL_TO_ACCOUNTS: Record<string, string[]> = {
   "qa_healthway@gicf.ph": ["healthway"],
   "nelson.juanerio@gicf.ph": ["philcare"],
   "qa_philcare@gicf.ph": ["philcare"],
-  "jenny.ducut@gicf.ph": ["watsons", "alaska", "amber"],
-  "qa_wtsn@gicf.ph": ["watsons", "alaska"],
+  "jenny.ducut@gicf.ph": ["watsons", "amc", "amber"],
+  "qa_wtsn@gicf.ph": ["watsons", "amc"],
   "qa_amber@gicf.ph": ["amber"],
   "trainer_spavi@gicf.ph": ["spavi"],
   "trainer_laz-psc@gicf.ph": ["lazada psc"],
@@ -61,6 +61,7 @@ const EMAIL_TO_ACCOUNTS: Record<string, string[]> = {
   "trainer_amber@gicf.ph": ["amber"],
   "trainer_yakap@gicf.ph": ["yakap"],
   "trainer_amc@gicf.ph": ["amc"],
+  "trainer_alaska@gicf.ph": ["amc"],
 };
 
 const NAME_TO_ACCOUNTS: Record<string, string[]> = {
@@ -79,20 +80,22 @@ const NAME_TO_ACCOUNTS: Record<string, string[]> = {
   "timothy mercolita": ["philcare"],
   "rachelle rada": ["philcare"],
   "marie fe villaruel": ["philcare"],
-  "jenny may operario": ["watsons", "alaska", "amber"],
+  "jenny may operario": ["watsons", "amc", "amber"],
   "erly carreon": ["watsons"],
   "jenny tabucol": ["watsons"],
-  "annie tiu": ["watsons", "alaska"],
+  "annie tiu": ["watsons", "amc"],
   "janice lapuz": ["amber"],
 };
 
 function normalizeAccount(raw?: string | null): string {
   if (!raw || typeof raw !== "string") return "";
-  return raw
+  const cleaned = raw
     .toLowerCase()
     .replace(/\(l4\)/gi, "")
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
+  if (cleaned === "alaska" || cleaned === "alk") return "amc";
+  return cleaned;
 }
 
 function normalizeEmail(raw?: string | null): string {
@@ -589,9 +592,7 @@ export function UniversalNotificationBell({
                       </button>
                       <button
                         type="button"
-                        onClick={(event) =>
-                          handleToggleRead(item, event)
-                        }
+                        onClick={(event) => handleToggleRead(item, event)}
                         className="shrink-0 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
                       >
                         {isRead ? "Mark Unread" : "Mark Read"}

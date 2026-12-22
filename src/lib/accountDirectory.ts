@@ -26,8 +26,7 @@ export interface QaRosterEntry {
 }
 
 export const ACCOUNT_DIRECTORY: AccountRouteEntry[] = [
-  { account: "Alaska", trainerEmail: "trainer_alaska@gicf.ph", trainerName: "Alaska Trainer", qaEmails: ["qa_wtsn@gicf.ph", "jenny.ducut@gicf.ph"] },
-  { account: "AMC", trainerEmail: "trainer_amc@gicf.ph", trainerName: "AMC Trainer", qaEmails: ["qa_amc@gicf.ph"] },
+  { account: "AMC", trainerEmail: "trainer_amc@gicf.ph", trainerName: "AMC Trainer", qaEmails: ["qa_amc@gicf.ph", "jenny.ducut@gicf.ph"] },
   { account: "Amber", trainerEmail: "trainer_amber@gicf.ph", trainerName: "Amber Trainer", qaEmails: ["qa_amber@gicf.ph", "jenny.ducut@gicf.ph"] },
   { account: "Collections", trainerEmail: "trainer_collections@gicf.ph", trainerName: "Trainer Collections", qaEmails: [] },
   { account: "Healthway", trainerEmail: "trainer_healthway@gicf.ph", trainerName: "Trainer Healthway", qaEmails: ["qa_healthway@gicf.ph", "josette.hangsitang@gicf.ph"] },
@@ -45,7 +44,7 @@ export const QA_ROSTER: QaRosterEntry[] = [
   { name: "Mary Ann Magday", role: "QA Team Leader", accounts: ["SPAVI"], email: "MaryAnn.Magday@gicf.ph" },
   { name: "Josette Hangsitang", role: "QA Team Leader", accounts: ["Lazada PSC", "Healthway"], email: "josette.hangsitang@gicf.ph" },
   { name: "Nelson Juanerio", role: "QA Team Leader", accounts: ["PhilCare"], email: "Nelson.Juanerio@gicf.ph" },
-  { name: "Jenny May Operario", role: "QA Team Leader", accounts: ["Watsons", "Alaska", "Amber"], email: "jenny.ducut@gicf.ph" },
+  { name: "Jenny May Operario", role: "QA Team Leader", accounts: ["Watsons", "AMC", "Amber"], email: "jenny.ducut@gicf.ph" },
   { name: "Nova Jean Acacio", role: "QA Specialist", accounts: ["Lazada"], email: "qa_laz-psc@gicf.ph" },
   { name: "Annalyn Afable", role: "QA Specialist", accounts: ["PhilCare"], email: "qa_philcare@gicf.ph" },
   { name: "Mary Jane Bobis", role: "QA Specialist", accounts: ["PhilCare"], email: "qa_philcare@gicf.ph" },
@@ -58,32 +57,33 @@ export const QA_ROSTER: QaRosterEntry[] = [
   { name: "Clarisse Docot", role: "QA Specialist", accounts: ["SPAVI"], email: "qa_spavi@gicf.ph" },
   { name: "Erly Carreon", role: "QA Specialist", accounts: ["Watsons (L4)"], email: "qa_wtsn@gicf.ph" },
   { name: "Jenny Tabucol", role: "QA Specialist", accounts: ["Watsons (L4)"], email: "qa_wtsn@gicf.ph" },
-  { name: "Annie Tiu", role: "QA Specialist", accounts: ["Watsons", "Alaska"], email: "qa_wtsn@gicf.ph" },
+  { name: "Annie Tiu", role: "QA Specialist", accounts: ["Watsons", "AMC"], email: "qa_wtsn@gicf.ph" },
   { name: "Rimalyn Clar", role: "QA Specialist", accounts: ["Healthway"], email: "qa_healthway@gicf.ph" },
 ];
+
+function normalizeDirectoryAccountKey(accountName: string): string {
+  const normalized = accountName.trim().toLowerCase();
+  if (normalized === "alaska" || normalized === "alk") return "amc";
+  if (normalized === "lazada") return "lazada psc";
+  return normalized;
+}
 
 export function resolveAccountRecipients(
   accountName: string,
   extraTo: string[] = [],
   extraCc: string[] = []
 ): { to: string[]; cc: string[]; trainerName: string } {
-  const normalized = accountName.trim().toLowerCase();
-  const alias =
-    normalized === "lazada" ? "lazada psc" :
-    normalized === "philcare" ? "philcare" :
-    normalized;
+  const key = normalizeDirectoryAccountKey(accountName);
 
   const matched = ACCOUNT_DIRECTORY.find(
-    (entry) =>
-      entry.account.toLowerCase() === normalized ||
-      entry.account.toLowerCase() === alias
+    (entry) => normalizeDirectoryAccountKey(entry.account) === key
   );
 
   const rosterMatches = QA_ROSTER.filter((qa) =>
-    qa.accounts.some((account) =>
-      account.toLowerCase().includes(normalized) ||
-      account.toLowerCase().includes(alias)
-    )
+    qa.accounts.some((account) => {
+      const qaKey = normalizeDirectoryAccountKey(account);
+      return qaKey === key || qaKey.includes(key) || key.includes(qaKey);
+    })
   ).map((qa) => qa.email);
 
   const toSet = new Set<string>();
@@ -129,16 +129,13 @@ export function resolveAccountRecipientsFromProfiles(
   extraTo: string[] = [],
   extraCc: string[] = []
 ): { to: string[]; cc: string[]; trainerName: string; managerEmails: string[] } {
-  const normalized = accountName.trim().toLowerCase();
-  const alias =
-    normalized === "lazada" ? "lazada psc" : normalized;
+  const key = normalizeDirectoryAccountKey(accountName);
 
   const matchedTrainer = profiles.find(
     (profile) =>
       profile.role_category === "trainer" &&
-      profile.accounts.some((account) =>
-        account.toLowerCase() === normalized ||
-        account.toLowerCase() === alias
+      profile.accounts.some(
+        (account) => normalizeDirectoryAccountKey(account) === key
       )
   );
 
@@ -147,11 +144,8 @@ export function resolveAccountRecipientsFromProfiles(
       profile.role_category === "qa" &&
       profile.email &&
       profile.accounts.some((account) => {
-        const profileAccount = account.toLowerCase();
-        return (
-          profileAccount.includes(normalized) ||
-          profileAccount.includes(alias)
-        );
+        const qaKey = normalizeDirectoryAccountKey(account);
+        return qaKey === key || qaKey.includes(key) || key.includes(qaKey);
       })
   );
 
@@ -227,6 +221,8 @@ export async function resolveAccountRecipientsAsync(
     ccSet.delete(address);
   }
 
+  const key = normalizeDirectoryAccountKey(accountName);
+
   return {
     to: Array.from(toSet),
     cc: Array.from(ccSet),
@@ -235,8 +231,7 @@ export async function resolveAccountRecipientsAsync(
         (profile) =>
           profile.role_category === "trainer" &&
           profile.accounts.some(
-            (account) =>
-              account.toLowerCase() === accountName.trim().toLowerCase()
+            (account) => normalizeDirectoryAccountKey(account) === key
           )
       )?.full_name || fallback.trainerName,
     managerEmails: live.managerEmails,

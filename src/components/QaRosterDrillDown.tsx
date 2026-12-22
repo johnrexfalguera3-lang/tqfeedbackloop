@@ -96,11 +96,11 @@ export const QA_TEAM_LEADER_ROSTERS: QaTeamLeaderGroup[] = [
     leaderName: "Jenny May Operario",
     leaderEmail: "jenny.ducut@gicf.ph",
     roleTitle: "QA Team Leader",
-    accounts: ["Watsons", "Alaska", "Amber"],
+    accounts: ["Watsons", "AMC", "Amber"],
     specialists: [
       { name: "Erly Carreon", account: "Watsons", subScope: "WTSN:L4", email: "qa_wtsn@gicf.ph" },
       { name: "Jenny Tabucol", account: "Watsons", subScope: "WTSN:L4", email: "qa_wtsn@gicf.ph" },
-      { name: "Annie Tiu", account: "Watsons; Alaska", subScope: "WTSN & ALASKA", email: "qa_wtsn@gicf.ph" },
+      { name: "Annie Tiu", account: "Watsons; AMC", subScope: "WTSN & AMC", email: "qa_wtsn@gicf.ph" },
       { name: "Janice Lapuz", account: "Amber", subScope: "AMB", email: "qa_amber@gicf.ph" },
     ],
   },

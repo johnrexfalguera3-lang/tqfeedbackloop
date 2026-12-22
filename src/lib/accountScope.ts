@@ -10,8 +10,8 @@ const ACCOUNT_ALIAS_MAP: Record<string, string> = {
   healthway: "Healthway",
   phc: "Philcare",
   philcare: "Philcare",
-  alk: "Alaska",
-  alaska: "Alaska",
+  alk: "AMC",
+  alaska: "AMC",
   amb: "Amber",
   amber: "Amber",
   mrv: "Miravia",
@@ -38,11 +38,12 @@ export function normalizeTeamLeaderAccountKey(account?: string | null): string {
   }
   if (cleaned === "spavi") return "spavi";
   if (cleaned === "healthway" || cleaned === "hw") return "healthway";
-  if (cleaned === "alaska" || cleaned === "alk") return "alaska";
+  if (cleaned === "alaska" || cleaned === "alk" || cleaned === "amc") {
+    return "amc";
+  }
   if (cleaned === "amber" || cleaned === "amb") return "amber";
   if (cleaned === "miravia" || cleaned === "mrv") return "miravia";
   if (cleaned === "yakap") return "yakap";
-  if (cleaned === "amc") return "amc";
   return cleaned;
 }
 
@@ -112,7 +113,7 @@ export function resolveDisplayRoleTitle(params: {
 }
 
 const TRAINER_EMAIL_TO_ACCOUNT: Record<string, string> = {
-  "trainer_alaska@gicf.ph": "Alaska",
+  "trainer_alaska@gicf.ph": "AMC",
   "trainer_philcare@gicf.ph": "PhilCare",
   "trainer_amc@gicf.ph": "AMC",
   "trainer_amber@gicf.ph": "Amber",
@@ -157,7 +158,8 @@ export function resolveAllowedAccounts(params: {
     .filter(
       (account, index, accounts) =>
         accounts.findIndex(
-          (candidate) => normalizeAccountName(candidate) === normalizeAccountName(account)
+          (candidate) =>
+            normalizeAccountName(candidate) === normalizeAccountName(account)
         ) === index
     );
   if (fromOperator.length > 0) {
@@ -178,14 +180,18 @@ export function resolveAllowedAccounts(params: {
   }
 
   if (normalizedEmail === "qa_laz-psc@gicf.ph") return ["Lazada"];
-  if (normalizedEmail === "qa_wtsn@gicf.ph") return ["Watsons", "Alaska"];
+  if (normalizedEmail === "qa_wtsn@gicf.ph") return ["Watsons", "AMC"];
   if (normalizedEmail === "qa_philcare@gicf.ph") {
     return ["Philcare"];
   }
   if (normalizedEmail === "nelson.juanerio@gicf.ph") return ["Philcare"];
   if (normalizedEmail === "maryann.magday@gicf.ph") return ["SPAVI"];
-  if (normalizedEmail === "josette.hangsitang@gicf.ph") return ["Lazada", "Healthway"];
-  if (normalizedEmail === "jenny.ducut@gicf.ph") return ["Watsons", "Alaska", "Amber"];
+  if (normalizedEmail === "josette.hangsitang@gicf.ph") {
+    return ["Lazada", "Healthway"];
+  }
+  if (normalizedEmail === "jenny.ducut@gicf.ph") {
+    return ["Watsons", "AMC", "Amber"];
+  }
 
   if (params.fallbackAccount?.trim()) {
     return [canonicalizeAccountName(params.fallbackAccount)];
@@ -206,7 +212,8 @@ export function canAccessAccount(
     wtsn: "watsons",
     hw: "healthway",
     spavi: "spavi",
-    alk: "alaska",
+    alk: "amc",
+    alaska: "amc",
     amb: "amber",
     mrv: "miravia",
     amc: "amc",

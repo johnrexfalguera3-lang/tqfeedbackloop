@@ -18,27 +18,21 @@ export interface QaAccountCoverageItem {
 
 export const QA_ACCOUNTS_COVERAGE: QaAccountCoverageItem[] = [
   {
-    account: "Alaska",
-    accountCode: "ALK",
+    account: "AMC",
+    accountCode: "AMC",
     members: [
       {
         name: "Jenny May Operario",
         role: "QA Team Leader",
         email: "jenny.ducut@gicf.ph",
-        scopeNote: "Alaska · Watsons · Amber",
+        scopeNote: "AMC · Watsons · Amber",
       },
       {
         name: "Annie Tiu",
         role: "QA Specialist",
         email: "qa_wtsn@gicf.ph",
-        scopeNote: "Watsons; Alaska",
+        scopeNote: "Watsons; AMC",
       },
-    ],
-  },
-  {
-    account: "AMC",
-    accountCode: "AMC",
-    members: [
       {
         name: "AMC QA Specialist",
         role: "QA Specialist",
@@ -55,7 +49,7 @@ export const QA_ACCOUNTS_COVERAGE: QaAccountCoverageItem[] = [
         name: "Jenny May Operario",
         role: "QA Team Leader",
         email: "jenny.ducut@gicf.ph",
-        scopeNote: "Amber · Watsons · Alaska",
+        scopeNote: "Amber · Watsons · AMC",
       },
       {
         name: "Janice Lapuz",
@@ -199,7 +193,7 @@ export const QA_ACCOUNTS_COVERAGE: QaAccountCoverageItem[] = [
         name: "Jenny May Operario",
         role: "QA Team Leader",
         email: "jenny.ducut@gicf.ph",
-        scopeNote: "Amber · Watsons · Alaska",
+        scopeNote: "Amber · Watsons · AMC",
       },
       {
         name: "Erly Carreon",
@@ -237,7 +231,7 @@ interface QaAccountsCoverageCardProps {
 export function QaAccountsCoverageCard({
   onSelectQaMember,
 }: QaAccountsCoverageCardProps) {
-  const [selectedAccount, setSelectedAccount] = useState<string>("Amber");
+  const [selectedAccount, setSelectedAccount] = useState<string>("AMC");
   const [hoveredAccount, setHoveredAccount] = useState<string | null>(null);
 
   const activeAccountName = hoveredAccount || selectedAccount;
@@ -245,7 +239,7 @@ export function QaAccountsCoverageCard({
   const activeCoverage = useMemo(
     () =>
       QA_ACCOUNTS_COVERAGE.find((item) => item.account === activeAccountName) ||
-      QA_ACCOUNTS_COVERAGE.find((item) => item.account === "Amber") ||
+      QA_ACCOUNTS_COVERAGE.find((item) => item.account === "AMC") ||
       QA_ACCOUNTS_COVERAGE[0],
     [activeAccountName]
   );
@@ -255,7 +249,7 @@ export function QaAccountsCoverageCard({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-            QA Accounts Coverage (9 Accounts + Yakap)
+            QA Accounts Coverage (8 Accounts + Yakap)
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Hover an account to preview assigned QA members, and click a member to view their Audits &amp; Logs.
@@ -265,7 +259,7 @@ export function QaAccountsCoverageCard({
           type="button"
           onClick={() => {
             setHoveredAccount(null);
-            setSelectedAccount("Amber");
+            setSelectedAccount("AMC");
           }}
           className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition cursor-pointer"
         >
